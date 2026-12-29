@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 201: recover a workflow step after an MCP dispatch
+
+A saved workflow can call an MCP tool through an Agent node with `mcp_call` permission or through a dedicated MCP Tool node. Canvas runs and linked Chat runs use the same workflow engine. The leased step writes an operation ID in SQLite before contacting the connector. A recovered Agent step checks for a prior dispatch before starting a model turn. A timeout or missing response stops the current workflow for reconciliation before it can run another tool, accept a final answer, or continue through an error branch.
+
+Use the operation ID reported in the failed step to locate its receipt. It records the workspace, workflow revision, node, agent when present, connector and tool references, epoch, attempt and outcome. The operator can then reconcile against the connector's state before choosing whether to start a separate run.
+
 ## Phase 200: keep recent native context within budget
 
 Direct Chat fits complete recent messages into the space remaining in its 8,000-byte chat context target. It sends the current message in full even if that message alone exceeds the target. The Agent node keeps up to 16 KiB of recent tool context in each follow-up. A Chat linked to a workflow uses the same Agent node behavior. The request marks earlier records that were left out. If the window drops or abbreviates an authorized Write or Exec receipt, it keeps a short ledger with the tool-call position, tool ID, and outcome. Reads can continue. A subsequent Write or Exec attempt stops the step for operator reconciliation with the existing no-auto-retry behavior.

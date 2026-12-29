@@ -139,8 +139,8 @@ pub fn resolve(
     })
 }
 
-/// Runs the MCP handshake plus `tools/call` (or `tools/list` without a tool name).
-pub async fn dispatch(call: &McpCall) -> std::result::Result<Value, McpFailure> {
+/// Reject transports that cannot start before recording a dispatch.
+pub fn check_transport(call: &McpCall) -> std::result::Result<(), McpFailure> {
     match call.transport {
         ConnectorTransport::Builtin => {
             return Err(McpFailure::new(
@@ -156,6 +156,12 @@ pub async fn dispatch(call: &McpCall) -> std::result::Result<Value, McpFailure> 
         }
         _ => {}
     }
+    Ok(())
+}
+
+/// Runs the MCP handshake plus `tools/call` (or `tools/list` without a tool name).
+pub async fn dispatch(call: &McpCall) -> std::result::Result<Value, McpFailure> {
+    check_transport(call)?;
     let payload = json!({
         "transport": call.transport.as_str(),
         "endpoint": call.endpoint,

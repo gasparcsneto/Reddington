@@ -576,3 +576,33 @@ Left open: nothing asks the mail server afterwards, and there is no action to ma
 Checked by Rust tests (workspace that cannot be read, workflow in another workspace, lease lost or run cancelled, step that cannot be finished after the file was stored, recovery before and after the grace time, a file its run did take) and by `tests/studio_phase156_held_files_smoke.py` against a real server (a body sent in two halves with the webhook changed in between, three calls against a limit of two, a response held back while the workflow is moved or the run cancelled, and the rows a stopped server leaves, settled at the next start). No measurement of memory or throughput was made for this change; none is claimed.
 
 Left open: bytes written before their row (see `docs/RELEASE_READINESS.md`), a second process writing between the check and the queueing, and the other nodes' fallback to the `default` workspace (closed in Phase 159: `SqliteStore::workspace_for_workflow` is the one lookup, and it returns the error for a saved workflow whose row cannot be read; `tests/studio_phase159_workspace_or_none_smoke.py`).
+
+### Phase 201: MCP dispatch receipts for agent and workflow nodes
+
+The native Agent and MCP Tool nodes record each `tools/call` dispatch under its current worker lease before contacting an MCP connector. A worker that lost its lease cannot open a receipt. Recovery in the same run and node treats an earlier authorized dispatch as an effect requiring reconciliation. A lost or unconfirmed connector response leaves an indeterminate result. On recovery, the Agent checks receipts before its first model call. When the live call times out or the response is lost, it stops before another model turn, final answer, or write. The SQLite success and failure paths also stop the workflow before publishing output or taking an error branch. Authorization refusals are handled before the receipt is created, by the existing tool policy. An acknowledgment describes the connector response. It cannot establish whether arbitrary external work was completed.
+
+The durable record includes an attempt-scoped operation ID and its run, workspace, workflow revision, node, agent, connector and tool references, lease epoch, position and timestamps. The references use bounded catalog identifiers or a SHA-256 fingerprint of the identifier. Receipts exclude endpoints, arguments, results and credentials. The operation ID appears in the stopped step for the operator to reconcile. A manually started run has its own identity. Both Canvas and linked Chat use this receipt when running the saved workflow. `tools/list` remains on its existing read-only path. The approval-based MCP path keeps its separate grant and receipt.
+
+#### Recovery and timeout regression
+
+The real-server smoke forces a process interruption or waits through an actual MCP timeout after the loopback counter changes. In each case the synthetic model would report success or call an authorized file write in a temporary workspace. On the earlier candidate all four workflows succeeded and both write variants created a file. The final guard must dead-letter all four runs with the operation ID and one dispatch, issue no additional model request, and leave the temporary workspace untouched. The SQLite tests also cover concurrent receipt admission, stale leases, direct settlement and upgrading earlier receipts.
+
+A separate scenario pauses the original worker while two separate processes share the queue, expires the lease and lets the second worker take over. The late response is retained as an acknowledgment. The original worker checks its lease before continuing, so it cannot send another model turn or take the proposed write. After an MCP call, another effect in that agent loop also requires a current lease at its admission check.
+
+#### Synthetic recovery measurement
+
+This benchmark compares the consolidation before Phase 201 with its initial receipt pilot, before the follow-up guard from review. Debug builds in the same Cloud workspace. Twenty sequential fresh databases per binary for the Agent node, using a loopback model and MCP counter. The worker is killed after the counter increments but before the result returns. The test advances the stored lease deadline to remove lease duration from the measurement. Recovery time measures restart through local terminal settlement. It excludes the real wait for lease expiry.
+
+| Metric | Consolidation before the pilot | Durable receipt pilot |
+| --- | ---: | ---: |
+| Scenarios settled | 20/20 | 20/20 |
+| Scenarios with an extra effect dispatch | 20/20 | 0/20 |
+| Scenarios stopped for operator reconciliation | 0/20 | 20/20 |
+| Model requests | 60 | 40 |
+| Model message UTF-8 bytes in / out | 34,480 / 6,160 | 16,640 / 6,000 |
+| Recovery mean / p95 / p99, ms | 305.8 / 357.2 / 361.3 | 135.0 / 157.8 / 160.6 |
+| Child process CPU total, s | 11.638 | 20.322 |
+| Child process peak RSS, KiB | 67,944 | 67,944 |
+| Sequential scenarios/s | 0.884 | 1.048 |
+
+The simulated model did not report token usage. The corrected result settles for operator action earlier in the scenario, so lower wall latency does not establish that ordinary successful dispatch is faster. CPU was higher in this sample. The smoke and benchmark are `tests/studio_phase201_mcp_effect_receipt_smoke.py` and `tests/studio_phase201_mcp_effect_bench.py`. Run the benchmark with `REDDINGTON_TEST_BIN` set to the corresponding debug artifact and add `--baseline` when using the pre-pilot binary.

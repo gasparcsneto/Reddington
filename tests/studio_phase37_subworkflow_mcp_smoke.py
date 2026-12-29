@@ -198,8 +198,12 @@ def main():
             publish(base, flow("phase37-mcp-stall", [mcp_node("stall", "phase37-http", "stall", timeout_ms=400)],
                                [("start", "stall")]))
             began = time.monotonic()
+            previous_calls = len(SEEN["calls"])
             stalled = wait_run(base, start(base, "phase37-mcp-stall", {}))
-            assert stalled["state"] == "dead_letter" and steps(stalled)["stall"]["failure"] == "transient", stalled
+            failed = steps(stalled)["stall"]
+            assert stalled["state"] == "dead_letter" and failed["attempt"] == 1, stalled
+            assert failed["failure"].startswith("stopped: operator reconciliation required"), stalled
+            assert len(SEEN["calls"]) == previous_calls + 1
             assert time.monotonic() - began < 20, "MCP timeout was not enforced"
 
             # Plan mode never reaches the MCP server.

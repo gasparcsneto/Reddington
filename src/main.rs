@@ -2060,13 +2060,22 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
     match claimed {
         Ok(Some(claim)) if claim.node.kind == NodeKind::Agent => {
             let authorized = {
-                let run_id = claim.run_id;
-                let node_id = claim.node.id.clone();
+                let held = claim.clone();
                 db(store.clone(), move |s| {
-                    s.authorize_agent_dispatch(run_id, &node_id)
+                    let now = now_ms();
+                    if let Some(id) = s.mcp_effect_to_reconcile(&held, now)? {
+                        let reason = reddington::mcp_effect_receipts::reconciliation_reason(&id);
+                        s.fail_with_reason(&held, Failure::Stopped, &reason, now)?;
+                        return Ok(false);
+                    }
+                    s.authorize_agent_dispatch(held.run_id, &held.node.id)?;
+                    Ok(true)
                 })
                 .await
             };
+            if matches!(authorized, Ok(false)) {
+                return;
+            }
             if authorized.is_err() {
                 let claim_for_fail = claim.clone();
                 let _ = db(store.clone(), move |s| {
@@ -2158,6 +2167,7 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                             let dispatch_ref = &dispatch;
                             let (answer, calls) = Box::pin(agent_runtime::run(
                                 &store,
+                                &claim,
                                 context,
                                 &dispatch.prompt,
                                 first,
@@ -2907,6 +2917,9 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             }
         }
         Ok(Some(claim)) if claim.node.kind == NodeKind::McpTool => {
+            use reddington::mcp_effect_receipts::{
+                McpEffectAdmission, McpEffectOrigin, reconciliation_reason,
+            };
             let prepared = {
                 let claim = claim.clone();
                 db(store.clone(), move |s| {
@@ -2916,24 +2929,65 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             };
             let finished = match prepared {
                 Ok(Some((output, call, fail_on_error))) => {
-                    let outcome = match reddington::workflow_mcp_tool::dispatch(&call).await {
-                        Ok(reply) => reddington::workflow_mcp_tool::apply_reply(
-                            output,
-                            &call,
-                            &reply,
-                            fail_on_error,
-                        ),
-                        Err(failure) => Err(failure),
-                    };
-                    db(store.clone(), move |s| match outcome {
-                        Ok(output) if reddington::model::validate_payload(&output).is_ok() => {
-                            s.finish(&claim, &output, now_ms())
+                    let receipt = if call.tool.is_some()
+                        && reddington::workflow_mcp_tool::check_transport(&call).is_ok()
+                    {
+                        let held = claim.clone();
+                        match db(store.clone(), move |s| {
+                            s.begin_mcp_effect(&held, McpEffectOrigin::Workflow, now_ms())
+                        })
+                        .await
+                        {
+                            Ok(McpEffectAdmission::Dispatch(id)) => Some(id),
+                            Ok(McpEffectAdmission::Reconcile(id)) => {
+                                let reason = reconciliation_reason(&id);
+                                let _ = db(store.clone(), move |s| {
+                                    s.fail_with_reason(&claim, Failure::Stopped, &reason, now_ms())
+                                })
+                                .await;
+                                return;
+                            }
+                            Err(error) => {
+                                if !matches!(error.0, model::Error::StaleLease) {
+                                    eprintln!("worker could not record an MCP dispatch");
+                                    tokio::time::sleep(Duration::from_millis(250)).await;
+                                }
+                                return;
+                            }
                         }
-                        Ok(_) => s.fail(&claim, Failure::InvalidOutput, now_ms()),
-                        Err(failure) => {
-                            // Peer-provided text stays out of the log; only the class is recorded.
-                            eprintln!("mcp_tool step {} failed: {}", claim.node.id, failure.kind);
-                            s.fail(&claim, failure.failure(), now_ms())
+                    } else {
+                        None
+                    };
+                    let reply = reddington::workflow_mcp_tool::dispatch(&call).await;
+                    db(store.clone(), move |s| {
+                        let now = now_ms();
+                        if let Some(id) = receipt {
+                            s.settle_mcp_effect(&claim, &id, reply.is_ok(), now)?;
+                            if reply.is_err() {
+                                let reason = reconciliation_reason(&id);
+                                return s.fail_with_reason(&claim, Failure::Stopped, &reason, now);
+                            }
+                        }
+                        match reply.and_then(|reply| {
+                            reddington::workflow_mcp_tool::apply_reply(
+                                output,
+                                &call,
+                                &reply,
+                                fail_on_error,
+                            )
+                        }) {
+                            Ok(output) if reddington::model::validate_payload(&output).is_ok() => {
+                                s.finish(&claim, &output, now)
+                            }
+                            Ok(_) => s.fail(&claim, Failure::InvalidOutput, now),
+                            Err(failure) => {
+                                // Peer-provided text stays out of the log.
+                                eprintln!(
+                                    "mcp_tool step {} failed: {}",
+                                    claim.node.id, failure.kind
+                                );
+                                s.fail(&claim, failure.failure(), now)
+                            }
                         }
                     })
                     .await

@@ -225,6 +225,7 @@ jobs:
           python3 tests/studio_phase178_doctor_smoke.py
           python3 tests/studio_phase194_database_capacity_smoke.py
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py
+          python3 tests/studio_phase201_mcp_effect_receipt_smoke.py
           python3 tests/studio_phase200_native_context_smoke.py
           python3 tests/studio_phase199_workflow_favorites_smoke.py
           python3 tests/studio_phase198_agent_tool_presets_smoke.py

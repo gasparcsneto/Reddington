@@ -14,7 +14,9 @@ class Phase191ContractTests(unittest.TestCase):
     def test_the_loop_ends_before_the_model_is_asked_again(self):
         runtime = read("src/agent_runtime.rs")
         loop = runtime[runtime.index("pub async fn run<F, Fut>("):]
-        dispatched = loop[loop.index("let outcome = tokio::time::timeout("):]
+        result_start = loop.index("let (ok, result) = match outcome")
+        self.assertLess(loop.index("let outcome = "), result_start)
+        dispatched = loop[result_start:]
         self.assertTrue(dispatched.index("calls.push(Invocation {")
                         < dispatched.index("agent_loop_guard::spent(&calls)")
                         < dispatched.index("ask(transcript.prompt)"))

@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Durable MCP receipts for agents and workflows (Phase 201)
+
+- The native Agent and MCP Tool nodes record authorized `tools/call` dispatches before contacting the connector. An uncertain result stops the workflow for reconciliation. A recovered agent step checks the receipt before asking its model for another turn. The operation identifies the connector and tool without retaining the request or response.
+
 ### Bounded native context (Phase 200)
 
 - Direct Chat sends the current message in full and retains recent complete history within a byte budget. The Agent node sends the original task and recent tool receipts in its follow-up requests. Both mark omitted history in model context. If a write or execution receipt is compressed, the agent retains its outcome and requires operator reconciliation before another effect in that attempt.
