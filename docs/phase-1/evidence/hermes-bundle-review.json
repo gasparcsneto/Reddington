@@ -928,6 +928,20 @@
       "file_matches_public_source": true
     },
     "all_flagged_files_correspond_to_public_sources": true,
-    "method": "Git blob object IDs against authenticated, complete public trees; no private paths or match values exported"
-  }
+    "method": "Git blob object IDs against authenticated, complete public trees; no private paths or match values exported",
+    "byte_differences_explained_by_crlf_to_lf": 45,
+    "unexplained_hermes_file_differences": 0
+  },
+  "license_texts_checked": [
+    {
+      "name": "agent-client-protocol",
+      "version": "0.9.0",
+      "license_text": "Apache-2.0"
+    },
+    {
+      "name": "resvg_py",
+      "version": "0.5.0",
+      "license_text": "MIT"
+    }
+  ]
 }
