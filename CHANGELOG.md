@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Workflow sticky notes (Phase 195)
+
+- Sticky notes offer eight colors and an optional Markdown preview. Use the same note editor on Canvas or open Workflow Sticky Notes from Chat's command palette. Existing notes still load as plain text.
+
 ### SQLite filesystem capacity (Phase 194)
 
 - Doctor and the Studio self-check report the available space on the SQLite filesystem on Unix. Less than 64 MiB raises a warning. The diagnostic can be opened from Canvas and Chat and the report omits the filesystem path.

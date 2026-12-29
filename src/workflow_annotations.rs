@@ -26,6 +26,10 @@ pub enum AnnotationColor {
     Blue,
     Purple,
     Emerald,
+    Coral,
+    Rose,
+    Teal,
+    Slate,
 }
 
 impl AnnotationColor {
@@ -35,7 +39,25 @@ impl AnnotationColor {
             Self::Blue => "blue",
             Self::Purple => "purple",
             Self::Emerald => "emerald",
+            Self::Coral => "coral",
+            Self::Rose => "rose",
+            Self::Teal => "teal",
+            Self::Slate => "slate",
         }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AnnotationFormat {
+    #[default]
+    Plain,
+    Markdown,
+}
+
+impl AnnotationFormat {
+    fn is_plain(&self) -> bool {
+        *self == Self::Plain
     }
 }
 
@@ -48,6 +70,8 @@ pub struct Annotation {
     pub title: String,
     #[serde(default)]
     pub body: String,
+    #[serde(default, skip_serializing_if = "AnnotationFormat::is_plain")]
+    pub format: AnnotationFormat,
     #[serde(default)]
     pub color: AnnotationColor,
     pub x: i32,

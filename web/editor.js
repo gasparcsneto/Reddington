@@ -4272,6 +4272,7 @@ async function collectPaletteItems() {
     { group: 'Add Nodes', title: 'Add Web Extract Node', hint: 'Read a URL or inline HTML into markdown, text, links, or metadata', keywords: ['web_extract', 'scrape', 'url', 'site', 'insert'], run: () => insertStudioNode('web_extract') },
     { group: 'Add Nodes', title: 'Insert Data Table Node', hint: 'Insert, upsert, query, count, or delete workspace table rows', keywords: ['data_table', 'table', 'crm', 'insert'], run: () => insertStudioNode('data_table') },
     { group: 'Actions', title: 'Add Sticky Note', hint: 'Place an N8N-style canvas annotation', keywords: ['note', 'sticky', 'annotation'], run: () => annotations.addNote() },
+    { group: 'Actions', title: 'Open Workflow Sticky Notes', hint: 'Read or edit notes on the open workflow', keywords: ['note', 'sticky', 'markdown'], run: () => annotations.openNotes() },
     { group: 'Actions', title: 'Add Canvas Group Frame', hint: 'Wrap selected nodes in a color-coded N8N group frame', keywords: ['group', 'frame', 'canvas', 'organize'], run: () => canvasGroupFrames.addGroup() },
     { group: 'Actions', title: 'Export Bundle', hint: 'Download a portable workspace .reddington.json bundle', keywords: ['export', 'bundle', 'workspace'], run: () => bundle.exportBundle() },
     { group: 'Actions', title: 'Import Bundle', hint: 'Import a workspace bundle with dry-run preview', keywords: ['import', 'bundle', 'workspace'], run: () => bundle.openImport() },

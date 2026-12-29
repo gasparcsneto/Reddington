@@ -1,4 +1,44 @@
-const COLORS = ['amber', 'blue', 'purple', 'emerald']
+const COLORS = ['amber', 'blue', 'purple', 'emerald', 'coral', 'rose', 'teal', 'slate']
+
+function appendInline(element, text) {
+  const tokens = /(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*)/g
+  let offset = 0
+  for (const match of text.matchAll(tokens)) {
+    const token = match[0]
+    const edge = token.startsWith('**') ? 2 : 1
+    const node = document.createElement(edge === 2 ? 'strong' : token.startsWith('`') ? 'code' : 'em')
+    node.textContent = token.slice(edge, -edge)
+    element.append(text.slice(offset, match.index), node)
+    offset = match.index + token.length
+  }
+  element.append(text.slice(offset))
+}
+
+function renderMarkdown(preview, body) {
+  preview.replaceChildren()
+  let list
+  for (const line of body.split('\n')) {
+    const bullet = /^(?:[-*] |(\d{1,6})\. )(.+)$/.exec(line)
+    if (bullet) {
+      const tag = bullet[1] ? 'OL' : 'UL'
+      if (list?.tagName !== tag) {
+        list = document.createElement(tag)
+        if (bullet[1]) list.start = Number(bullet[1])
+        preview.append(list)
+      }
+      const item = document.createElement('li')
+      appendInline(item, bullet[2])
+      list.append(item)
+      continue
+    }
+    list = undefined
+    if (!line.trim()) continue
+    const heading = /^(#{1,3}) (.+)$/.exec(line)
+    const item = document.createElement(heading ? `h${heading[1].length + 2}` : 'p')
+    appendInline(item, heading ? heading[2] : line)
+    preview.append(item)
+  }
+}
 
 function nextId(notes) {
   let index = notes.length + 1
@@ -15,6 +55,8 @@ export function canvasAnnotations({
   view,
 }) {
   const layer = document.getElementById('annotations')
+  const dialog = document.getElementById('workflow-notes-dialog')
+  const dialogNotes = document.getElementById('workflow-notes-list')
 
   function notes() {
     const doc = getDoc()
@@ -47,21 +89,33 @@ export function canvasAnnotations({
   }
 
   function render() {
-    if (!layer) return
-    layer.replaceChildren()
-    for (const note of notes()) {
-      layer.append(card(note))
+    const list = notes()
+    layer?.replaceChildren(...list.map(note => card(note)))
+    if (dialog?.open) {
+      dialogNotes.replaceChildren(...list.map(note => card(note, false)))
+      if (!list.length) dialogNotes.textContent = 'No sticky notes on this workflow.'
     }
   }
 
-  function card(note) {
+  function openNotes() {
+    if (!getDoc()) throw new Error('Open a workflow before editing its sticky notes.')
+    dialog.showModal()
+    render()
+  }
+
+  document.getElementById('workflow-notes-add')?.addEventListener('click', addNote)
+  dialog?.addEventListener('close', render)
+
+  function card(note, onCanvas = true) {
     const element = document.createElement('article')
     element.className = `canvas-sticky canvas-sticky-${note.color || 'amber'}`
     element.dataset.annotation = note.id
-    element.style.left = `${note.x}px`
-    element.style.top = `${note.y}px`
-    element.style.width = `${note.width}px`
-    element.style.height = `${note.height}px`
+    if (onCanvas) {
+      element.style.left = `${note.x}px`
+      element.style.top = `${note.y}px`
+      element.style.width = `${note.width}px`
+      element.style.height = `${note.height}px`
+    }
     element.tabIndex = 0
 
     const header = document.createElement('header')
@@ -79,6 +133,7 @@ export function canvasAnnotations({
       swatch.dataset.color = color
       swatch.title = color
       swatch.setAttribute('aria-label', `Set sticky note color ${color}`)
+      swatch.setAttribute('aria-pressed', String(color === (note.color ?? 'amber')))
       swatch.addEventListener('click', (event) => {
         event.stopPropagation()
         record?.()
@@ -102,29 +157,62 @@ export function canvasAnnotations({
       markDirty?.()
       draw?.()
     })
-    header.append(title, colors, remove)
+    const tools = document.createElement('div')
+    tools.className = 'canvas-sticky-tools'
+    const format = document.createElement('select')
+    format.setAttribute('aria-label', 'Sticky note format')
+    format.append(new Option('Plain text', 'plain'), new Option('Markdown', 'markdown'))
+    format.value = note.format ?? 'plain'
+    const toggle = document.createElement('button')
+    toggle.type = 'button'
+    header.append(title, colors, remove, tools)
+    tools.append(format, toggle)
 
     const body = document.createElement('textarea')
     body.className = 'canvas-sticky-body'
     body.value = note.body ?? ''
     body.maxLength = 4096
     body.setAttribute('aria-label', 'Sticky note body')
+    const preview = document.createElement('div')
+    preview.className = 'canvas-sticky-preview'
+    preview.setAttribute('aria-label', 'Sticky note preview')
+    preview.tabIndex = 0
+
+    const showPreview = visible => {
+      toggle.hidden = format.value !== 'markdown'
+      preview.hidden = toggle.hidden || !visible
+      body.hidden = !preview.hidden
+      toggle.textContent = preview.hidden ? 'Preview' : 'Edit'
+      if (!preview.hidden) renderMarkdown(preview, body.value)
+    }
 
     const persist = () => {
       const nextTitle = title.value.trim() || 'Note'
       const nextBody = body.value
-      if (nextTitle === note.title && nextBody === note.body) return
+      if (nextTitle === note.title && nextBody === note.body && format.value === (note.format ?? 'plain')) return
       record?.()
       note.title = nextTitle
       note.body = nextBody
+      if (format.value === 'markdown') note.format = format.value
+      else delete note.format
       bumpSchema?.(19)
       markDirty?.()
     }
     title.addEventListener('change', persist)
     body.addEventListener('change', persist)
+    format.addEventListener('change', () => {
+      persist()
+      showPreview(false)
+    })
+    toggle.addEventListener('click', () => {
+      persist()
+      showPreview(preview.hidden)
+      if (!body.hidden) body.focus()
+    })
+    showPreview(format.value === 'markdown')
 
     element.addEventListener('pointerdown', (start) => {
-      if (start.button !== 0 || start.target.closest('input, textarea, button')) return
+      if (!onCanvas || start.button !== 0 || start.target.closest('input, textarea, select, button, .canvas-sticky-preview')) return
       start.stopPropagation()
       const before = { x: note.x, y: note.y }
       record?.()
@@ -143,9 +231,9 @@ export function canvasAnnotations({
       }
     })
 
-    element.append(header, body)
+    element.append(header, body, preview)
     return element
   }
 
-  return { addNote, render }
+  return { addNote, openNotes, render }
 }

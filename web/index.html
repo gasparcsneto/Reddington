@@ -284,6 +284,15 @@
     <p class="system-health-metrics">The same numbers for a monitoring system, in the Prometheus text format: <a id="system-health-metrics" href="/api/system/metrics" target="_blank" rel="noopener">/api/system/metrics</a></p>
     <p id="system-health-status" role="status"></p>
   </dialog>
+  <dialog id="workflow-notes-dialog" class="workflow-notes-dialog" aria-labelledby="workflow-notes-title">
+    <h2 id="workflow-notes-title">Workflow sticky notes</h2>
+    <div id="workflow-notes-list" class="workflow-notes-list"></div>
+    <form method="dialog" class="dialog-actions">
+      <button id="workflow-notes-add" type="button">Add sticky note</button>
+      <button type="submit">Close</button>
+    </form>
+  </dialog>
+
   <dialog id="preflight-health" class="preflight-health" aria-labelledby="preflight-health-title">
     <h2 id="preflight-health-title">Preflight Health Check</h2>
     <p>Checks providers, env-var presence, <code>{{vars.*}}</code> references, and graph topology. Secret values are never returned.</p>

@@ -349,6 +349,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of workflow sticky notes (Phase 195)
+
+- Markdown supports three heading levels, one-level ordered and unordered lists, emphasis and inline code. Preview renders HTML, links and image syntax as text and fetches no resources. There is no full CommonMark renderer.
+- Chat opens the note editor for the workflow currently open in Studio. Edits use its existing draft and require saving a workflow revision. Notes are never submitted as workflow or model input. Canvas groups retain their current behavior.
+- New documents may use four additional colors and `format: "markdown"`. Legacy plain text notes omit the format field. Workflow schema 32 and SQLite `user_version` 72 are unchanged.
+
 ### Limits of the SQLite filesystem capacity check (Phase 194)
 
 - The check samples available space on the filesystem of the open SQLite database on Unix. The 64 MiB warning is a fixed advisory threshold. It does not reserve space, prevent a write, or predict future usage or account-specific quotas.

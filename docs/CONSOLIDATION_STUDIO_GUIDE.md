@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 195: format workflow sticky notes
+
+Use the note editor on Canvas, or choose **Open Workflow Sticky Notes** from the command palette in Chat. Both edit the notes on the open workflow. Choose one of eight colors. **Markdown** adds a preview of headings, ordered and unordered lists, emphasis, and inline code. Choose **Edit** to return to the source. Save the usual workflow revision to keep the changes.
+
+Existing notes use **Plain text**. A note's text, color and optional format travel with the workflow document. Markdown previews render raw HTML, images, and links as text. Notes describe the workflow without entering its run data or agent context.
+
 ## Phase 194: check SQLite filesystem capacity
 
 In Canvas or Chat, choose **Open System Health Dashboard** from the command palette and select **Run Self-Check**. **Database free space** reports usable filesystem capacity in MiB for the database opened by the server. `reddington doctor --json` and `POST /api/system/self-check` expose the same check as `database_capacity`.
