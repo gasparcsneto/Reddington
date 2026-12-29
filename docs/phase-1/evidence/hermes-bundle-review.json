@@ -69,7 +69,13 @@
       "license_expression": null,
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "06911500b51d8cb69112544e2be01fc5e7db39ef88fecbc3848c5c6f194798ee",
+        "bytes": 56850,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 34
+      }
     },
     {
       "name": "aiohappyeyeballs",
@@ -79,7 +85,13 @@
       "license_classifiers": [
         "Python Software Foundation License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "9243213661e29250eb41368e5daa826fc017156c3b8a11440826b2e3ed376472",
+        "bytes": 15038,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 9
+      }
     },
     {
       "name": "aiohttp",
@@ -87,7 +99,13 @@
       "license_expression": "Apache-2.0 AND MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "94684b879ac1d71e4238850c99b62dc1b28d9086b156a2555f082010b85a865c",
+        "bytes": 1888041,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 72
+      }
     },
     {
       "name": "aiosignal",
@@ -97,7 +115,13 @@
       "license_classifiers": [
         "Apache Software License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "053243f8b92b990551949e63930a839ff0cf0b0ebbe0597b0f3fb19e1a0fe82e",
+        "bytes": 7490,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 6
+      }
     },
     {
       "name": "annotated-doc",
@@ -105,7 +129,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "117bac03a25ede5df5440e855b32d556049ca169ead221505badf432fed4b101",
+        "bytes": 5302,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 7
+      }
     },
     {
       "name": "annotated-types",
@@ -113,7 +143,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "f072f4d804ea359e4eaf198b1af7a8b0943881a87f31bb764f8bf219bb9419e0",
+        "bytes": 13427,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 6
+      }
     },
     {
       "name": "anyio",
@@ -121,7 +157,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "6152fdbbf9a77fdec97731721bebf7c4c44f7c29b424b0065826173efc7ed101",
+        "bytes": 132079,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 52
+      }
     },
     {
       "name": "attrs",
@@ -129,7 +171,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "c647aa4a12dfbad9333ca4e71fe62ddc36f4e63b2d260a37a8b83d2f043ac309",
+        "bytes": 67548,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 34
+      }
     },
     {
       "name": "browser-harness",
@@ -137,7 +185,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "2491459e4bfc0ee8aea22dc6c4680fc0f791b7ba553446323c50d2883449d769",
+        "bytes": 121123,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 22
+      }
     },
     {
       "name": "cdp-use",
@@ -147,7 +201,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "8f8e2435e3a20e4009d2974144192cf3c132f6c2971338e156198814d9b91ecb",
+        "bytes": 350504,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 334
+      }
     },
     {
       "name": "certifi",
@@ -157,7 +217,13 @@
       "license_classifiers": [
         "Mozilla Public License 2.0 (MPL 2.0)"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "42d35340cc5b9ba78e818ddbff0c5b1c2b779de448a340fd1b989f5fa8670e1b",
+        "bytes": 136464,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 11
+      }
     },
     {
       "name": "cffi",
@@ -165,7 +231,13 @@
       "license_expression": "MIT-0",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "b0431303acaea1089ad4b3e9ce4e6518193def1118d4073ca848635ee4ea2e96",
+        "bytes": 221525,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 30
+      }
     },
     {
       "name": "charset-normalizer",
@@ -173,7 +245,13 @@
       "license_expression": null,
       "license_metadata": "MIT",
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "34276fd796040bf0993ab33a369aa572e6979c7aab225a88893667ad8eac8f7a",
+        "bytes": 255056,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 20
+      }
     },
     {
       "name": "click",
@@ -181,7 +259,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "255bc9599cf7748b4b1a446ccc735421bd08a2ae529a8b88597d3de5664ee360",
+        "bytes": 125251,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 21
+      }
     },
     {
       "name": "croniter",
@@ -189,7 +273,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "8ef3d544107a5c05a150a2d78f8bf5a8eb9c5c4d93405a736b824109574e3f4d",
+        "bytes": 46677,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 13
+      }
     },
     {
       "name": "cryptography",
@@ -197,7 +287,13 @@
       "license_expression": "Apache-2.0 OR BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 3
+      "license_files_present": 3,
+      "public_wheel_verification": {
+        "sha256": "9dab55f57c74c3cad24c323bacbbd04be4705ba6eb0d92e920b1fc4837ed5079",
+        "bytes": 4752576,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 119
+      }
     },
     {
       "name": "defusedxml",
@@ -207,7 +303,13 @@
       "license_classifiers": [
         "Python Software Foundation License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "a352e7e428770286cc899e2542b6cdaedb2b4953ff269a210103ec58f6198a61",
+        "bytes": 25604,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 15
+      }
     },
     {
       "name": "distro",
@@ -217,7 +319,13 @@
       "license_classifiers": [
         "Apache Software License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "7bffd925d65168f85027d8da9af6bddab658135b840670a223589bc0c8ef02b2",
+        "bytes": 20277,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 9
+      }
     },
     {
       "name": "fastapi",
@@ -225,7 +333,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "658f34ba334605b1617a65adf2ea6461901bdb9af3a3080d63ff791ecf7dc2e2",
+        "bytes": 109029,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 53
+      }
     },
     {
       "name": "fetch-use",
@@ -235,7 +349,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 0
+      "license_files_present": 0,
+      "public_wheel_verification": {
+        "sha256": "b7885f2907e7920373fa75dcdb00afd6e603a25a9ee2151aa2881f5465e1a2c0",
+        "bytes": 9468,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 5
+      }
     },
     {
       "name": "fire",
@@ -243,7 +363,13 @@
       "license_expression": null,
       "license_metadata": "Apache-2.0",
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "e43fd8a5033a9001e7e2973bab96070694b9f12f2e0ecf96d4683971b5ab1882",
+        "bytes": 115945,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 51
+      }
     },
     {
       "name": "firecrawl-anydoc",
@@ -251,7 +377,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 0
+      "license_files_present": 0,
+      "public_wheel_verification": {
+        "sha256": "0e5aed01bf6d4e5c588d3363888293f2ceeb9feb00449a32e0ba993797cf0bd3",
+        "bytes": 3506751,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 7
+      }
     },
     {
       "name": "frozenlist",
@@ -259,7 +391,13 @@
       "license_expression": null,
       "license_metadata": "Apache-2.0",
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "cba69cb73723c3f329622e34bdbf5ce1f80c21c290ff04256cff1cd3c2036ed2",
+        "bytes": 231298,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 9
+      }
     },
     {
       "name": "h11",
@@ -269,7 +407,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "63cf8bbe7522de3bf65932fda1d9c2772064ffb3dae62d55932da54b31cb6c86",
+        "bytes": 37515,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 16
+      }
     },
     {
       "name": "httpcore",
@@ -277,7 +421,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "2d400746a40668fc9dec9810239072b40b4484b640a8c38fd654a024c7a1bf55",
+        "bytes": 78784,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 35
+      }
     },
     {
       "name": "httpcore2",
@@ -285,7 +435,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "730f603058c260a3288378217b464713350c23e3b8fe8bba753701054032d98a",
+        "bytes": 85055,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 35
+      }
     },
     {
       "name": "httptools",
@@ -293,7 +449,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 3
+      "license_files_present": 3,
+      "public_wheel_verification": {
+        "sha256": "c4a9f1707e4823d54dfec6c33fa3697d302aed536ed352a7ebb5a061ddb869d0",
+        "bytes": 481596,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 21
+      }
     },
     {
       "name": "httpx",
@@ -303,7 +465,13 @@
       "license_classifiers": [
         "BSD License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "d909fcccc110f8c7faf814ca82a9a4d816bc5a6dbfea25d6591d6985b8ba59ad",
+        "bytes": 73517,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 28
+      }
     },
     {
       "name": "httpx2",
@@ -311,7 +479,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "75841cd83d16b417f7d6da8f2089ce8120806efdbf96af37d46c5129c49015be",
+        "bytes": 96411,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 35
+      }
     },
     {
       "name": "idna",
@@ -319,7 +493,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "ab7ae7122974553370f0bdb919e1a960b2cd1bc1ef0276416d896db81c14582c",
+        "bytes": 69583,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 15
+      }
     },
     {
       "name": "iniconfig",
@@ -327,7 +507,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "9121e2c1fdb355232495be3194c8dfe87ccc2d5dee45947b78e68f499790d7a7",
+        "bytes": 7552,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 9
+      }
     },
     {
       "name": "Jinja2",
@@ -337,7 +523,13 @@
       "license_classifiers": [
         "BSD License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "85ece4451f492d0c13c5dd7c13a64681a86afae63a5f347908daf103ce6d2f67",
+        "bytes": 134899,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 30
+      }
     },
     {
       "name": "jiter",
@@ -345,7 +537,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "523c499235fb65add25d4bb01b1c4709ce695efdc7deb6c0a7bc515b5c44e0fb",
+        "bytes": 345018,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 8
+      }
     },
     {
       "name": "jsonschema",
@@ -353,7 +551,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "d489f15263b8d200f8387e64b4c3a75f06629559fb73deb8fdfb525f2dab50ce",
+        "bytes": 90630,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 42
+      }
     },
     {
       "name": "jsonschema-specifications",
@@ -361,7 +565,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "98802fee3a11ee76ecaca44429fda8a41bff98b00a0f2838151b113f210cc6fe",
+        "bytes": 18437,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 27
+      }
     },
     {
       "name": "Markdown",
@@ -369,7 +579,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "f80390747a2a0ff2ba54da074ce4f862f72a6685f608cd2637b646a6d83993f5",
+        "bytes": 114266,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 38
+      }
     },
     {
       "name": "markdown-it-py",
@@ -379,7 +595,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "9f7ebbcd14fe59494226453aed97c1070d83f8d24b6fc3a3bcf9a38092641c4a",
+        "bytes": 91687,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 73
+      }
     },
     {
       "name": "MarkupSafe",
@@ -387,7 +609,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "a8e9f292fcda89b324f2f5c91d13f1424a153e40fc2756f38ee23b15835ff300",
+        "bytes": 23049,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 10
+      }
     },
     {
       "name": "mcp",
@@ -397,7 +625,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "dd0c44c089d16453e8ae31a3877a0054d7a2314caaa81f5e0541b9b1734b2377",
+        "bytes": 368664,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 129
+      }
     },
     {
       "name": "mcp-types",
@@ -407,7 +641,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "968efdbdaedfab06adae40d378a34395f1090c5921d4be3c9cde283aaf76d91d",
+        "bytes": 69108,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 12
+      }
     },
     {
       "name": "mdurl",
@@ -417,7 +657,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "84008a41e51615a49fc9966191ff91509e3c40b939176e643fd50a5c2196b8f8",
+        "bytes": 9979,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 10
+      }
     },
     {
       "name": "multidict",
@@ -425,7 +671,13 @@
       "license_expression": null,
       "license_metadata": "Apache License 2.0",
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "b69651732c64afb691e50cdc3387cae305e0eeff8804fe3e3ce203876494932a",
+        "bytes": 333612,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 10
+      }
     },
     {
       "name": "nemo-relay",
@@ -433,7 +685,13 @@
       "license_expression": "Apache-2.0",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "146aecca2cb3d9c7490084fac83f838c09588ddce9360c942dcd1f2660d23f21",
+        "bytes": 11110793,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 76
+      }
     },
     {
       "name": "openai",
@@ -443,7 +701,13 @@
       "license_classifiers": [
         "Apache Software License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "89089789197ccdb87f173a03145ed1598d00795220c93e96cf712b1cbf5e5f2b",
+        "bytes": 1660351,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 1506
+      }
     },
     {
       "name": "opentelemetry-api",
@@ -451,7 +715,13 @@
       "license_expression": "Apache-2.0",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "2cbd737377e710ee740d261c94e93fa0f08e6d037c18f17513cc0a2d94479a34",
+        "bytes": 60335,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 46
+      }
     },
     {
       "name": "packaging",
@@ -459,7 +729,13 @@
       "license_expression": "Apache-2.0 OR BSD-2-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 3
+      "license_files_present": 3,
+      "public_wheel_verification": {
+        "sha256": "d7193f7c8e4e93f444fde0262bf90af30e16fa0ad0ad44cb553c87339b23cd1c",
+        "bytes": 129956,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 28
+      }
     },
     {
       "name": "pathspec",
@@ -469,7 +745,13 @@
       "license_classifiers": [
         "Mozilla Public License 2.0 (MPL 2.0)"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "a00ce642f577bf7f473932318056212bc4f8bfdf53128c78bbd5af0b9b20b189",
+        "bytes": 57328,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 35
+      }
     },
     {
       "name": "pillow",
@@ -477,7 +759,13 @@
       "license_expression": "MIT-CMU",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "e91c2b1cbeae768c98752e67e717e283d68dae45717b41f2d91eaee648e37b7d",
+        "bytes": 7142574,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 138
+      }
     },
     {
       "name": "pillow_heif",
@@ -485,7 +773,13 @@
       "license_expression": null,
       "license_metadata": "BSD-3-Clause",
       "license_classifiers": [],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "6045ef6f9bd7107713b95c8b1ac02418fee08f5b116a9e3cd1e11a5d95007f38",
+        "bytes": 5708943,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 21
+      }
     },
     {
       "name": "pluggy",
@@ -495,7 +789,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "7dd7b0d8832ba3cb632c306926ded123429211b83641b35dc5c41ad2d34f9bec",
+        "bytes": 27082,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 18
+      }
     },
     {
       "name": "prompt_toolkit",
@@ -505,7 +805,13 @@
       "license_classifiers": [
         "BSD License"
       ],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "01c0891d7f9237d5e339f7d3e42cdae80b7534abb1c7c0e3352efba6231492f2",
+        "bytes": 392288,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 151
+      }
     },
     {
       "name": "propcache",
@@ -513,7 +819,13 @@
       "license_expression": null,
       "license_metadata": "Apache-2.0",
       "license_classifiers": [],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "cc07876cfb079b6f6f36d21ce75784ad6c2c6b563eeac0ed26c2fa2669b85df9",
+        "bytes": 232757,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 12
+      }
     },
     {
       "name": "psutil",
@@ -521,7 +833,13 @@
       "license_expression": null,
       "license_metadata": "BSD-3-Clause",
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "076a2d2f923fd4821644f5ba89f059523da90dc9014e85f8e45a5774ca5bc6f9",
+        "bytes": 155560,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 15
+      }
     },
     {
       "name": "ptyprocess",
@@ -531,7 +849,13 @@
       "license_classifiers": [
         "ISC License (ISCL)"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "4b41f3967fce3af57cc7e94b888626c18bf37a083e3651ca8feeb66d492fef35",
+        "bytes": 13993,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 7
+      }
     },
     {
       "name": "pycparser",
@@ -539,7 +863,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "51d5a8ba2be0bbe440b99d2112604c95bbbc3c2748a64260186c541e1729cd80",
+        "bytes": 51178,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 12
+      }
     },
     {
       "name": "pydantic",
@@ -547,7 +877,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "9195d967ec791692a04438115466764fb8b9a27b31f14a760437694f40d6b454",
+        "bytes": 488106,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 110
+      }
     },
     {
       "name": "pydantic_core",
@@ -555,7 +891,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "42b54c2c90ad348b5e3a85e03e715d572c1fde357ef104cdfe3b03b697a404ea",
+        "bytes": 2159857,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 10
+      }
     },
     {
       "name": "Pygments",
@@ -563,7 +905,13 @@
       "license_expression": "BSD-2-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "2363c69b61c4a97c838da3b130dcd6468f4848992b21a82f2a63ec34377137d9",
+        "bytes": 1250147,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 348
+      }
     },
     {
       "name": "PyJWT",
@@ -571,7 +919,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "42d59d631f7768a1028a64c7ff581a9bf7519804daf91fc5b6c56e30eec5e193",
+        "bytes": 33860,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 18
+      }
     },
     {
       "name": "pypng",
@@ -581,7 +935,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 0
+      "license_files_present": 0,
+      "public_wheel_verification": {
+        "sha256": "4a43e969b8f5aaafb2a415536c1a8ec7e341cd6a3f957fd5b5f32a4cfeed902c",
+        "bytes": 58057,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 5
+      }
     },
     {
       "name": "pytest",
@@ -589,7 +949,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "711ffd45bf766d5264d487b917733b453d917afd2b0ad65223959f59089f875b",
+        "bytes": 374801,
+        "origin": "pypi-release-metadata",
+        "matching_installed_payloads": 81
+      }
     },
     {
       "name": "pytest-asyncio",
@@ -597,7 +963,13 @@
       "license_expression": "Apache-2.0",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "611e26147c7f77640e6d0a92a38ed17c3e9848063698d5c93d5aa7aa11cebff5",
+        "bytes": 15075,
+        "origin": "pypi-release-metadata",
+        "matching_installed_payloads": 8
+      }
     },
     {
       "name": "python-dateutil",
@@ -608,7 +980,13 @@
         "Apache Software License",
         "BSD License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "a8b2bc7bffae282281c8140a97d3aa9c14da0b136dfe83f850eea9a5f7470427",
+        "bytes": 229892,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 24
+      }
     },
     {
       "name": "python-dotenv",
@@ -616,7 +994,13 @@
       "license_expression": null,
       "license_metadata": "BSD-3-Clause",
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "42269a8a5b3fd54ffa6f3d84b18abed50064717576b4ecf03dc4a55d8aa04fdc",
+        "bytes": 23266,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 14
+      }
     },
     {
       "name": "python-multipart",
@@ -624,7 +1008,13 @@
       "license_expression": "Apache-2.0",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "ff6d3f776f16878c894e52e107296ffc890e913c611b1a4ec6c44e2821fe2e23",
+        "bytes": 30042,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 12
+      }
     },
     {
       "name": "qrcode",
@@ -634,7 +1024,13 @@
       "license_classifiers": [
         "BSD License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "581dca7a029bcb2deef5d01068e39093e80ef00b4a61098a2182eac59d01643a",
+        "bytes": 46197,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 36
+      }
     },
     {
       "name": "referencing",
@@ -642,7 +1038,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "381329a9f99628c9069361716891d34ad94af76e461dcb0335825aecc7692231",
+        "bytes": 26766,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 18
+      }
     },
     {
       "name": "requests",
@@ -652,7 +1054,13 @@
       "license_classifiers": [
         "Apache Software License"
       ],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "2a0d60c172f83ac6ab31e4554906c0f3b3588d37b5cb939b1c061f4907e278e0",
+        "bytes": 73075,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 25
+      }
     },
     {
       "name": "resvg_py",
@@ -660,7 +1068,13 @@
       "license_expression": null,
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "84f2378ecc7a8e38b03429efaefc816daec1b1970114909a6f973393b297c91b",
+        "bytes": 1405807,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 8
+      }
     },
     {
       "name": "rich",
@@ -670,7 +1084,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "07e7adb4690f68864777b1450859253bed81a99a31ac321ac1817b2313558952",
+        "bytes": 310480,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 104
+      }
     },
     {
       "name": "rpds-py",
@@ -678,7 +1098,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "eac2f5dbafd585dfe31f86a23ebf0d3ba480a9d49ebc87947267b5608d4ea0cd",
+        "bytes": 371623,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 8
+      }
     },
     {
       "name": "ruamel.yaml",
@@ -686,7 +1112,13 @@
       "license_expression": "MIT license",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "048f26d64245bae57a4f9ef6feb5b552a386830ef7a826f235ffb804c59efbba",
+        "bytes": 119858,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 36
+      }
     },
     {
       "name": "ruamel.yaml.clib",
@@ -696,7 +1128,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "2812ff359ec1f30129b62372e5f22a52936fac13d5d21e70373dbca5d64bb97c",
+        "bytes": 778249,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 5
+      }
     },
     {
       "name": "six",
@@ -706,7 +1144,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274",
+        "bytes": 11050,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 5
+      }
     },
     {
       "name": "sniffio",
@@ -717,7 +1161,13 @@
         "Apache Software License",
         "MIT License"
       ],
-      "license_files_present": 3
+      "license_files_present": 3,
+      "public_wheel_verification": {
+        "sha256": "2f6da418d1f1e0fddd844478f41680e794e6051915791a034ff65e5f100525a2",
+        "bytes": 10235,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 12
+      }
     },
     {
       "name": "snowballstemmer",
@@ -725,7 +1175,13 @@
       "license_expression": null,
       "license_metadata": "BSD-3-Clause",
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "7e207fa178741da09cdee59d3ecec3827ad5f92b1fc5c9ff3755b639f71f5752",
+        "bytes": 104164,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 43
+      }
     },
     {
       "name": "socksio",
@@ -735,7 +1191,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "95dc1f15f9b34e8d7b16f06d74b8ccf48f609af32ab33c608d08761c5dcbb1f3",
+        "bytes": 12763,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 11
+      }
     },
     {
       "name": "sse-starlette",
@@ -743,7 +1205,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "3e6e1070df3f0f5d9cea81496de92dbb72f6721871d99748ece67441dd8b7997",
+        "bytes": 17407,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 10
+      }
     },
     {
       "name": "starlette",
@@ -751,7 +1219,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "fd3f159936e882d06c1108f84688f7cda2cf85fc6a592a50edbd175e882c2ddc",
+        "bytes": 80335,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 40
+      }
     },
     {
       "name": "termcolor",
@@ -759,7 +1233,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "cf642efadaf0a8ebbbf4bc7a31cec2f9b5f21a9f726f4ccbb08192c9c26f43a5",
+        "bytes": 7734,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 7
+      }
     },
     {
       "name": "tomli_w",
@@ -769,7 +1249,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "188306098d013b691fcadc011abd66727d3c414c571bb01b1a174ba8c983cf90",
+        "bytes": 6675,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 6
+      }
     },
     {
       "name": "tqdm",
@@ -777,7 +1263,13 @@
       "license_expression": null,
       "license_metadata": "MPL-2.0 AND MIT",
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "c293e525e6fef9c20e8728fd4612df02a0aa31bb5fe91ecd93e123b1b7bffa73",
+        "bytes": 80199,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 38
+      }
     },
     {
       "name": "truststore",
@@ -785,7 +1277,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "9aaaedaefaf06d8b206278cf8b5012bc897f485a874503501e12d776df78951c",
+        "bytes": 19017,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 10
+      }
     },
     {
       "name": "typing_extensions",
@@ -793,7 +1291,13 @@
       "license_expression": "PSF-2.0",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8",
+        "bytes": 45571,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 4
+      }
     },
     {
       "name": "typing-inspection",
@@ -801,7 +1305,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "65b8397ba37ccbce054456aaccddfc91e6e3083c92824df348d96ca832f3f147",
+        "bytes": 14750,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 8
+      }
     },
     {
       "name": "urllib3",
@@ -809,7 +1319,13 @@
       "license_expression": "MIT",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3",
+        "bytes": 135717,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 41
+      }
     },
     {
       "name": "uvicorn",
@@ -817,7 +1333,13 @@
       "license_expression": "BSD-3-Clause",
       "license_metadata": null,
       "license_classifiers": [],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "505bdb0f318731d45f1f712071fc781a8981f6847a31c902c9f5e652d4f67faf",
+        "bytes": 87427,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 50
+      }
     },
     {
       "name": "watchfiles",
@@ -827,7 +1349,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "b5768b49e426fd5b550b012c866db347cdf15c398ef98dc557b6e6b72fa74cd1",
+        "bytes": 458353,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 15
+      }
     },
     {
       "name": "wcwidth",
@@ -837,7 +1365,13 @@
       "license_classifiers": [
         "MIT License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "751bef0ab404b6a1dc028b56b4b85d46486be1c55833f80da533e42dc691f389",
+        "bytes": 769763,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 55
+      }
     },
     {
       "name": "websockets",
@@ -847,7 +1381,13 @@
       "license_classifiers": [
         "BSD License"
       ],
-      "license_files_present": 1
+      "license_files_present": 1,
+      "public_wheel_verification": {
+        "sha256": "f7a866fbc1e97b5c617ee4116daaa09b722101d4a3c170c787450ba409f9736f",
+        "bytes": 169743,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 55
+      }
     },
     {
       "name": "yarl",
@@ -855,7 +1395,13 @@
       "license_expression": null,
       "license_metadata": "Apache-2.0",
       "license_classifiers": [],
-      "license_files_present": 2
+      "license_files_present": 2,
+      "public_wheel_verification": {
+        "sha256": "30eec96e8a91bd588ce897c9543f6d5d8d34b28fbcba28a4dedf20ebeae9fe57",
+        "bytes": 117199,
+        "origin": "pinned-hermes-uv-lock",
+        "matching_installed_payloads": 16
+      }
     }
   ],
   "format": "reddington.hermes-bundle-review.v1",
@@ -953,5 +1499,31 @@
       "zstd": "1.5.7"
     },
     "clean_upstream_rebuild_verified": false
+  },
+  "wheel_artifact_review": {
+    "upstream_lock_sha256": "d62b333e2f7dd30426cfe25f4d03edb3b9bca63253a48c00e68926c188af7494",
+    "upstream_lock_bytes": 1244669,
+    "wheels_verified_via_upstream_lock": 89,
+    "test_wheels_verified_via_pypi": 2,
+    "site_package_payloads_matching": 4883,
+    "unexplained_site_package_payload_mismatches": 0,
+    "installation_records_excluded": 91,
+    "unmatched_auxiliary_wheel_members": {
+      "pypng": [
+        {
+          "wheel_install_class": "scripts",
+          "match": "absent_as_identical_bytes",
+          "files": 12
+        }
+      ],
+      "qrcode": [
+        {
+          "wheel_install_class": "data",
+          "match": "absent_as_identical_bytes",
+          "files": 1
+        }
+      ]
+    },
+    "installation_generated_artifacts_reproduced": false
   }
 }
