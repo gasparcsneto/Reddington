@@ -31,7 +31,16 @@ async function main() {
     }
     const press = name => page.locator('#cloudroom-messages').getByRole('button', { name, exact: true }).click()
     const kept = page.locator('.cloudroom-kept > p')
-    const says = text => page.waitForFunction(expected => document.getElementById('status').textContent.includes(expected), text)
+    // Every status is kept: another one may take its place before it is looked at.
+    await page.evaluate(() => {
+      window.said = []
+      new MutationObserver(() => window.said.push(document.getElementById('status').textContent))
+        .observe(document.getElementById('status'), { childList: true, characterData: true, subtree: true })
+    })
+    const says = async text => {
+      await page.waitForFunction(expected => window.said.some(item => item.includes(expected)), text)
+      await page.evaluate(() => { window.said = [] })
+    }
     const workspace = id => page.selectOption('#workspace-switcher', id)
     // The server has answered the next request to `path`; the page is told when
     // `release` opens, or never when `lost`.
@@ -53,7 +62,7 @@ async function main() {
       if (request.method() === 'POST' && /\/messages(\/stream)?$/.test(new URL(request.url()).pathname)) sent.push(request.url())
     })
     const other = ['Other p186', 'Yes.']
-    const { undo, typed, again, moved, lostUndo, lostSend, cut, flow } = config.threads
+    const { undo, typed, again, moved, between, lostUndo, lostSend, cut, flow } = config.threads
 
     // Undo, and another thread opened before its answer.
     await open(undo, ['Undo p186', 'Yes.'])
@@ -123,6 +132,67 @@ async function main() {
     await page.locator(`.cloudroom-thread[data-session="${moved}"]`).waitFor()
     await open(moved, [])
     assert.deepEqual(await kept.allTextContents(), ['Moved p186'])
+
+    // A thread read late is not drawn over the one opened since.
+    const late = latch()
+    const begun = latch()
+    const reading = url => url.pathname === `/api/chat/sessions/${config.other}`
+    await page.route(reading, async route => {
+      const response = await route.fetch()
+      begun.open()
+      await late.wait
+      await route.fulfill({ response })
+    })
+    await page.locator(`.cloudroom-thread[data-session="${config.other}"] .cloudroom-thread-title`).click()
+    await begun.wait
+    const drawn = page.waitForResponse(response => response.url().endsWith(`/api/chat/sessions/${moved}/harness`))
+    await page.locator(`.cloudroom-thread[data-session="${moved}"] .cloudroom-thread-title`).click()
+    await drawn
+    await page.waitForTimeout(200)
+    late.open()
+    await page.waitForTimeout(300)
+    await page.click('.cloudroom-kept button:has-text("Discard")')
+    assert.equal(await kept.count(), 0)
+    await shows([])
+    await page.unroute(reading)
+
+    // A thread left open by a search does not come along to another workspace.
+    await page.fill('#cloudroom-thread-search', 'Elsewhere')
+    await page.waitForFunction(() => !document.querySelector('.cloudroom-thread'))
+    await workspace(config.workspace)
+    await shows(['Elsewhere p186', 'Yes.'])
+    await page.fill('#cloudroom-thread-search', '')
+    await workspace('default')
+    await page.locator(`.cloudroom-thread[data-session="${moved}"]`).waitFor()
+
+    // And with the other workspace chosen while the page has read nothing of it yet.
+    await open(between, ['Between p186', 'Yes.'])
+    held = await hold('/undo')
+    await press('Ask again')
+    await held.arrived
+    const chosen = latch()
+    const read = latch()
+    const firstRead = url => url.pathname === '/api/approvals'
+    await page.route(firstRead, async route => {
+      chosen.open()
+      await read.wait
+      await route.continue()
+    })
+    await workspace(config.workspace)
+    await chosen.wait
+    held.release()
+    // Long enough for a message sent in error to have left.
+    await page.waitForTimeout(300)
+    assert.equal(await page.inputValue(box), '')
+    read.open()
+    await says('not sent again')
+    await shows(['Elsewhere p186', 'Yes.'])
+    await page.unroute(firstRead)
+    assert.deepEqual([sent, await stored(between)], [[], []])
+    await workspace('default')
+    await page.locator(`.cloudroom-thread[data-session="${between}"]`).waitFor()
+    await open(between, [])
+    assert.deepEqual(await kept.allTextContents(), ['Between p186'])
 
     // The answer to the first request is lost: nothing is sent on a guess.
     await open(lostUndo, ['Lost undo p186', 'Yes.'])
@@ -200,6 +270,29 @@ async function main() {
     assert.deepEqual(await stored(config.elsewhere), ['Elsewhere p186', 'Yes.'])
     await shows(['Elsewhere p186', 'Yes.'])
     assert.equal(sent.length, 1)
+
+    // The same with another new thread opened: the first does not take its place.
+    await workspace(config.empty2)
+    await page.waitForFunction(() => !document.querySelector('.cloudroom-thread'))
+    held = await hold('/api/chat/sessions')
+    await page.fill(box, 'Newer p186')
+    await page.click('#cloudroom-send')
+    await held.arrived
+    await page.click('#cloudroom-new-thread')
+    await says('Opened thread')
+    const opened = await page.locator('.cloudroom-thread[aria-pressed="true"]').getAttribute('data-session')
+    held.release()
+    for (let tries = 0; tries < 100; tries += 1) {
+      const { sessions } = await get(`/api/chat/sessions?workspace_id=${config.empty2}`)
+      const mine = sessions.find(item => item.id !== opened)
+      made = mine ? await stored(mine.id) : []
+      if (made.length === 2) break
+      await page.waitForTimeout(100)
+    }
+    assert.deepEqual([made.length, made[0], await stored(opened)], [2, 'Newer p186', []])
+    await page.waitForFunction(() => document.querySelectorAll('.cloudroom-thread').length === 2)
+    assert.equal(await page.locator('.cloudroom-thread[aria-pressed="true"]').getAttribute('data-session'), opened)
+    await shows([])
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

@@ -172,7 +172,7 @@ def in_the_browser(base, scripted):
 
 def while_answers_are_late(base, scripted, path):
     """Run with --browser: answers held back or lost, and the person elsewhere meanwhile."""
-    for name in ("p186-elsewhere", "p186-empty"):
+    for name in ("p186-elsewhere", "p186-empty", "p186-empty2"):
         call(base, "/api/workspaces", method="POST", status=201, payload={"id": name, "name": name})
     def started(content, **draft):
         one = thread(base, **draft)
@@ -180,10 +180,11 @@ def while_answers_are_late(base, scripted, path):
         return one
     publish(base, chain("p186-again", [{"id": "later", "kind": "wait", "wait_ms": 1}]))
     config = {
-        "base": base, "workspace": "p186-elsewhere", "empty": "p186-empty",
+        "base": base, "workspace": "p186-elsewhere", "empty": "p186-empty", "empty2": "p186-empty2",
         "elsewhere": started("Elsewhere p186", workspace_id="p186-elsewhere"), "other": started("Other p186"),
         "threads": {name: started(content) for name, content in (
             ("undo", "Undo p186"), ("typed", "Typed p186"), ("again", "Again p186"), ("moved", "Moved p186"),
+            ("between", "Between p186"),
             ("lostUndo", "Lost undo p186"), ("lostSend", "Lost send p186"), ("cut", "Cut p186"))}}
     config["threads"]["flow"] = started("Flow p186", mode="workflow", workflow_id="p186-again")
 
