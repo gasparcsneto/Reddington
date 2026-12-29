@@ -1604,6 +1604,15 @@ fn app(
             }),
         )
         .route(
+            "/chat-kept.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/chat-kept.js"),
+                )
+            }),
+        )
+        .route(
             "/chat-persona.js",
             get(|| async {
                 (

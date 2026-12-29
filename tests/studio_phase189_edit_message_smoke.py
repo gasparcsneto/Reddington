@@ -82,13 +82,14 @@ def nothing_goes_when_a_harness_was_told_part_of_it(base, scripted, path):
 
 def in_the_browser(base, scripted):
     one, ids = talked(base, scripted)
+    other = thread(base)
+    say(base, scripted, other, "Other p189", "Yes.")
     scripted.reply = "Another answer."
     scripted.asked.clear()
     subprocess.run(["node", str(Path(__file__).resolve().parent / "e2e" / "phase189_edit_message.cjs")], check=True, timeout=90,
-                   env={**os.environ, "REDDINGTON_EDIT": json.dumps({"base": base, "thread": one, "second": ids[2]})})
-    check(said(base, one) == [("user", "First p189"), ("assistant", "One."),
-                              ("user", "Second p189, changed"), ("assistant", "Another answer.")], said(base, one))
-    check(len(scripted.asked) == 1, scripted.asked)
+                   env={**os.environ, "REDDINGTON_EDIT": json.dumps({"base": base, "thread": one, "second": ids[2], "other": other})})
+    check(len(scripted.asked) == 1 and "Second p189, changed" in json.dumps(scripted.asked), scripted.asked)
+    check(said(base, one) == [] and len(said(base, other)) == 2, said(base, one))
 
 
 def main():

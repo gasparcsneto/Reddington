@@ -53,7 +53,7 @@ class Phase71ContractTests(unittest.TestCase):
         self.assertIn("if (state.activeId && !listedActive && !state.query) {", chat)
         self.assertIn("host.append(...turn.nodes)", chat)
         self.assertIn("request(`/api/chat/sessions/${sessionId}/harness/permissions/${card.request_id}`, { allow })", chat)
-        self.assertIn("if (error.unsent && box && !box.value) box.value = prompt", chat)
+        self.assertIn("if (error.unsent) kept.giveBack({ ...place, thread: error.thread ?? place.thread }, prompt)", chat)
 
     def test_wiring(self):
         self.assertIn("python3 tests/studio_phase71_helpers_and_chat_smoke.py", read(".github/workflows/phase-0.yml"))

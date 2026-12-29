@@ -198,6 +198,8 @@ Each phase landed as one pull request with its own smoke test in
 - `POST /api/chat/sessions/{id}/undo` takes the thread's last message of the user and its answer out of the thread, and gives the message back. The body names the message, so a thread that went on since is left alone (409).
 - **Undo** and **Ask again**, on that message: the first puts it back in the box, the second sends it again.
 - Refused (409) while an answer is under way, and for a message a harness was told, which the harness would still remember.
+- Both hold to the thread and the workspace they were pressed in. With another one open by the time the server answers, or something else in the box, the text is kept in its thread and nothing is sent. On a thread linked to a workflow, **Ask again** asks first. An answer that is lost is never followed by a second try.
+- Fixed: a first message could go to a thread opened while its own was being made, and the thread list stayed that of the workspace that was left.
 - Fixed: **Fork from here** made the fork but showed an error in place of opening it.
 - No workflow schema or SQLite change.
 
