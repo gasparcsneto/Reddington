@@ -503,14 +503,17 @@ impl SqliteStore {
         if routine.permission_mode == PermissionMode::Plan {
             return self.plan_workspace_routine(id, now);
         }
-        let mut workflow = WorkflowStore::revision(self, &routine.workflow_id, routine.revision)?;
-        // Pinned revisions are immutable. Never claim to apply the routine's
-        // workflow-level mode while executing a revision with a different mode.
-        if routine.revision.is_some()
-            && crate::permission::workflow_mode(&workflow.workflow) != routine.permission_mode
-        {
+        let workflow = WorkflowStore::revision(self, &routine.workflow_id, routine.revision)?;
+        // A routine must never republish a shared workflow to change its
+        // permission mode. Match the selected revision before admitting work.
+        if crate::permission::workflow_mode(&workflow.workflow) != routine.permission_mode {
+            let selection = if routine.revision.is_some() {
+                "Pinned"
+            } else {
+                "Latest"
+            };
             let reason = format!(
-                "Pinned workflow revision {} has permission mode {}, but routine requests {}; choose a matching revision or change the routine mode.",
+                "{selection} workflow revision {} has permission mode {}, but routine requests {}; choose a matching revision or change the routine mode.",
                 workflow.revision,
                 crate::permission::workflow_mode(&workflow.workflow).as_str(),
                 routine.permission_mode.as_str()
@@ -547,10 +550,6 @@ impl SqliteStore {
             return Err(Error::Invalid(
                 "routine input cannot include raw secret material".into(),
             ));
-        }
-        if routine.revision.is_none() {
-            self.apply_routine_permission(&workflow.workflow, routine.permission_mode)?;
-            workflow = WorkflowStore::revision(self, &routine.workflow_id, None)?;
         }
         let admission = self.submit(
             StartRun {
@@ -728,34 +727,6 @@ impl SqliteStore {
             ],
         )?;
         self.routine_run(self.connection.last_insert_rowid())
-    }
-
-    fn apply_routine_permission(
-        &mut self,
-        workflow: &Workflow,
-        mode: PermissionMode,
-    ) -> Result<()> {
-        if crate::permission::workflow_mode(workflow) == mode {
-            return Ok(());
-        }
-        let current = WorkflowStore::revision(self, &workflow.id, None)?;
-        if current.workflow.permission_mode == Some(mode)
-            || (current.workflow.permission_mode.is_none() && mode == PermissionMode::Auto)
-        {
-            return Ok(());
-        }
-        let _ = workflow;
-        let mut next = current.workflow;
-        next.permission_mode = Some(mode);
-        WorkflowStore::publish(
-            self,
-            crate::model::Publication {
-                workflow: next,
-                expected_revision: Some(current.revision),
-                version_note: None,
-            },
-        )?;
-        Ok(())
     }
 }
 
@@ -1277,6 +1248,80 @@ mod tests {
         assert_eq!(
             store.revision("pinned-mode", None).unwrap().revision,
             revision
+        );
+    }
+
+    #[test]
+    fn latest_routine_does_not_republish_or_run_on_a_mode_conflict() {
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let graph: Workflow = serde_json::from_value(json!({
+            "id":"latest-mode", "name":"Latest mode", "schema_version":32,
+            "permission_mode":"manual",
+            "nodes":[{"id":"start", "kind":"trigger", "trigger":{"trigger_type":"manual"}},
+                {"id":"last", "kind":"set", "fields":{"done":true}}],
+            "edges":[{"from":"start", "from_port":"main", "to":"last", "to_port":"main"}]
+        }))
+        .unwrap();
+        let revision = store
+            .publish(crate::model::Publication {
+                workflow: graph.clone(),
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap()
+            .revision;
+        let draft: RoutineDraft = serde_json::from_value(json!({
+            "id":"latest-conflict","name":"Latest conflict","workflow_id":"latest-mode",
+            "trigger":{"trigger_type":"schedule","schedule":"@every 1m"},
+            "permission_mode":"full_access","enabled":true
+        }))
+        .unwrap();
+        let routine = store.create_workspace_routine(draft, 1).unwrap();
+        let due = routine.next_ms.unwrap();
+        assert!(matches!(
+            store.run_workspace_routine("latest-conflict", "schedule", Payload::new(), due),
+            Err(Error::Conflict(_))
+        ));
+        let history = store
+            .list_workspace_routine_runs("latest-conflict", 10, due)
+            .unwrap();
+        assert_eq!(history[0].status, "blocked");
+        assert!(history[0].run_id.is_none());
+        assert!(
+            store
+                .workspace_routine("latest-conflict")
+                .unwrap()
+                .next_ms
+                .unwrap()
+                > due
+        );
+        let latest = store.revision("latest-mode", None).unwrap();
+        assert_eq!(latest.revision, revision);
+        assert_eq!(
+            latest.workflow.permission_mode,
+            Some(PermissionMode::Manual)
+        );
+        assert!(store.claim("test-worker", due).unwrap().is_none());
+        let mut revised = graph;
+        revised.permission_mode = Some(PermissionMode::FullAccess);
+        let published = store
+            .publish(crate::model::Publication {
+                workflow: revised,
+                expected_revision: Some(revision),
+                version_note: None,
+            })
+            .unwrap();
+        let outcome = store
+            .run_workspace_routine("latest-conflict", "manual", Payload::new(), due + 1)
+            .unwrap();
+        assert!(outcome.run_id.is_some());
+        assert_eq!(
+            store.run(outcome.run_id.unwrap()).unwrap().revision,
+            published.revision
+        );
+        assert_eq!(
+            store.revision("latest-mode", None).unwrap().revision,
+            published.revision
         );
     }
 
