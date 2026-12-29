@@ -1983,6 +1983,38 @@ mod tests {
         );
     }
 
+    #[test]
+    fn profile_workspace_model_access_stays_with_the_current_profile() {
+        let identity = Identity {
+            accounts: RwLock::default(),
+            profiles: Vec::new(),
+            editing: Mutex::default(),
+            auth_file: None,
+            memory_members: Vec::new(),
+            sessions: Mutex::default(),
+        };
+        let principal = Principal {
+            id: "profile-user".into(),
+            role: Role::Profile,
+            profile: Some("alpha".into()),
+        };
+        let token = identity.issue(&principal).unwrap();
+        let access = Access(identity.session(token_digest(&token).unwrap()));
+        assert_eq!(
+            identity.with_live_model_login(&access, "alpha", |scope| Ok(scope.profile.to_owned())),
+            Ok("alpha".into())
+        );
+        assert_eq!(
+            identity.with_live_model_login(&access, "beta", |_| panic!("cross-profile login")),
+            Err::<(), _>(Error::Forbidden)
+        );
+        let _replacement = identity.issue(&principal).unwrap();
+        assert_eq!(
+            identity.with_live_model_login(&access, "alpha", |_| panic!("replaced login")),
+            Err::<(), _>(Error::Forbidden)
+        );
+    }
+
     #[tokio::test]
     async fn skill_reading_uses_the_live_profile_scope_after_middleware() {
         let identity = Arc::new(Identity {
