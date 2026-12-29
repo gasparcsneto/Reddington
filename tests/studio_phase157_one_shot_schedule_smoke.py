@@ -112,11 +112,13 @@ def set_by_hand(base):
 
 def missed_and_changed(base):
     """A time missed while nothing ticked still fires; a new time arms it again; a pause holds it."""
-    at = (int(time.time()) + 1) * 1000
+    # The real clock and two HTTP writes determine whether the first
+    # registration is still in the future on a loaded CI runner.
+    at = (int(time.time()) + 5) * 1000
     line = f"at:{stamp(at)}"
     late, revision = register(base, line, "p157-late")
-    assert late["next_run_at"] == at
-    time.sleep(1.6)
+    assert late.get("next_run_at") == at, late
+    time.sleep(max(0, at / 1000 - time.time()) + 0.05)
     # Its time is behind and it has not fired: saved again as it is, it is still waiting.
     again, revision = register(base, line, "p157-late", revision)
     assert again["next_run_at"] == at and again["trigger_count"] == 0, again
