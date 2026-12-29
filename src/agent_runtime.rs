@@ -10,6 +10,7 @@ use axum::{Extension, Json, Router};
 use reddington::agent_profiles::AgentDispatch;
 use reddington::agent_todo::TodoList;
 use reddington::agent_tools::{self, Invocation, ToolSpec, Turn};
+use reddington::command_guard;
 use reddington::compute;
 use reddington::model::{Error, Node, Payload};
 use reddington::permission::PermissionMode;
@@ -544,17 +545,24 @@ async fn web_fetch(arguments: &Map<String, Value>) -> Result<Value, Error> {
     Ok(reddington::workflow_nodes::redact_value(&extracted))
 }
 
-/// Runs one tool. Errors come back as text the model can react to.
-/// Whether this agent may run the tool at all, decided before anything runs.
-fn admit(context: &ToolContext, tool: &str) -> Result<(), Error> {
+/// Whether this agent may make this call at all, decided before anything runs.
+fn admit(context: &ToolContext, tool: &str, arguments: &Map<String, Value>) -> Result<(), Error> {
     let spec = context
         .tools
         .iter()
         .find(|spec| spec.id == tool)
         .ok_or_else(|| Error::Invalid("tool is not enabled for this agent".into()))?;
-    agent_tools::permits(spec, context.mode)
+    agent_tools::permits(spec, context.mode)?;
+    // The two tools that take a command, here or on a compute host.
+    if spec.effect == agent_tools::Effect::Exec
+        && let Some(command) = arguments.get("command").and_then(Value::as_str)
+    {
+        command_guard::admit(command)?;
+    }
+    Ok(())
 }
 
+/// Runs one tool. Errors come back as text the model can react to.
 async fn execute(
     store: &Store,
     context: &ToolContext,
@@ -562,7 +570,7 @@ async fn execute(
     arguments: &Map<String, Value>,
     todo: &mut TodoList,
 ) -> Result<Value, Error> {
-    admit(context, tool)?;
+    admit(context, tool, arguments)?;
     let workspace = context.workspace_id.clone();
     let agent = context.agent_id.clone();
     let author = format!("agent:{}", context.actor);
@@ -767,7 +775,7 @@ where
         }
         let started = Instant::now();
         let remaining = context.deadline.saturating_duration_since(started);
-        let refused = admit(context, &tool).is_err();
+        let refused = admit(context, &tool, &arguments).is_err();
         let outcome = tokio::time::timeout(
             remaining,
             execute(store, context, &tool, &arguments, &mut todo),

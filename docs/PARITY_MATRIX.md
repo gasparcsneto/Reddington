@@ -30,9 +30,9 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 92 | 20 | 57 | 12 | 3 | 0 |
-| Cloudroom | 59 | 5 | 33 | 17 | 4 | 0 |
-| Hermes Agent | 90 | 20 | 40 | 27 | 2 | 1 |
-| Total | 241 | 45 | 130 | 56 | 9 | 1 |
+| Cloudroom | 59 | 5 | 34 | 16 | 4 | 0 |
+| Hermes Agent | 90 | 20 | 41 | 26 | 2 | 1 |
+| Total | 241 | 45 | 132 | 54 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -192,7 +192,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Model, reasoning effort and speed tier per session | Partial | `src/studio_chat.rs` | Provider and model per thread; no effort or tier (searched `reasoning`) |
 | Harness sign-in on the server; several subscription accounts | Missing | — | Providers use API-key env names; no subscription logins |
 | Continue on another signed-in account at a plan limit | Not planned | — | Excluded by the owner |
-| Command Guard and disk safety | Missing | — | No command blocklist (searched `rm -rf`, `mkfs`) and no disk check (searched `statvfs`, `disk`) |
+| Command Guard and disk safety | Partial | `src/command_guard.rs`, `tests/studio_phase190_command_guard_smoke.py` | Phase 190: a fixed list of destructive commands refused to agents in every permission mode; not read in what a harness runs. No disk check (searched `statvfs`, `disk`) |
 | Localhost previews through a tunnel | Missing | — | |
 | Dashboard and diagnostics | Partial | `src/studio_system.rs`, `src/ops_guard.rs` | Queue, workers and guard counters; no CPU/memory sampling, no diagnostics file |
 | HTTP API for every feature, bearer token, request-ID idempotency | Partial | `src/main.rs`, `src/identity.rs` | REST with optional sign-in; idempotency keys on `POST /api/runs` (body field, and since Phase 163 the `Idempotency-Key` header), on published `POST /api/run/{slug}` (Phase 163), on `/v1/chat/completions` and `/v1/responses` (Phase 170) and on signed webhook deliveries; not on chat, Arena, the MCP endpoints or any other write |
@@ -365,7 +365,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | --- | --- | --- | --- |
 | Isolation postures | Partial | `Dockerfile` | Whole process in Docker; no per-tool sandbox backend |
 | Command approval and per-tool rules | Partial | `src/permission.rs`, `src/approvals_inbox.rs` | Approval per node; tools inside an agent loop are not approved one by one |
-| Approval scope and hardline blocklist | Missing | — | Searched `rm -rf`, `allowlist` |
+| Approval scope and hardline blocklist | Partial | `src/command_guard.rs`, `tests/studio_phase190_command_guard_smoke.py` | Phase 190: a hardline blocklist for `shell_run` and `compute_run`, with no switch. An approval has no scope: none for a session or for a pattern (searched `allowlist`) |
 | YOLO mode | Has | `src/permission.rs` | `full_access` |
 | File-write safety, secrets kept from child processes, redaction, SSRF guard | Has | `src/agent_tools.rs`, `src/workflow_mcp_tool.rs`, `src/workflow_http.rs`, `integrations/net_guard.py` | The SSRF guard covers the `http` and `web_extract` tools. An MCP server over HTTP is reached at the address its owner configured, private or not. Phase 138 bounds directory inspection and hides inaccessible entries; file reads enforce their actual byte bound. Phase 139 checks final append size and credential shape, and rejects hard-linked/special-mode writes. Phase 141 removes credential-shaped object keys from shared redaction paths and redacts agent tool results before clipping (`src/workflow_nodes.rs`, `src/workflow_resilience.rs`). No website blocklist |
 | Docker hardening and egress proxy | Missing | — | `Dockerfile` sets no user, capability or resource limits |

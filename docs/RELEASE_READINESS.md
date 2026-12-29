@@ -349,6 +349,19 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of the commands an agent may not run (Phase 190)
+- **It is for mistakes, not for an enemy.** A script written and then run,
+  a path held in a variable, a glob such as `/et*`, an encoded text, or
+  the same done from Python gets past it. What holds a hostile command is
+  the sandbox (Phase 53), and the user the server runs as.
+- Only `shell_run` and `compute_run`. An MCP server, a script operation of
+  a plugin and a code node have their own bounds; a harness runs its own
+  commands under its own requests for leave, which this does not read.
+- The list is fixed, and nothing asks before a command that is not on it.
+- Refused also where it would be right, such as formatting a new data disk
+  of a rented machine: a person does that in a terminal of their own.
+- Nothing looks at how full a disk is.
+
 ### Limits of editing an earlier chat message (Phase 189)
 - What came after it is deleted, with no redo: there are no branches of a
   thread to go back to, but the forks made before.
