@@ -966,6 +966,14 @@ impl Yaml<'_> {
             let (key, value) = split_key(text)
                 .ok_or_else(|| Error::Invalid("unsupported YAML: expected `key: value`".into()))?;
             reject_yaml_indirection(value)?;
+            // A duplicate key must never silently replace an endpoint,
+            // server URL, authentication scheme, or other imported value.
+            // Do not include the raw key in the error (it may contain secrets).
+            if map.contains_key(key) {
+                return Err(Error::Invalid(
+                    "unsupported YAML: duplicate mapping key".into(),
+                ));
+            }
             self.at += 1;
             let parsed = if value == "|" || value == ">" || value == "|-" || value == ">-" {
                 let mut parts = Vec::new();
@@ -2083,6 +2091,30 @@ paths:
                 .to_string()
                 .contains("nesting")
         );
+    }
+
+    #[test]
+    fn yaml_duplicate_mapping_keys_are_refused_without_echoing_the_key() {
+        for spec in [
+            "url: first\nurl: second",
+            "url: first\n\"url\": second",
+            "'url': first\nurl: second",
+            "paths:\n  /items:\n    get: first\n    get: second",
+            "servers:\n  - url: first\n    url: second",
+            "private-label: first\nprivate-label: second",
+        ] {
+            let error = parse_yaml(spec).unwrap_err().to_string();
+            assert!(error.contains("duplicate mapping key"), "{error}");
+            assert!(!error.contains("private-label"), "{error}");
+        }
+        let separate = parse_yaml(
+            "left:\n  url: first\nright:\n  url: second\nservers:\n  - url: third\n  - url: fourth\ntext: |\n  url: fifth\n  url: sixth",
+        )
+        .unwrap();
+        assert_eq!(separate["left"]["url"], json!("first"));
+        assert_eq!(separate["right"]["url"], json!("second"));
+        assert_eq!(separate["servers"][1]["url"], json!("fourth"));
+        assert_eq!(separate["text"], json!("url: fifth\nurl: sixth"));
     }
 
     #[test]
