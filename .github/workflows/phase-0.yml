@@ -388,4 +388,5 @@ jobs:
           python3 tests/studio_phase194_nested_input_catalog_smoke.py
           python3 tests/studio_phase195_catalog_name_mask_smoke.py
           python3 tests/studio_phase196_input_catalog_views_smoke.py
+          python3 tests/studio_phase197_expression_preview_scope_smoke.py
           python3 tests/studio_phase109_drag_mapping_smoke.py
