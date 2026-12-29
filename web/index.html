@@ -361,6 +361,7 @@
       <h3>Costs &amp; Budget</h3>
       <div id="analytics-budget-status" class="analytics-budget-status"></div>
       <div class="analytics-budget-bar" aria-hidden="true"><span id="analytics-budget-fill"></span></div>
+      <div id="analytics-run-count" class="analytics-budget-status"></div>
       <form id="analytics-budget-form" class="analytics-budget-form">
         <label for="analytics-budget-limit">Monthly limit USD
           <input id="analytics-budget-limit" type="number" min="0" step="0.01" value="0">
@@ -370,6 +371,9 @@
         </label>
         <label for="analytics-budget-enforce" class="analytics-budget-enforce" title="Steps that call models are not started in this workspace once the month's metered spend reaches the limit. Other steps still run.">
           <input id="analytics-budget-enforce" type="checkbox"> Stop model calls at the limit
+        </label>
+        <label for="analytics-run-limit" title="Runs this workspace may start in a calendar month (UTC), however they are started. One past the limit fails before its first step. Sub-workflow runs are not counted. 0 is no limit.">Runs per month
+          <input id="analytics-run-limit" type="number" min="0" max="1000000000" step="1" value="0">
         </label>
         <button id="analytics-budget-save" type="submit">Save budget</button>
       </form>

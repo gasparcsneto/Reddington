@@ -258,6 +258,11 @@ impl SqliteStore {
         if open_run_count(&tx)? >= crate::model::MAX_OPEN_RUNS {
             return Err(Error::Capacity);
         }
+        if !crate::run_month::admit(&tx, &request.workflow_id, now)? {
+            return Err(refusal(
+                "The workspace has started as many runs as its monthly limit allows.",
+            ));
+        }
         let new_run = seed_run(&tx, &request, &selected, &input, now, Some(run_id))?;
         event(&tx, new_run, Some(node), RESUMED, now)?;
         for (id, output) in restored {

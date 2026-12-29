@@ -21,7 +21,7 @@ class Phase162ContractTests(unittest.TestCase):
         budget = squash(read("src/studio_budget.rs"))
         # Left out of a save, the switch is "not said", and what is stored is kept.
         self.assertIn('#[serde(default,skip_serializing_if="Option::is_none")]pubenforce:Option<bool>,', budget)
-        self.assertIn("VALUES(?1,?2,?3,?4,COALESCE(?5,0))", budget)
+        self.assertIn("VALUES(?1,?2,?3,?4,COALESCE(?5,0),COALESCE(?6,0))", budget)
         self.assertIn("enforce=COALESCE(?5,workspace_budgets.enforce)", budget)
         self.assertIn('"workspace_budgets","enforce","INTEGERNOTNULLDEFAULT0",', budget)
         # Only a budget that is enforced and above zero holds anything.

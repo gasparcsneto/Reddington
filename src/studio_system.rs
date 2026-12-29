@@ -345,9 +345,12 @@ fn fix_for(name: &str) -> Option<&'static str> {
 
 /// SQLite's own look at the file: pages, indexes and rows that do not fit.
 fn database_integrity(store: &SqliteStore) -> Result<String> {
-    let found: String = store
-        .connection
-        .query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
+    // The database as it is at one moment. Outside a transaction, a table that
+    // another process makes or drops while the check runs has the search
+    // tables fail to open, and a whole file is called damaged.
+    let moment = store.connection.unchecked_transaction()?;
+    moment.query_row("SELECT COUNT(*) FROM sqlite_master", [], |_| Ok(()))?;
+    let found: String = moment.query_row("PRAGMA quick_check(1)", [], |row| row.get(0))?;
     if found != "ok" {
         return Err(Error::Storage(format!(
             "the database file is damaged: {found}"

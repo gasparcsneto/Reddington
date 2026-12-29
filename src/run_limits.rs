@@ -128,6 +128,8 @@ pub enum LimitKind {
     Time,
     /// Not a ceiling of the run: its workspace's enforced monthly limit.
     MonthBudget,
+    /// Nor this: its workspace's monthly number of runs.
+    MonthRuns,
 }
 
 impl LimitKind {
@@ -139,6 +141,7 @@ impl LimitKind {
             Self::Steps => "run_limit_steps",
             Self::Time => "run_limit_time",
             Self::MonthBudget => "run_limit_month_budget",
+            Self::MonthRuns => "run_limit_month_runs",
         }
     }
 
@@ -149,6 +152,7 @@ impl LimitKind {
             Self::Steps,
             Self::Time,
             Self::MonthBudget,
+            Self::MonthRuns,
         ]
         .into_iter()
         .find(|kind| kind.code() == code)
@@ -161,6 +165,7 @@ impl LimitKind {
             Self::Steps => 3,
             Self::Time => 4,
             Self::MonthBudget => 5,
+            Self::MonthRuns => 6,
         }
     }
 
@@ -171,6 +176,7 @@ impl LimitKind {
             3 => Some(Self::Steps),
             4 => Some(Self::Time),
             5 => Some(Self::MonthBudget),
+            6 => Some(Self::MonthRuns),
             _ => None,
         }
     }

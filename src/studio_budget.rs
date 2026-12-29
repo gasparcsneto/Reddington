@@ -33,6 +33,10 @@ pub struct BudgetDraft {
     /// caller that knows only the limit and the warning cannot turn it off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub enforce: Option<bool>,
+    /// Runs the workspace may start in a calendar month; zero is no limit.
+    /// Left out of a save, it stays as it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub monthly_run_limit: Option<u32>,
 }
 
 fn default_warn() -> f64 {
@@ -46,6 +50,8 @@ pub struct WorkspaceBudget {
     pub warn_at_pct: f64,
     /// Whether the limit stops model calls, or only reports.
     pub enforce: bool,
+    /// Runs a calendar month may start, or zero for no limit.
+    pub monthly_run_limit: u32,
     pub updated_ms: i64,
 }
 
@@ -74,6 +80,13 @@ pub struct AnalyticsCosts {
     /// True while an enforced limit is reached: steps that call models are
     /// not handed out in this workspace.
     pub budget_blocked: bool,
+    /// Runs started in the current calendar month (UTC), sub-workflow runs
+    /// not counted, and runs the monthly number refused.
+    pub month_runs: u64,
+    pub month_runs_refused: u64,
+    /// True while the monthly number of runs is reached: a new run fails
+    /// before its first step.
+    pub runs_blocked: bool,
     pub local_zero_cost_runs: u64,
     pub by_provider: Vec<CostBreakdown>,
     pub by_model_class: Vec<CostBreakdown>,
@@ -94,6 +107,15 @@ impl BudgetDraft {
             return Err(Error::Invalid(
                 "warn_at_pct must be between 1 and 100".into(),
             ));
+        }
+        if self
+            .monthly_run_limit
+            .is_some_and(|limit| limit > crate::run_month::MAX_MONTHLY_RUNS)
+        {
+            return Err(Error::Invalid(format!(
+                "monthly_run_limit must be from 0 to {}",
+                crate::run_month::MAX_MONTHLY_RUNS
+            )));
         }
         Ok(())
     }
@@ -358,7 +380,7 @@ impl SqliteStore {
         let row = self
             .connection
             .query_row(
-                "SELECT monthly_limit_usd, warn_at_pct, updated_ms, enforce FROM workspace_budgets WHERE workspace_id=?1",
+                "SELECT monthly_limit_usd, warn_at_pct, updated_ms, enforce, monthly_run_limit FROM workspace_budgets WHERE workspace_id=?1",
                 [&workspace_id],
                 |row| {
                     Ok((
@@ -366,23 +388,28 @@ impl SqliteStore {
                         row.get::<_, f64>(1)?,
                         row.get::<_, i64>(2)?,
                         row.get::<_, bool>(3)?,
+                        row.get::<_, u32>(4)?,
                     ))
                 },
             )
             .optional()?;
         Ok(match row {
-            Some((monthly_limit_usd, warn_at_pct, updated_ms, enforce)) => WorkspaceBudget {
-                workspace_id,
-                monthly_limit_usd,
-                warn_at_pct,
-                enforce,
-                updated_ms,
-            },
+            Some((monthly_limit_usd, warn_at_pct, updated_ms, enforce, monthly_run_limit)) => {
+                WorkspaceBudget {
+                    workspace_id,
+                    monthly_limit_usd,
+                    warn_at_pct,
+                    enforce,
+                    monthly_run_limit,
+                    updated_ms,
+                }
+            }
             None => WorkspaceBudget {
                 workspace_id,
                 monthly_limit_usd: 0.0,
                 warn_at_pct: 80.0,
                 enforce: false,
+                monthly_run_limit: 0,
                 updated_ms: 0,
             },
         })
@@ -398,19 +425,21 @@ impl SqliteStore {
         let workspace_id = resolve_workspace_id(Some(workspace_id))?;
         self.require_workspace(&workspace_id)?;
         self.connection.execute(
-            "INSERT INTO workspace_budgets(workspace_id, monthly_limit_usd, warn_at_pct, updated_ms, enforce)
-             VALUES(?1,?2,?3,?4,COALESCE(?5,0))
+            "INSERT INTO workspace_budgets(workspace_id, monthly_limit_usd, warn_at_pct, updated_ms, enforce, monthly_run_limit)
+             VALUES(?1,?2,?3,?4,COALESCE(?5,0),COALESCE(?6,0))
              ON CONFLICT(workspace_id) DO UPDATE SET
                 monthly_limit_usd=excluded.monthly_limit_usd,
                 warn_at_pct=excluded.warn_at_pct,
                 updated_ms=excluded.updated_ms,
-                enforce=COALESCE(?5, workspace_budgets.enforce)",
+                enforce=COALESCE(?5, workspace_budgets.enforce),
+                monthly_run_limit=COALESCE(?6, workspace_budgets.monthly_run_limit)",
             params![
                 workspace_id,
                 draft.monthly_limit_usd,
                 draft.warn_at_pct,
                 now,
-                draft.enforce
+                draft.enforce,
+                draft.monthly_run_limit
             ],
         )?;
         let budget = self.workspace_budget(&workspace_id)?;
@@ -426,6 +455,7 @@ impl SqliteStore {
                     "monthly_limit_usd": budget.monthly_limit_usd,
                     "warn_at_pct": budget.warn_at_pct,
                     "enforce": budget.enforce,
+                    "monthly_run_limit": budget.monthly_run_limit,
                 }),
             },
             now,
@@ -441,7 +471,9 @@ impl SqliteStore {
         let mut completion_tokens = 0_u64;
         let mut estimated_cost_usd = 0.0;
         let mut month_cost_usd = 0.0;
-        let month_start = crate::datetime::month_start_ms(crate::studio_audit::now_ms());
+        let now = crate::studio_audit::now_ms();
+        let month_start = crate::datetime::month_start_ms(now);
+        let runs = crate::run_month::in_month(&self.connection, &workspace_id, now)?;
         let mut by_provider: BTreeMap<String, CostAccum> = BTreeMap::new();
         let mut by_model_class: BTreeMap<String, CostAccum> = BTreeMap::new();
         let mut by_locality: BTreeMap<String, CostAccum> = BTreeMap::new();
@@ -568,6 +600,10 @@ impl SqliteStore {
             month_cost_usd,
             month_metered_cost_usd,
             budget_blocked,
+            month_runs: runs.started,
+            month_runs_refused: runs.refused,
+            runs_blocked: budget.monthly_run_limit > 0
+                && runs.started >= u64::from(budget.monthly_run_limit),
             local_zero_cost_runs,
             by_provider: into_breakdown(by_provider),
             by_model_class: into_breakdown(by_model_class),
@@ -702,6 +738,7 @@ mod month_tests {
                     monthly_limit_usd: limit,
                     warn_at_pct: 80.0,
                     enforce: Some(enforce),
+                    monthly_run_limit: None,
                 },
                 NOW,
             )
@@ -976,6 +1013,7 @@ mod month_tests {
                         monthly_limit_usd: limit,
                         warn_at_pct: 80.0,
                         enforce,
+                        monthly_run_limit: None,
                     },
                     NOW,
                 )

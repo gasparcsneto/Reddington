@@ -349,6 +349,27 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of the monthly number of runs (Phase 184)
+- A month is the calendar month in UTC. There is no other period, and no
+  number per workflow or per person.
+- Runs by hand count like the others, so a workspace at its limit cannot
+  try a workflow either until the limit is raised.
+- Each refused run is kept as a failed run with its input: a webhook that
+  is called ten thousand times past the limit leaves ten thousand failed
+  runs, which the run expiry clears like any other.
+- A workflow's error workflow is a run too. At the limit it is refused as
+  well, so nobody is told by it that the limit was reached.
+- An idempotency key whose run was refused is answered with that refused
+  run, also after the limit is raised: the caller needs another key.
+- Runs only. The direct chat, the Arena and harness sessions start no run
+  and are not counted.
+- A store from before this phase is given, at its first opening, the runs
+  it still holds: runs that were deleted before are not in the count, and
+  each is counted for the workspace its workflow is in at that moment. A
+  process of an older version on the same database counts nothing; mixed
+  versions were not tested.
+- One row a workspace a month, never pruned.
+
 ### Limits of a suggested thread name (Phase 183)
 - It is asked for, one thread at a time. No thread is named by a model on
   its own, and there is no purpose line under a thread's name.
@@ -931,8 +952,9 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   step's spend is written when its attempt ends: a step in progress over
   the last midnight of a month is charged whole to the new month, and the
   calls it makes after midnight are still held to what the old month had
-  left when it was handed out. There is no other period, no limit per
-  workflow or per person, and no count of executions.
+  left when it was handed out. There is no other period and no limit per
+  workflow or per person. The number of runs is limited apart from this
+  (Phase 184).
 - A store from before the month table is given, at its first opening by
   this version, what its spend rows hold, each in the month it was last
   written in. A process of an older version writing to the same database
