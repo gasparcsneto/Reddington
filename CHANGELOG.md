@@ -1053,3 +1053,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 198-R: the Map Data picker clears its preview on input before debouncing, fences late replies against the field/template and generation, and closes when the node editor is left or reopened. No runtime, schema or dependency.
 
 - Phase 199-R: Fit to view measures visible canvas overlays and actual node dimensions, aiming for a clear viewport rectangle without changing saved positions or zoom limits. Very large graphs may still need manual panning. No layout redesign, schema or dependency.
+
+- Phase 200-R: changing between Canvas, Split and Chat dismisses the primary rail overlay and synchronizes its pressed state, without clearing chat drafts, editing forms or separately opened managers. No route, schema or dependency.
