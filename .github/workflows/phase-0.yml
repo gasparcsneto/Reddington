@@ -223,6 +223,7 @@ jobs:
           python3 tests/studio_phase177_relative_schedule_smoke.py
           python3 tests/studio_phase178_doctor_smoke.py
           python3 tests/studio_phase194_database_capacity_smoke.py
+          python3 tests/studio_phase195_markdown_sticky_notes_smoke.py
           python3 tests/studio_phase179_schedule_jitter_smoke.py
           python3 tests/studio_phase180_run_keep_count_smoke.py
           python3 tests/studio_phase181_cron_seconds_smoke.py
@@ -385,3 +386,4 @@ jobs:
           python3 tests/studio_phase192_run_annotations_smoke.py
           python3 tests/studio_phase192_run_annotations_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
+          python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
