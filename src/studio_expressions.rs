@@ -420,7 +420,9 @@ fn flatten_prefixed(payload: &Payload, prefix: &str) -> Vec<FieldToken> {
         return fields;
     }
     for (key, value) in payload {
-        push_field(&mut fields, &format!("{prefix}.{key}"), value);
+        if !looks_like_secret_value(key) {
+            push_field(&mut fields, &format!("{prefix}.{key}"), value);
+        }
     }
     fields
 }
@@ -436,6 +438,11 @@ fn flatten_fields(payload: &Payload, node_id: Option<&str>) -> Vec<FieldToken> {
     }
     let mut remaining_descendants = 256;
     for (key, value) in payload {
+        // A payload can use arbitrary strings as object keys, including
+        // credential-shaped material. Do not publish such keys as tokens.
+        if looks_like_secret_value(key) {
+            continue;
+        }
         let path = match node_id {
             Some(node_id) => format!("{node_id}.{key}"),
             None => key.clone(),
@@ -527,7 +534,9 @@ fn push_field(fields: &mut Vec<FieldToken>, path: &str, value: &Value) {
     });
     if let Some(object) = value.as_object() {
         for (key, child) in object {
-            push_field(fields, &format!("{path}.{key}"), child);
+            if !looks_like_secret_value(key) {
+                push_field(fields, &format!("{path}.{key}"), child);
+            }
         }
     }
 }
@@ -542,9 +551,11 @@ fn sensitive_catalog_name(name: &str) -> bool {
 
 fn has_sensitive_catalog_field(value: &Value) -> bool {
     match value {
-        Value::Object(fields) => fields
-            .iter()
-            .any(|(key, value)| sensitive_catalog_name(key) || has_sensitive_catalog_field(value)),
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            sensitive_catalog_name(key)
+                || looks_like_secret_value(key)
+                || has_sensitive_catalog_field(value)
+        }),
         Value::Array(items) => items.iter().any(has_sensitive_catalog_field),
         _ => false,
     }
@@ -803,6 +814,35 @@ mod tests {
             .find(|field| field.token == "{{$node.produce.customer}}")
             .unwrap();
         assert_eq!(customer.preview, "Alice");
+    }
+
+    #[test]
+    fn catalog_omits_credential_shaped_keys_and_masks_their_parents() {
+        use serde_json::json;
+        // Ordinary synthetic data exercising the existing opaque-value
+        // heuristic, not a real provider token.
+        let key = format!("opaque{}", "aB3d".repeat(8));
+        let payload = Payload::from_iter([
+            (key.clone(), json!("top-private")),
+            (
+                "nested".into(),
+                json!({(key.clone()): {"inner": "nested-private"}}),
+            ),
+            ("items".into(), json!([{(key.clone()): "array-private"}])),
+            ("customer".into(), json!("Alice")),
+        ]);
+        for fields in [
+            flatten_fields(&payload, Some("produce")),
+            flatten_prefixed(&payload, "trigger"),
+            flatten_prefixed(&payload, "input"),
+        ] {
+            let encoded = serde_json::to_string(&fields).unwrap();
+            for hidden in [&key[..], "top-private", "nested-private", "array-private"] {
+                assert!(!encoded.contains(hidden), "{hidden}");
+            }
+            assert!(fields.iter().any(|field| field.preview == "Alice"));
+            assert!(fields.iter().any(|field| field.preview == MASK));
+        }
     }
 
     #[test]
