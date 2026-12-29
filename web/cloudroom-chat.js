@@ -1,5 +1,6 @@
 import { keptTexts } from './chat-kept.js'
 import { chatPersona } from './chat-persona.js'
+import { chatSnippets } from './chat-snippets.js'
 
 const byId = (id) => document.getElementById(id)
 
@@ -18,6 +19,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   }
 
   const personaDialog = chatPersona({ request, scoped, onSaved: refresh })
+  chatSnippets({ box: byId('cloudroom-prompt'), list: byId('cloudroom-snippets'), request, scoped, message })
   const kept = keptTexts({ box: byId('cloudroom-prompt'), openPlace, redraw: () => renderMessages(), message })
   let refreshes = 0
   let listedIn = null

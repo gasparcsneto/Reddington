@@ -668,6 +668,11 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .dlq-input-editor { width: 100%; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .75rem; }
 .graph-node.dlq-failed { box-shadow: 0 0 0 3px #c2410c80, 0 0 0 7px #c2410c33; border-color: #c2410c; }
 .cloudroom-shell { display: grid; grid-template-columns: minmax(140px, 180px) minmax(0, 1fr); gap: 8px; min-width: 0; }
+.cloudroom-snippets { margin: 4px 0 0; padding: 4px; list-style: none; max-height: 220px; overflow: auto; border: 1px solid var(--edge); border-radius: 8px; background: #fff; }
+.cloudroom-snippets li { display: flex; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; font-size: 13px; }
+.cloudroom-snippets li strong { white-space: nowrap; }
+.cloudroom-snippets li span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; opacity: .7; }
+.cloudroom-snippets li[aria-selected="true"], .cloudroom-snippets li:hover { background: var(--paper); }
 .cloudroom-kept { margin: 8px 0; padding: 8px 10px; border: 1px dashed var(--edge); border-radius: 8px; }
 .cloudroom-kept p { margin: 4px 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .cloudroom-threads { border: 1px solid var(--edge); border-radius: 8px; padding: 8px; background: #fffdfa; min-width: 0; }

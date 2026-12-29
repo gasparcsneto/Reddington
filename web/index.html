@@ -1166,8 +1166,9 @@
             </div>
             <div id="cloudroom-messages" class="cloudroom-messages" aria-label="Thread messages"></div>
             <label for="cloudroom-prompt">Thread message
-              <textarea id="cloudroom-prompt" rows="2" maxlength="8192" placeholder="Send a persisted Cloudroom message."></textarea>
+              <textarea id="cloudroom-prompt" rows="2" maxlength="8192" aria-autocomplete="list" aria-controls="cloudroom-snippets" placeholder="Send a persisted Cloudroom message. Type / for a prompt of the library."></textarea>
             </label>
+            <ul id="cloudroom-snippets" class="cloudroom-snippets" role="listbox" aria-label="Prompts of the library" hidden></ul>
             <div class="chat-actions">
               <button id="cloudroom-send" class="primary" type="button">Send Thread</button>
             </div>

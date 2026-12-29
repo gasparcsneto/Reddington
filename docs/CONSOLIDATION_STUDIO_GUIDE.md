@@ -848,6 +848,17 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 187: a prompt of the library put into a chat message
+
+`web/chat-snippets.js`. In the message box of a chat thread, a slash at the beginning or after a space lists the prompts of the workspace's library, eight at most. Letters after it narrow the list by name or id; names that begin with them come first.
+
+- **Down**, **Up** choose, **Enter** or **Tab** puts the prompt in, **Escape** puts the list away. A click does as Enter does. With only the slash typed nothing is chosen yet, so Enter is a new line.
+- What is put in is the prompt's user template, in place of the slash and the letters. The rest of the message stays.
+- The first name between double braces (`{{subject}}`) is selected, so that typing takes its place, and the page names them all. A message is sent as it is written: a name left there is sent as it is.
+- The prompt's system prompt is not used. For that, see **Persona** on the thread (Phase 185). A prompt whose template is only `{{message}}` has nothing to put in and is not listed.
+
+Snippets are written and changed in the prompt library (**Prompts**).
+
 ## Phase 186: the last message of a thread, taken back or asked again
 
 On the last message of the person in a chat thread:

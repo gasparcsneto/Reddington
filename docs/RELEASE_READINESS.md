@@ -349,6 +349,16 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of a library prompt put into a chat message (Phase 187)
+- Only in the message box of a chat thread: not in the command box, Side
+  Chat, a published app or a chat app such as Telegram, and an API caller
+  uses `POST /api/prompts/{id}/render`.
+- Eight prompts are listed, with no way to see more but more letters.
+- The names to fill in are not asked for one by one: the first is
+  selected, the others are found by eye.
+- The message box holds 8,192 characters. A prompt that does not fit in
+  what is left of them is not put in.
+
 ### Limits of taking back a chat message (Phase 186)
 - What is taken out is deleted, the answer included: there is no redo and
   no list of earlier answers. To keep one, fork the thread first.
