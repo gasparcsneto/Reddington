@@ -1220,8 +1220,8 @@ mod tests {
         }
         // Cut at a word, or within one too long; never past what a title may be.
         assert_eq!(
-            title_from_reply(&"word ".repeat(100)).unwrap(),
-            ["word"; 12].join(" ")
+            title_from_reply(&"apples ".repeat(100)).unwrap(),
+            ["apples"; 8].join(" ")
         );
         for long in ["x".repeat(500), "語".repeat(500), "語語 ".repeat(200)] {
             let title = title_from_reply(&long).unwrap();
