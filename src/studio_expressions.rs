@@ -595,6 +595,24 @@ mod tests {
     }
 
     #[test]
+    fn input_catalog_offers_exact_node_and_input_tokens() {
+        let payload = Payload::from_iter([
+            ("customer".into(), Value::String("Alice".into())),
+            ("region".into(), Value::String("BR".into())),
+        ]);
+        let fields = flatten_fields(&payload, Some("produce"));
+        for (token, expected) in [
+            ("{{$node.produce.customer}}", "Alice"),
+            ("{{$node.produce.region}}", "BR"),
+            ("{{input.region}}", "BR"),
+        ] {
+            let matching: Vec<_> = fields.iter().filter(|field| field.token == token).collect();
+            assert_eq!(matching.len(), 1);
+            assert_eq!(matching[0].preview, expected);
+        }
+    }
+
+    #[test]
     fn whole_node_and_leaf_previews_mask_secret_material() {
         let secret = format!("sk-{}", "aB3d".repeat(8));
         let payload = Payload::from_iter([
