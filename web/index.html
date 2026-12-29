@@ -2559,10 +2559,10 @@
         </label>
         <label class="checkbox-row" for="web-extract-html-toggle">
           <input id="web-extract-html-toggle" type="checkbox">
-          Use inline HTML (offline / webhook)
+          Use inline HTML or feed XML (offline / webhook)
         </label>
         <div id="web-extract-html-fields" hidden>
-          <label for="web-extract-html">Inline HTML
+          <label for="web-extract-html">Inline HTML or feed XML
             <textarea id="web-extract-html" rows="6" maxlength="65536" spellcheck="false" placeholder="<article><h1>Title</h1><p>Body</p></article>"></textarea>
           </label>
         </div>
@@ -2572,6 +2572,7 @@
             <option value="text">Plain Text</option>
             <option value="links">Links Only</option>
             <option value="metadata">Metadata</option>
+            <option value="feed">RSS or Atom Feed</option>
           </select>
         </label>
         <label for="web-extract-selector">Selector filter

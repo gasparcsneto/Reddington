@@ -1,4 +1,5 @@
 const byId = (id) => document.getElementById(id)
+const MODES = { markdown: 'MD', text: 'TEXT', links: 'LINKS', metadata: 'META', feed: 'FEED' }
 
 export function webExtractStudio({ request, scoped, message }) {
   const state = { testing: false }
@@ -18,8 +19,7 @@ export function webExtractStudio({ request, scoped, message }) {
 
   function badges(node) {
     const binding = node.web_extract ?? defaultBinding()
-    const mode = (binding.mode ?? 'markdown').toUpperCase()
-    const items = [`WEB • ${mode === 'MARKDOWN' ? 'MD' : mode === 'LINKS' ? 'LINKS' : mode === 'TEXT' ? 'TEXT' : 'META'}`]
+    const items = [`WEB • ${MODES[binding.mode ?? 'markdown'] ?? 'META'}`]
     if (binding.auto_ingest_knowledge) items.push('WEB • +KB')
     return items
   }
@@ -42,6 +42,7 @@ export function webExtractStudio({ request, scoped, message }) {
     byId('web-extract-html').value = binding.html_input ?? ''
     byId('web-extract-mode').value = binding.mode ?? 'markdown'
     byId('web-extract-selector').value = binding.selector ?? ''
+    byId('web-extract-selector').disabled = binding.mode === 'feed'
     byId('web-extract-max-chars').value = binding.max_chars ?? 12000
     byId('web-extract-timeout').value = binding.timeout_s ?? 12
     byId('web-extract-auto-ingest').checked = Boolean(binding.auto_ingest_knowledge)
@@ -54,11 +55,12 @@ export function webExtractStudio({ request, scoped, message }) {
     const htmlEnabled = Boolean(byId('web-extract-html-toggle')?.checked)
     const html = byId('web-extract-html')?.value ?? ''
     const selector = byId('web-extract-selector')?.value.trim() ?? ''
+    const mode = byId('web-extract-mode')?.value ?? 'markdown'
     return {
       url: byId('web-extract-url')?.value.trim() ?? '',
       html_input: htmlEnabled && html.trim() ? html : undefined,
-      mode: byId('web-extract-mode')?.value ?? 'markdown',
-      selector: selector || undefined,
+      mode,
+      selector: mode === 'feed' ? undefined : selector || undefined,
       max_chars: Number(byId('web-extract-max-chars')?.value ?? 12000),
       timeout_s: Number(byId('web-extract-timeout')?.value ?? 12),
       auto_ingest_knowledge: Boolean(byId('web-extract-auto-ingest')?.checked),
@@ -77,8 +79,9 @@ export function webExtractStudio({ request, scoped, message }) {
     const heading = document.createElement('strong')
     heading.textContent = result.ok ? (result.title || 'Untitled page') : 'Extract failed'
     const meta = document.createElement('p')
+    const entries = result.output?.feed_entries
     meta.textContent = result.ok
-      ? `${result.link_count ?? 0} links · ${result.char_count ?? 0} chars`
+      ? Array.isArray(entries) ? `${entries.length} feed entries` : `${result.link_count ?? 0} links · ${result.char_count ?? 0} chars`
       : (result.error || 'Extraction failed')
     const snippet = document.createElement('pre')
     snippet.textContent = result.markdown_preview || result.markdown || ''
