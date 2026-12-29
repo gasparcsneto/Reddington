@@ -1052,3 +1052,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 194-R: the shared input catalog offers bounded explicit nested object and array-index node references without additional value previews; keys unaddressable in path syntax or resembling secret values are not suggested as explicit tokens. No runtime expression, schema or dependency change.
 
 - Phase 195-R: passive upstream catalog previews mask sensitive named fields and containing objects/arrays even when their values have no recognizable credential shape. Ordinary scalar previews and workflow execution unchanged. No schema or dependency.
+
+- Phase 196-R: the existing INPUT Table and JSON tabs now display the same scoped searchable field catalog with bounded masked previews, not the original payload. Table references can be clicked or dragged; JSON is read-only. No runtime, schema or dependency.
