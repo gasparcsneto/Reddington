@@ -958,12 +958,25 @@ mod tests {
         let (folder, path) = scratch_file("at-once");
         drop(SqliteStore::open(&path).unwrap());
         // As the doctor command beside the Studio: each with its own connection.
-        let checks: Vec<_> = (0..4)
-            .map(|_| {
-                let path = path.clone();
+        // Opened before any of them writes, and few enough writes in all that
+        // the last to get the lock gets it well within the store's busy wait,
+        // also on a slow disk: this is about their tables, not about waiting.
+        let mut stores: Vec<_> = (0..4).map(|_| SqliteStore::open(&path).unwrap()).collect();
+        // While one check has its table, the others see none.
+        let (first, others) = stores.split_at_mut(1);
+        write_round_trip(&mut first[0], || {
+            assert!(others.iter().all(|store| named(store, SCRATCH_TABLE) == 0));
+            Ok(())
+        })
+        .unwrap();
+        let together = std::sync::Arc::new(std::sync::Barrier::new(stores.len()));
+        let checks: Vec<_> = stores
+            .into_iter()
+            .map(|mut store| {
+                let together = together.clone();
                 std::thread::spawn(move || {
-                    let mut store = SqliteStore::open(&path).unwrap();
-                    (0..40)
+                    together.wait();
+                    (0..10)
                         .map(|_| database_write(&mut store).map_err(|error| error.to_string()))
                         .collect::<Vec<_>>()
                 })
