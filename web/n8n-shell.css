@@ -723,6 +723,8 @@ body.logs-open #canvas-logs-panel {
   margin-bottom: 10px;
 }
 
+.node-editor-pane[data-pane="input"] .node-editor-tabs { flex-wrap: wrap; }
+
 .node-editor-tabs button[aria-pressed="true"] {
   background: #fff1ef;
   border-color: #fecaca;
