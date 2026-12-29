@@ -169,6 +169,12 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### An agent that goes round in circles (Phase 191)
+
+- An agent whose last two tool calls repeated earlier ones, with the same arguments and the same results, is told so with the results. After four in a row the step ends as failed, in place of going on to the iteration limit.
+- Calls that wait are not counted: the ones that look at a compute host, and any that took five seconds or more.
+- No setting, workflow schema or SQLite change.
+
 ### Commands an agent may not run (Phase 190)
 
 - `shell_run` and `compute_run` refuse a command that would delete the whole machine, a system folder or a home folder, erase or write over a disk, turn the machine off, end every process or start copies of itself without end. No permission mode lifts it, `full_access` included, and there is no setting for it.

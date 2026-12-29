@@ -349,6 +349,18 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of stopping an agent that goes round in circles (Phase 191)
+- **An agent that repeated itself and then finished may now fail.** Four
+  calls in a row with nothing new end the step, where before it had until
+  its iteration limit. There is no setting for it.
+- Only the same call counts: one that changes a word of its arguments each
+  time, or whose result holds the time, is not seen.
+- An MCP call or a page that is looked at again and again for a change,
+  and answers at once with none, counts as going round in circles.
+- Results are compared as the model reads them, cut and redacted.
+- What is final is not checked: no test or second look decides whether the
+  agent did what it says.
+
 ### Limits of the commands an agent may not run (Phase 190)
 - **It is for mistakes, not for an enemy.** A script written and then run,
   a path held in a variable, a glob such as `/et*`, an encoded text, or

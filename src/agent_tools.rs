@@ -344,6 +344,10 @@ pub fn transcript(prompt: &str, calls: &[Invocation]) -> String {
             call.result
         ));
     }
+    if let Some(advice) = crate::agent_loop_guard::advice(calls) {
+        text.push('\n');
+        text.push_str(&advice);
+    }
     text.push_str("\nCall another tool with a JSON object, or reply with the final answer.");
     text
 }
