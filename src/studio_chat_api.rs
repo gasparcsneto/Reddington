@@ -1,5 +1,6 @@
 //! HTTP admission for persistent Cloudroom chat sessions.
 use crate::identity::{self, Access};
+use crate::title_gate::{CALLS, GATE};
 use crate::token_streams::{self, RunToken};
 use crate::{ApiResult, Store, db, now_ms};
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
@@ -10,7 +11,9 @@ use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
 use futures_util::stream::Stream;
 use reddington::model::{Error, StartRun};
-use reddington::model_providers::{ModelProvider, ProviderKind};
+use reddington::model_providers::{
+    Locality, ModelProvider, ProviderKind, contains_secret_material,
+};
 use reddington::ports::ExecutionQueue;
 use reddington::studio_chat::{
     ChatForkRequest, ChatMessage, ChatMessageDraft, ChatMessageInsert, ChatSession,
@@ -25,6 +28,9 @@ use tokio::sync::mpsc;
 
 /// The provider of a thread that names none.
 const DEFAULT_PROVIDER: &str = "llama-local";
+/// What a model may write when asked for a name: a few words, and some room
+/// for one that thinks first.
+const TITLE_MAX_TOKENS: u32 = 256;
 const RUN_TIMEOUT: Duration = Duration::from_secs(20);
 const STREAM_RUN_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -183,6 +189,10 @@ async fn suggest_title(
     Path(id): Path<String>,
 ) -> ApiResult<Response> {
     operator(&access, &identity)?;
+    // Held until this request ends, however it ends.
+    let Some(turn) = GATE.enter(&id, Instant::now()) else {
+        return Err(Error::Conflict("this thread is already asking for a title".into()).into());
+    };
     let (asked_with, request) = db(store.clone(), {
         let id = id.clone();
         move |store| {
@@ -198,6 +208,13 @@ async fn suggest_title(
             if !provider.enabled {
                 return Err(Error::Conflict("Model provider is disabled.".into()));
             }
+            // The first messages may be older than the provider: they were not
+            // written to be sent to whoever runs this one, nor to cost anything.
+            if provider.locality != Locality::Local {
+                return Err(Error::Conflict(
+                    "only a local model is asked for a title; rename the thread".into(),
+                ));
+            }
             // What the server wrote in place of an answer says nothing of the subject.
             let said: Vec<ChatMessage> = detail
                 .messages
@@ -207,6 +224,11 @@ async fn suggest_title(
             let prompt = title_prompt(&said).ok_or_else(|| {
                 Error::Conflict("the thread has no message to take a title from".into())
             })?;
+            if contains_secret_material(&prompt) {
+                return Err(Error::Conflict(
+                    "the thread's first messages look like they hold a secret; rename it".into(),
+                ));
+            }
             let request = DispatchRequest {
                 model_id: session
                     .model_id
@@ -222,7 +244,22 @@ async fn suggest_title(
         }
     })
     .await?;
-    let title = match workflow_model::dispatch(&request).await {
+    if let Err(wait) = turn.call(Instant::now()) {
+        let seconds = wait.as_millis().div_ceil(1_000).to_string();
+        let mut answer = (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({
+                "error": "too_many_titles",
+                "message": format!("This thread asked for a title {CALLS} times in a minute; try again in {seconds} s."),
+            })),
+        )
+            .into_response();
+        if let Ok(value) = HeaderValue::from_str(&seconds) {
+            answer.headers_mut().insert(header::RETRY_AFTER, value);
+        }
+        return Ok(answer);
+    }
+    let title = match workflow_model::dispatch_short(&request, TITLE_MAX_TOKENS).await {
         Ok(reply) => title_from_reply(&reply),
         Err(_) => None,
     };

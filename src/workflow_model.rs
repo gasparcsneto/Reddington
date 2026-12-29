@@ -266,6 +266,7 @@ fn helper_path() -> PathBuf {
 fn helper_command(
     request: &DispatchRequest,
     stream: bool,
+    max_tokens: Option<u32>,
 ) -> std::result::Result<(Command, Vec<u8>), Failure> {
     let url = chat_url(&request.provider).map_err(|_| Failure::InvalidOutput)?;
     let payload = json!({
@@ -284,7 +285,8 @@ fn helper_command(
         "timeout_ms": 35_000,
         "images": request.images,
         "system": request.system_prompt,
-        "stream": stream
+        "stream": stream,
+        "max_tokens": max_tokens
     });
     let encoded = serde_json::to_vec(&payload).map_err(|_| Failure::InvalidOutput)?;
     let mut command = Command::new("/usr/bin/python3");
@@ -402,7 +404,23 @@ async fn dispatch_unmetered(request: &DispatchRequest) -> std::result::Result<St
             StreamEnd::Cancelled(_) => Err(Failure::Transient),
         };
     }
-    let (mut command, encoded) = helper_command(request, false)?;
+    ask_once(request, None).await
+}
+
+/// One call whose answer the provider is told to keep within `max_tokens`,
+/// for a caller outside a workflow step: nothing is counted against a run.
+pub async fn dispatch_short(
+    request: &DispatchRequest,
+    max_tokens: u32,
+) -> std::result::Result<String, Failure> {
+    ask_once(request, Some(max_tokens)).await
+}
+
+async fn ask_once(
+    request: &DispatchRequest,
+    max_tokens: Option<u32>,
+) -> std::result::Result<String, Failure> {
+    let (mut command, encoded) = helper_command(request, false, max_tokens)?;
     let mut child = command.spawn().map_err(|_| Failure::Transient)?;
     let mut stdin = child.stdin.take().ok_or(Failure::Transient)?;
     stdin
@@ -504,7 +522,7 @@ async fn stream_unmetered(
     mut on_delta: impl FnMut(&str),
     cancelled: impl Future<Output = ()>,
 ) -> std::result::Result<StreamEnd, Failure> {
-    let (mut command, encoded) = helper_command(request, true)?;
+    let (mut command, encoded) = helper_command(request, true, None)?;
     let mut child = command.spawn().map_err(|_| Failure::Transient)?;
     let mut stdin = child.stdin.take().ok_or(Failure::Transient)?;
     stdin

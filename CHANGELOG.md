@@ -177,11 +177,13 @@ Each phase landed as one pull request with its own smoke test in
 - New SQLite table `workspace_month_runs` and one new column; `user_version` stays 72. No workflow schema change.
 - Fixed: `reddington doctor` and the self-check in System Health could call a whole database damaged (`vtable constructor failed: knowledge_chunks_fts`) when another process made or dropped a table at the same moment. The file is now looked at as it is at one moment.
 
-### A thread asks its model for a name (Phase 183)
+### A thread asks its local model for a name (Phase 183)
 
-- `POST /api/chat/sessions/{id}/title/suggest`: the thread's own model is asked once for a name, from the first message and the first answer to it, and the thread gets it. **Suggest name**, beside **Rename** on the thread's line, does the same.
+- `POST /api/chat/sessions/{id}/title/suggest`: the thread's own model, if it is a local one, is asked once for a name, from the first message and the first answer to it, and the thread gets it. **Suggest name**, beside **Rename** on the thread's line, does the same.
 - Nothing is asked on its own: a new thread is still named after the beginning of its first message.
-- An answer that holds no name leaves the name as it was (502 `no_title`), and so does a rename made while the model was answering (409). A harness thread, a disabled provider and a thread without a message are refused before any call (409).
+- Held by the server, not by the button: one call at a time a thread (409), three a minute (429 with `Retry-After`), an answer of at most 256 tokens.
+- A cloud provider is never asked (409): neither the messages nor the cost go anywhere. Neither is a harness, a disabled provider, a thread without a message, or one whose first messages look like they hold a secret.
+- An answer that holds no name leaves the name as it was (502 `no_title`), and so does a rename made while the model was answering (409).
 - No workflow schema or SQLite change.
 
 ### A webhook answered with a file of the File Vault (Phase 182)

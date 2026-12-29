@@ -15,7 +15,7 @@ class Phase44ContractTests(unittest.TestCase):
         self.assertRegex(dispatch, r"LIVE_TOKENS\s*\.try_with\(")
         self.assertIn("stream_unmetered(", dispatch)
         # Outside a live scope the plain helper call is unchanged.
-        self.assertIn("helper_command(request, false)", dispatch)
+        self.assertIn("ask_once(request, None).await", dispatch)
 
     def test_the_worker_scopes_every_model_node_and_keeps_the_step_on_the_heap(self):
         main = (ROOT / "src" / "main.rs").read_text()
