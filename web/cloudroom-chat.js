@@ -1,3 +1,4 @@
+import { keptTexts } from './chat-kept.js'
 import { chatPersona } from './chat-persona.js'
 import { chatSnippets } from './chat-snippets.js'
 
@@ -19,6 +20,14 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
 
   const personaDialog = chatPersona({ request, scoped, onSaved: refresh })
   chatSnippets({ box: byId('cloudroom-prompt'), list: byId('cloudroom-snippets'), request, scoped, message })
+  const kept = keptTexts({ box: byId('cloudroom-prompt'), openPlace, redraw: () => renderMessages(), message })
+  let refreshes = 0
+  let listedIn = null
+
+  // What is open now: a thread, in a workspace.
+  function openPlace() {
+    return { thread: state.activeId, workspace: scoped('/') }
+  }
 
   function sessions() {
     return state.sessions
@@ -60,8 +69,18 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   }
 
   async function refresh() {
+    // Overtaken by a later one (another thread was opened), it draws nothing:
+    // what it read may be of the thread that was open before.
+    const mine = ++refreshes
+    // The thread that was open stays in the workspace that was left.
+    if (listedIn !== null && listedIn !== scoped('/')) {
+      state.activeId = null
+      state.detail = null
+    }
+    listedIn = scoped('/')
     const query = state.query ? `&q=${encodeURIComponent(state.query)}` : ''
     const listed = await request(scoped(`/api/chat/sessions?x=1${query}`), undefined, 'GET')
+    if (mine !== refreshes) return state.detail
     state.sessions = listed.sessions ?? []
     // A search narrows the list. The open conversation stays open even when
     // it is not among the matches: it used to be swapped for the first match
@@ -73,12 +92,15 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     if (!state.activeId && state.sessions[0]) state.activeId = state.sessions[0].id
     if (state.activeId) {
       const opened = state.activeId
-      state.detail = await request(`/api/chat/sessions/${opened}`, undefined, 'GET').catch(error => {
+      const detail = await request(`/api/chat/sessions/${opened}`, undefined, 'GET').catch(error => {
+        if (mine !== refreshes) return null
         // Open, filtered out of the list and gone: fall back to a match.
         if (listedActive) throw error
         state.activeId = state.sessions[0]?.id ?? null
         return state.activeId ? request(`/api/chat/sessions/${state.activeId}`, undefined, 'GET') : null
       })
+      if (mine !== refreshes) return state.detail
+      state.detail = detail
     } else {
       state.detail = null
     }
@@ -86,9 +108,11 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       const listed = await request('/api/harnesses', undefined, 'GET').catch(() => null)
       state.harnesses = listed?.harnesses ?? []
     }
-    state.harness = state.activeId
+    const harness = state.activeId
       ? await request(`/api/chat/sessions/${state.activeId}/harness`, undefined, 'GET').catch(() => null)
       : null
+    if (mine !== refreshes) return state.detail
+    state.harness = harness
     render()
     return state.detail
   }
@@ -97,21 +121,30 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   // to run, so the thread starts on a model instead.
   async function openThread() {
     const workflowId = getWorkflowId?.()
+    const path = scoped('/api/chat/sessions')
     const direct = { title: 'Untitled thread', mode: 'direct_model', provider_id: defaultProvider() }
-    if (!workflowId) return request(scoped('/api/chat/sessions'), direct)
+    if (!workflowId) return request(path, direct)
     try {
-      return await request(scoped('/api/chat/sessions'), { title: 'Untitled thread', mode: 'workflow', workflow_id: workflowId })
+      return await request(path, { title: 'Untitled thread', mode: 'workflow', workflow_id: workflowId })
     } catch {
-      return request(scoped('/api/chat/sessions'), direct)
+      return request(path, direct)
     }
   }
 
   async function ensureSession() {
-    if (state.activeId) return state.detail
-    const created = await openThread()
-    state.activeId = created.id
-    await refresh()
+    await threadToSendTo()
     return state.detail
+  }
+
+  // The open thread, or a new one. Another may be open by the time this is
+  // answered: what is sent goes to the one that is named here.
+  async function threadToSendTo() {
+    if (state.activeId) return state.activeId
+    const place = openPlace()
+    const created = await openThread()
+    if (kept.isOpen(place)) state.activeId = created.id
+    await refresh()
+    return created.id
   }
 
   async function createThread() {
@@ -156,8 +189,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   }
 
   async function patchActive(update) {
-    if (!state.activeId) await ensureSession()
-    await request(`/api/chat/sessions/${state.activeId}`, update, 'PATCH')
+    const thread = await threadToSendTo()
+    await request(`/api/chat/sessions/${thread}`, update, 'PATCH')
     await refresh()
   }
 
@@ -287,25 +320,26 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     host.scrollTop = host.scrollHeight
   }
 
-  async function send(content, attachments = []) {
+  async function send(content, attachments = [], { thread: named, onStart } = {}) {
     const text = String(content ?? '').trim()
     if (!text) throw new Error('Enter a chat message.')
-    await ensureSession().catch(error => {
+    const thread = named ?? state.activeId ?? await threadToSendTo().catch(error => {
       error.unsent = true
       throw error
     })
-    const path = `/api/chat/sessions/${state.activeId}/messages`
+    const path = `/api/chat/sessions/${thread}/messages`
     if (!streams) {
       const result = await request(path, { content: text, attachments }).catch(error => {
-        error.unsent = true
-        throw error
+        throw Object.assign(error, { unsent: true, thread })
       })
+      onStart?.()
       await refresh()
       return result
     }
-    const background = isHarness(currentSession())
+    const shown = currentSession()
+    const background = isHarness(shown?.id === thread ? shown : state.sessions.find(item => item.id === thread))
     const turn = streams.session()
-    turn.sessionId = state.activeId
+    turn.sessionId = thread
     turn.nodes = []
     state.streaming = turn
     syncSendButton()
@@ -318,6 +352,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         signal: turn.signal,
         onEvent(name, data) {
           if (name === 'start') {
+            onStart?.()
             turn.started(data.stream_id)
             appendLive('user', data.user.content, false)
             live = appendLive('assistant', '')
@@ -349,6 +384,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       // Never imply it is safe to resend just because its start frame was lost.
       const refused = [400, 401, 403, 404, 409, 413, 422].includes(failure.status)
       failure.unsent = !live && !result && (!background || refused)
+      failure.thread = thread
       throw failure
     }
     if (result?.cancelled) message('Chat reply stopped.')
@@ -363,56 +399,88 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     message(`Forked thread from ${messageId}.`)
   }
 
-  // The last message and its answer go; the message is what the server gives back.
-  async function takeBack(thread, messageId, through) {
-    const { undone } = await request(`/api/chat/sessions/${thread}/undo`, { message_id: messageId, through })
-    await refresh()
-    return undone
+  // The last message and its answer go. When no answer came to the request the
+  // thread is read again: `sure` is false then, and `gone` says what it showed.
+  async function takeBack(place, item, through) {
+    const path = `/api/chat/sessions/${place.thread}`
+    try {
+      const { undone, messages } = await request(`${path}/undo`, { message_id: item.id, through })
+      return { undone, messages, sure: true, gone: true }
+    } catch (error) {
+      if (error.cause !== undefined) throw error
+      const now = await request(path, undefined, 'GET').catch(() => null)
+      if (now?.messages.some(message => message.id === item.id)) throw error
+      return { undone: item, messages: null, sure: false, gone: now !== null }
+    }
   }
 
-  async function undoLast(messageId) {
-    await backToTheBox(messageId)
+  async function undoLast(item, place) {
+    await backToTheBox(item, place)
   }
 
   // An earlier message: what was said after it goes too, so it is asked first.
-  async function editEarlier(messageId) {
+  async function editEarlier(item, place, _mode, messages) {
     emptyBox()
-    const messages = state.detail?.messages ?? []
-    const later = messages.length - 1 - messages.findIndex(item => item.id === messageId)
-    if (!window.confirm(`Edit this message? The ${later} messages after it are deleted from the thread. To keep them, fork the thread first.`)) return false
-    await backToTheBox(messageId, messages.at(-1).id)
-    return true
+    const later = messages.length - 1 - messages.findIndex(message => message.id === item.id)
+    if (!window.confirm(`Edit this message? The ${later} messages after it are deleted from the thread. To keep them, fork the thread first.`)) return
+    await backToTheBox(item, place, messages.at(-1).id)
   }
 
   function emptyBox() {
-    const box = byId('cloudroom-prompt')
-    if (box?.value.trim()) throw new Error('Send or clear what is in the message box first.')
-    return box
+    if (byId('cloudroom-prompt')?.value.trim()) throw new Error('Send or clear what is in the message box first.')
   }
 
-  async function backToTheBox(messageId, through) {
-    const box = emptyBox()
-    const undone = await takeBack(state.activeId, messageId, through)
-    if (box) box.value = undone.content
-    message('Message taken back: change it and send it again.')
+  async function backToTheBox(item, place, through) {
+    emptyBox()
+    const { undone, gone } = await takeBack(place, item, through)
+    const inTheBox = kept.giveBack(place, undone.content)
+    await refresh()
+    if (!gone) throw new Error('No answer came: the message may have been taken back. Its text is kept for you; look at the thread before sending it.')
+    message(inTheBox ? 'Message taken back: change it and send it again.' : 'Message taken back. Its text is kept in its thread.')
   }
 
-  async function askAgain(messageId) {
-    const thread = state.activeId
-    const undone = await takeBack(thread, messageId)
-    try {
-      if (state.activeId !== thread) throw Object.assign(new Error('Another thread was opened.'), { unsent: true })
-      await send(undone.content, undone.attachments)
-    } catch (error) {
-      const box = byId('cloudroom-prompt')
-      if (error.unsent && box && !box.value) box.value = undone.content
-      throw error
+  // Sent once, to the thread it was in, and only while that thread is open:
+  // otherwise the text is kept there for the person to send.
+  async function askAgain(item, place, mode) {
+    if (state.streaming) throw new Error('Wait for the reply that is being written, or stop it, first.')
+    if (mode === 'workflow' && !window.confirm('Run the workflow again with this message? What the earlier run did, sent or changed is not undone.')) return
+    const taken = await takeBack(place, item)
+    const { content, attachments } = taken.undone
+    if (!taken.sure || !kept.isOpen(place) || state.streaming) {
+      kept.giveBack(place, content)
+      await refresh()
+      message('The message was not sent again. Its text is kept for you in its thread.', true)
+      return
     }
+    if (currentSession()?.id === place.thread) {
+      state.detail = { session: currentSession(), messages: taken.messages }
+      render()
+    }
+    let started = false
+    let failure = null
+    await send(content, attachments, { thread: place.thread, onStart: () => { started = true } }).catch(error => { failure = error })
+    if (!started) {
+      // Unless the server refused it, only the thread can tell whether it
+      // arrived, and one that does not show it may be about to.
+      const refused = failure?.status >= 400 && failure.status < 500
+      const before = new Set(taken.messages.map(message => message.id))
+      const now = await request(`/api/chat/sessions/${place.thread}`, undefined, 'GET').catch(() => null)
+      if (now?.messages.some(message => message.role === 'user' && !before.has(message.id))) {
+        throw new Error('The message was sent and its answer was not seen. Open the thread again to look for it.')
+      }
+      kept.giveBack(place, content)
+      throw new Error(`${refused ? 'The message was not sent' : 'The message may not have been sent: look at the thread before sending it again'}. ${failure?.message ?? ''}`.trim())
+    }
+    if (failure) throw failure
   }
 
   // On the messages of the person, unless something is still being answered
   // or a harness was told it: the server refuses those.
   function takeBackButtons(item, isLast, buttons) {
+    // The thread whose messages are drawn here, whatever is opened later.
+    const place = { ...openPlace(), thread: currentSession()?.id }
+    const mode = currentSession()?.mode
+    const messages = state.detail?.messages ?? []
     for (const [label, title, act] of isLast ? [
       ['Undo', 'Take this message and its answer out of the thread, and put it back in the box', undoLast],
       ['Ask again', 'Take the answer out of the thread and send this message again (a linked workflow runs again)', askAgain],
@@ -427,10 +495,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       button.onclick = () => {
         const hold = held => { for (const other of buttons.querySelectorAll('button')) other.disabled = held }
         hold(true)
-        act(item.id).then(done => { if (done === false) hold(false) }, error => {
-          hold(false)
-          message(error.message, true)
-        })
+        act(item, place, mode, messages).catch(error => message(error.message, true)).finally(() => hold(false))
       }
       buttons.append(button)
     }
@@ -863,6 +928,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       if (canUndo && item.role === 'user') takeBackButtons(item, item === last, article)
       host.append(article)
     }
+    host.append(...kept.notices())
     // The reply still being streamed into this thread is put back after a redraw.
     const turn = state.streaming
     if (turn?.sessionId === state.activeId && turn.nodes.length) {
@@ -1206,12 +1272,13 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       }
       const box = byId('cloudroom-prompt')
       const prompt = box?.value ?? ''
+      const place = openPlace()
       try {
         if (prompt.trim() && box) box.value = ''
         await send(prompt)
       } catch (error) {
         // A message that was never sent is not lost with the error.
-        if (error.unsent && box && !box.value) box.value = prompt
+        if (error.unsent) kept.giveBack({ ...place, thread: error.thread ?? place.thread }, prompt)
         message(error.message, true)
       }
     })

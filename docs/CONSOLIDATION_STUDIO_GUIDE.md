@@ -850,7 +850,7 @@ A link to a file's page on a code host answers with a page, not with the file: u
 
 ## Phase 189: an earlier message of a thread, edited
 
-Every message of the person in a chat thread but the last has **Edit**. It says how many messages come after it and asks first; then it puts the text back in the message box, and takes the message and all that came after it out of the thread. The message is sent again when the person sends it. The last message has **Undo** and **Ask again** (Phase 186).
+Every message of the person in a chat thread but the last has **Edit**. It says how many messages come after it and asks first; then it puts the text back in the message box, and takes the message and all that came after it out of the thread. The message is sent again when the person sends it. As with **Undo**, the text stays with its thread when another one is open by the time the server answers. The last message has **Undo** and **Ask again** (Phase 186).
 
 To keep what was said after it, use **Fork from here** first: the fork has its own copy.
 
@@ -882,9 +882,18 @@ Snippets are written and changed in the prompt library (**Prompts**).
 On the last message of the person in a chat thread:
 
 - **Undo** takes it and its answer out of the thread and puts its text back in the message box, to be changed and sent. With something already in the box it does nothing and says so.
-- **Ask again** takes them out and sends the same message again, with its attachments. The model is not told of the answer that was taken out. On a thread linked to a workflow, the workflow runs again.
+- **Ask again** takes them out and sends the same message again, with its attachments. The model is not told of the answer that was taken out. On a thread linked to a workflow, the workflow runs again, so the page asks first: what the earlier run did, sent or changed is not undone.
 
 Pressing **Undo** again goes one message further back.
+
+Both belong to the thread and the workspace they were pressed in, however late the server answers (`web/chat-kept.js`):
+
+| Meanwhile | What happens |
+| --- | --- |
+| another thread or workspace was opened | nothing is sent; the text is kept in its thread, with **Put in the message box** and **Discard** |
+| something was written in the box | it stays; the text is kept in its thread |
+| no answer came to taking the message back | nothing is sent; the text is kept |
+| no answer came to sending it again | the thread is read. With the message in it, the page says so; without it, the text is given back. It is never sent a second time by itself |
 
 `POST /api/chat/sessions/{id}/undo` with `{"message_id": "..."}` answers with the thread (`session`, `messages`) and the message taken back (`undone`). To ask again, send its `content` and `attachments` to `/messages`: there is no separate call for it.
 
