@@ -1585,6 +1585,11 @@
       "comparison_by_basename": {
         "same_bytes": 38,
         "no_same_basename_in_release": 9
+      },
+      "comparison_resolving_links": {
+        "distribution_regular_same_bytes": 38,
+        "distribution_link_same_bytes": 8,
+        "verified_separate_gguf_source": 1
       }
     }
   }
