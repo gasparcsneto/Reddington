@@ -279,7 +279,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Kanban with a dispatcher that starts agents | Partial | `src/profile_kanban.rs` | Manual board; no dispatcher |
 | Mixture of Agents | Partial | `src/workflow_crew.rs` | `parallel_merge` and `debate` crews; Phase 149 scopes the crew task prompt to its executing run and records the actual task; not a provider |
 | Context compression, context engines, prompt caching | Missing | — | Searched `compress`, `compact`, `cache_control` |
-| Interruption and turn controls (steer, queue, `/stop`, `/btw`, `/retry`, `/undo`) | Partial | `src/token_streams.rs`, `src/side_chat.rs` | Stop, Side Chat, fork; no steer, queue or retry |
+| Interruption and turn controls (steer, queue, `/stop`, `/btw`, `/retry`, `/undo`) | Partial | `src/token_streams.rs`, `src/side_chat.rs`, `src/studio_chat.rs`, `tests/studio_phase186_undo_last_smoke.py` | Stop, Side Chat, fork; prompts queued on harness threads only; Phase 186: the last message taken back or asked again, not on harness threads. No steer, no queue for a model thread, and buttons, not commands |
 | Retries, fallback chain, outage recovery | Partial | `src/workflow_resilience.rs`, `src/workflow_router.rs` | Node retry up to 3 (up to 5 attempts with `retry`); Phase 172: a retry waits what a provider asked for on a 429 or 503 (`Retry-After`, `retry-after-ms`), and a step asked to wait more than five minutes fails at once instead of calling early; fallback only inside a `router` node and an agent's fallback provider; no retry inside an agent's tool loop, no jittered backoff, no credential rotation, no recovery of a chat turn after an outage |
 | Tool-loop guardrails and verify-on-stop | Missing | — | Only the iteration cap |
 | Checkpoints and rollback of files | Partial | `src/session_checkpoints.rs`, `src/workflow_checkpoint_resume.rs` | Session snapshots; Phase 86 local, revision-pinned continuation after an engine-created checkpoint in a stopped linear workflow; skill and workflow versions; no file snapshots |
@@ -333,7 +333,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Allow-lists, DM pairing, admin tiers, group rules | Missing | — | Searched `pairing`, `allowed_users`; requests are verified per channel secret only |
 | Reliability (ledger, resume, circuit breaker) | Partial | `src/channel_gateways.rs` | Message log, duplicate-webhook guard, retried routine delivery |
 | In-chat commands and cross-surface handoff | Missing | — | |
-| Inbound webhooks (HMAC, templates, recipes) | Partial | `src/studio_triggers_api.rs` | Shared secret or bearer, Basic or JWT (HS256) since Phase 76; HMAC only for Slack |
+| Inbound webhooks (HMAC, templates, recipes) | Partial | `src/studio_triggers_api.rs` | Shared secret or bearer, Basic or JWT (HS256) since Phase 76; a signed body (HMAC-SHA256) since Phase 164. No templates or recipes |
 | Several agents with separate bots | Has | `src/channel_gateways.rs` | One gateway per workflow or agent profile |
 
 ### 7. Scheduling and automation

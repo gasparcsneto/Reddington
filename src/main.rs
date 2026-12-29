@@ -3,6 +3,7 @@ mod admin_cli;
 mod agent_profiles_api;
 mod agent_runtime;
 mod channel_gateways_api;
+mod chat_turns;
 mod compute_api;
 mod compute_rental_api;
 mod credential_profiles_api;

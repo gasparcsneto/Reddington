@@ -1,4 +1,5 @@
 //! HTTP admission for persistent Cloudroom chat sessions.
+use crate::chat_turns;
 use crate::identity::{self, Access};
 use crate::title_gate::{CALLS, GATE};
 use crate::token_streams::{self, RunToken};
@@ -17,8 +18,8 @@ use reddington::model_providers::{
 use reddington::ports::ExecutionQueue;
 use reddington::studio_chat::{
     ChatForkRequest, ChatMessage, ChatMessageDraft, ChatMessageInsert, ChatSession,
-    ChatSessionDetail, ChatSessionDraft, ChatSessionUpdate, TITLE_INSTRUCTIONS, TraceNode,
-    title_from_reply, title_prompt, workflow_input_from_message,
+    ChatSessionDetail, ChatSessionDraft, ChatSessionUpdate, ChatUndoRequest, TITLE_INSTRUCTIONS,
+    TraceNode, title_from_reply, title_prompt, workflow_input_from_message,
 };
 use reddington::workflow_model::{self, DispatchRequest, StreamEnd};
 use serde_json::{Value, json};
@@ -60,6 +61,10 @@ pub fn routes() -> Router<Store> {
         .route(
             "/api/chat/sessions/{id}/fork",
             post(fork_session).layer(DefaultBodyLimit::max(4 * 1024)),
+        )
+        .route(
+            "/api/chat/sessions/{id}/undo",
+            post(undo_message).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/api/chat/sessions/{id}/title/suggest",
@@ -330,6 +335,7 @@ struct AdmittedMessage {
     harness: Option<HarnessAdmission>,
     receipt: bool,
     background: bool,
+    turn: chat_turns::Turn,
 }
 
 /// Reserve a harness thread before storing its next user message. Both this
@@ -432,6 +438,7 @@ async fn admit_user_message(
             }),
             None => None,
         };
+        let turn = chat_turns::begin(&id);
         let insert = ChatMessageInsert {
             role: "user".into(),
             content: content.clone(),
@@ -472,6 +479,7 @@ async fn admit_user_message(
             harness,
             receipt,
             background,
+            turn,
         })
     })
     .await
@@ -498,6 +506,7 @@ async fn post_message(
         content,
         attachments,
         harness,
+        turn,
         ..
     } = admit_user_message(store.clone(), &id, draft, false, None, None).await?;
 
@@ -533,6 +542,7 @@ async fn post_message(
         }
     })
     .await?;
+    drop(turn);
     let detail = db(store, {
         let id = id.clone();
         move |store| store.chat_session_detail(&id)
@@ -1045,6 +1055,7 @@ fn start_admitted(
         mut harness,
         receipt,
         background,
+        turn: answering,
     } = admitted;
     let user_message_id = user.id.clone();
     let mut handle = token_streams::register();
@@ -1175,9 +1186,49 @@ fn start_admitted(
         // The final reply is stored (or the error known) before another
         // harness turn is admitted; do not wait for a slow SSE reader.
         drop(harness);
+        drop(answering);
         token_streams::send_last(&sender, last).await;
     });
     token_streams::sse(receiver, access)
+}
+
+/// Takes back the last message and its answer. To ask again, the caller sends
+/// the message it is given back.
+async fn undo_message(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    Json(request): Json<ChatUndoRequest>,
+) -> ApiResult<Json<Value>> {
+    operator(&access, &identity)?;
+    db(store, move |store| {
+        let session = store.chat_session(&id)?;
+        let provider = session
+            .provider_id
+            .as_ref()
+            .and_then(|provider| store.model_provider(provider).ok());
+        if session.mode == "direct_model"
+            && provider.is_some_and(|provider| provider.kind == ProviderKind::Acp)
+        {
+            return Err(Error::Conflict(
+                "a harness remembers what it was told; fork the thread instead".into(),
+            ));
+        }
+        if chat_turns::answering(&id) || crate::harness_api::running(&id) {
+            return Err(Error::Conflict(
+                "an answer is under way in this thread; stop it or wait for it".into(),
+            ));
+        }
+        let undone = store.undo_chat_message(&id, &request.message_id)?;
+        let detail = store.chat_session_detail(&id)?;
+        Ok(Json(json!({
+            "session": detail.session,
+            "messages": detail.messages,
+            "undone": undone,
+        })))
+    })
+    .await
 }
 
 async fn fork_session(

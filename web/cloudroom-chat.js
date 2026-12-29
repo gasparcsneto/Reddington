@@ -45,6 +45,12 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     return session?.mode === 'direct_model' && provider?.kind === 'acp'
   }
 
+  // Also one this server no longer defines, which no longer answers but was told.
+  function toldToAHarness(session) {
+    const provider = (getProviders?.() ?? []).find(item => item.id === session?.provider_id)
+    return session?.mode === 'direct_model' && provider?.kind === 'acp'
+  }
+
   // Only a local model is asked for a thread's name: the server refuses any other.
   function asksLocalModel(session) {
     const id = session?.provider_id || 'llama-local'
@@ -350,9 +356,60 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   async function forkFrom(messageId) {
     if (!state.activeId) return
     const forked = await request(`/api/chat/sessions/${state.activeId}/fork`, { from_message_id: messageId })
-    state.activeId = forked.session.id
+    state.activeId = forked.id
     await refresh()
     message(`Forked thread from ${messageId}.`)
+  }
+
+  // The last message and its answer go; the message is what the server gives back.
+  async function takeBack(thread, messageId) {
+    const { undone } = await request(`/api/chat/sessions/${thread}/undo`, { message_id: messageId })
+    await refresh()
+    return undone
+  }
+
+  async function undoLast(messageId) {
+    const box = byId('cloudroom-prompt')
+    if (box?.value.trim()) throw new Error('Send or clear what is in the message box first.')
+    const undone = await takeBack(state.activeId, messageId)
+    if (box) box.value = undone.content
+    message('Message taken back: change it and send it again.')
+  }
+
+  async function askAgain(messageId) {
+    const thread = state.activeId
+    const undone = await takeBack(thread, messageId)
+    try {
+      if (state.activeId !== thread) throw Object.assign(new Error('Another thread was opened.'), { unsent: true })
+      await send(undone.content, undone.attachments)
+    } catch (error) {
+      const box = byId('cloudroom-prompt')
+      if (error.unsent && box && !box.value) box.value = undone.content
+      throw error
+    }
+  }
+
+  // On the last message of the person, unless something is still being answered
+  // or a harness was told it: the server refuses those.
+  function lastTurnButtons(item, buttons) {
+    for (const [label, title, act] of [
+      ['Undo', 'Take this message and its answer out of the thread, and put it back in the box', undoLast],
+      ['Ask again', 'Take the answer out of the thread and send this message again (a linked workflow runs again)', askAgain],
+    ]) {
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'cloudroom-fork'
+      button.textContent = label
+      button.title = title
+      button.onclick = () => {
+        for (const other of buttons.querySelectorAll('button')) other.disabled = true
+        act(item.id).catch(error => {
+          for (const other of buttons.querySelectorAll('button')) other.disabled = false
+          message(error.message, true)
+        })
+      }
+      buttons.append(button)
+    }
   }
 
   // Fetched with the session (a new tab would not carry it) and handed over as a file.
@@ -704,6 +761,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     if (!host) return
     host.replaceChildren()
     const messages = state.detail?.messages ?? []
+    const last = messages.findLast(item => item.role === 'user')
+    const canUndo = last && state.streaming?.sessionId !== state.activeId && !toldToAHarness(currentSession())
     if (!messages.length) {
       const empty = document.createElement('p')
       empty.className = 'explorer-empty'
@@ -777,6 +836,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       fork.textContent = 'Fork from here'
       fork.onclick = () => forkFrom(item.id).catch(error => message(error.message, true))
       article.append(fork)
+      if (canUndo && item === last) lastTurnButtons(item, article)
       host.append(article)
     }
     // The reply still being streamed into this thread is put back after a redraw.

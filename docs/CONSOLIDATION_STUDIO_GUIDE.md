@@ -848,6 +848,25 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 186: the last message of a thread, taken back or asked again
+
+On the last message of the person in a chat thread:
+
+- **Undo** takes it and its answer out of the thread and puts its text back in the message box, to be changed and sent. With something already in the box it does nothing and says so.
+- **Ask again** takes them out and sends the same message again, with its attachments. The model is not told of the answer that was taken out. On a thread linked to a workflow, the workflow runs again.
+
+Pressing **Undo** again goes one message further back.
+
+`POST /api/chat/sessions/{id}/undo` with `{"message_id": "..."}` answers with the thread (`session`, `messages`) and the message taken back (`undone`). To ask again, send its `content` and `attachments` to `/messages`: there is no separate call for it.
+
+| Refused with 409 | Why |
+| --- | --- |
+| `message_id` is not the thread's last message of the user | somebody wrote in the thread since, or it was taken back already |
+| an answer is under way in the thread | it would be left there with nothing before it (`src/chat_turns.rs`) |
+| the thread is on a harness, or the message was told to one | the harness keeps its own memory of it: fork the thread instead |
+
+Limits are in `docs/RELEASE_READINESS.md` ("Limits of taking back a chat message").
+
 ## Phase 185: a persona begun from the prompt library
 
 `web/chat-persona.js`. **Persona**, on a chat thread's line, opens a dialog:

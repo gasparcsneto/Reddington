@@ -369,3 +369,5 @@ jobs:
           python3 tests/studio_phase183_thread_title_smoke.py --browser
           python3 tests/studio_phase184_month_runs_smoke.py --browser
           python3 tests/studio_phase185_persona_presets_smoke.py
+          python3 tests/studio_phase186_undo_last_smoke.py
+          python3 tests/studio_phase186_undo_last_smoke.py --browser

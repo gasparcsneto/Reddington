@@ -169,6 +169,14 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### The last message of a thread, taken back or asked again (Phase 186)
+
+- `POST /api/chat/sessions/{id}/undo` takes the thread's last message of the user and its answer out of the thread, and gives the message back. The body names the message, so a thread that went on since is left alone (409).
+- **Undo** and **Ask again**, on that message: the first puts it back in the box, the second sends it again.
+- Refused (409) while an answer is under way, and for a message a harness was told, which the harness would still remember.
+- Fixed: **Fork from here** made the fork but showed an error in place of opening it.
+- No workflow schema or SQLite change.
+
 ### A persona begun from the prompt library (Phase 185)
 
 - A thread's **Persona** opens a dialog in place of the browser's one-line prompt: a prompt of the workspace's library that has a system prompt can be chosen to begin from, and the text can be kept in the library under a name for other threads.
