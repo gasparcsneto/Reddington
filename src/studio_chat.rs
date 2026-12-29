@@ -58,6 +58,17 @@ pub(crate) fn migrate_persona(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+/// The persona the new threads of a workspace begin with (idempotent).
+pub(crate) fn migrate_default_persona(tx: &Transaction<'_>) -> Result<()> {
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS chat_default_personas(
+            workspace_id TEXT PRIMARY KEY REFERENCES studio_workspaces(id) ON DELETE CASCADE,
+            system_prompt TEXT NOT NULL
+         ) STRICT;",
+    )?;
+    Ok(())
+}
+
 /// Trims a persona; `None` clears it. Rejects oversized text and secrets.
 fn clean_system_prompt(value: Option<&str>) -> Result<Option<String>> {
     let Some(text) = value.map(str::trim).filter(|text| !text.is_empty()) else {
@@ -180,6 +191,13 @@ pub struct ChatMessageDraft {
 #[serde(deny_unknown_fields)]
 pub struct ChatForkRequest {
     pub from_message_id: String,
+}
+
+/// The persona of a workspace's new threads; empty text for none.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DefaultPersonaUpdate {
+    pub system_prompt: String,
 }
 
 /// Names the message to take back, as the caller sees it: the thread may have
@@ -558,7 +576,11 @@ impl SqliteStore {
         if let Some(provider_id) = draft.provider_id.as_deref() {
             self.model_provider(provider_id)?;
         }
-        let system_prompt = clean_system_prompt(draft.system_prompt.as_deref())?;
+        // An empty persona is one that was asked for: none.
+        let system_prompt = match draft.system_prompt.as_deref() {
+            Some(text) => clean_system_prompt(Some(text))?,
+            None => self.default_persona(&workspace_id)?,
+        };
         let now = now_ms();
         let tx = self.write()?;
         let id = new_id(&tx, "chat")?;
@@ -682,6 +704,56 @@ impl SqliteStore {
                 ..Default::default()
             },
         )
+    }
+
+    /// What a new thread of the workspace begins with when it is given no persona.
+    pub fn default_persona(&self, workspace_id: &str) -> Result<Option<String>> {
+        self.require_workspace(workspace_id)?;
+        Ok(self
+            .connection
+            .query_row(
+                "SELECT system_prompt FROM chat_default_personas WHERE workspace_id=?1",
+                [workspace_id],
+                |row| row.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Threads that exist keep the persona they have. Empty text takes it away.
+    pub fn set_default_persona(&mut self, workspace_id: &str, text: &str) -> Result<()> {
+        let workspace = self.require_workspace(workspace_id)?;
+        let persona = clean_system_prompt(Some(text))?;
+        if persona == self.default_persona(workspace_id)? {
+            return Ok(());
+        }
+        match &persona {
+            Some(text) => self.connection.execute(
+                "INSERT INTO chat_default_personas(workspace_id, system_prompt) VALUES(?1,?2)
+                 ON CONFLICT(workspace_id) DO UPDATE SET system_prompt=excluded.system_prompt",
+                params![workspace_id, text],
+            )?,
+            None => self.connection.execute(
+                "DELETE FROM chat_default_personas WHERE workspace_id=?1",
+                [workspace_id],
+            )?,
+        };
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id,
+                entity_type: "workspace",
+                entity_id: workspace_id,
+                entity_name: &workspace.name,
+                action: "update",
+                summary: if persona.is_some() {
+                    "Set the persona of new chat threads"
+                } else {
+                    "Took away the persona of new chat threads"
+                },
+                metadata: serde_json::json!({}),
+            },
+            now_ms(),
+        );
+        Ok(())
     }
 
     pub fn delete_chat_session(&mut self, id: &str) -> Result<()> {

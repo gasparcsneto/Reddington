@@ -20,6 +20,7 @@ export function chatPersona({ request, scoped, onSaved }) {
   const choice = byId('thread-persona-library')
   const name = byId('thread-persona-name')
   const status = byId('thread-persona-status')
+  const beginning = byId('thread-persona-default')
   let session = null
   let library = []
 
@@ -49,6 +50,26 @@ export function chatPersona({ request, scoped, onSaved }) {
     offer(selected)
   }
 
+  function tell(persona) {
+    const start = persona && [...persona.replace(/\s+/g, ' ')]
+    beginning.textContent = start
+      ? `New threads of this workspace begin with: “${start.slice(0, 80).join('')}${start.length > 80 ? '…' : ''}”`
+      : 'New threads of this workspace begin with no persona.'
+  }
+
+  async function loadDefault() {
+    const opened = session
+    const { system_prompt: persona } = await request(scoped('/api/chat/default-persona'), undefined, 'GET')
+    if (session === opened) tell(persona)
+  }
+
+  // Empty text is how it is taken away.
+  async function useForNew() {
+    const { system_prompt: persona } = await request(scoped('/api/chat/default-persona'), { system_prompt: text.value }, 'PUT')
+    tell(persona)
+    say(persona ? 'New threads begin with this persona. This thread changes when you save.' : 'New threads begin with no persona.')
+  }
+
   async function open(thread) {
     session = thread
     library = []
@@ -56,9 +77,11 @@ export function chatPersona({ request, scoped, onSaved }) {
     text.value = thread.system_prompt ?? ''
     name.value = ''
     offer()
+    beginning.textContent = ''
     remind()
     dialog.showModal()
     text.focus()
+    loadDefault().catch(error => say(`The persona of new threads could not be read: ${error.message}`, true))
     await load().catch(error => say(`The prompt library could not be read: ${error.message}`, true))
   }
 
@@ -94,6 +117,7 @@ export function chatPersona({ request, scoped, onSaved }) {
   text?.addEventListener('input', remind)
   byId('thread-persona-form')?.addEventListener('submit', run(() => save(text.value)))
   byId('thread-persona-clear')?.addEventListener('click', run(() => save('')))
+  byId('thread-persona-new')?.addEventListener('click', run(useForNew))
   byId('thread-persona-keep')?.addEventListener('click', run(keep))
   byId('thread-persona-cancel')?.addEventListener('click', () => dialog.close())
   dialog?.addEventListener('close', () => { session = null })

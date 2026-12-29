@@ -373,3 +373,5 @@ jobs:
           python3 tests/studio_phase186_undo_last_smoke.py
           python3 tests/studio_phase186_undo_last_smoke.py --browser
           python3 tests/studio_phase187_chat_snippets_smoke.py
+          python3 tests/studio_phase188_default_persona_smoke.py
+          python3 tests/studio_phase188_default_persona_smoke.py --browser
