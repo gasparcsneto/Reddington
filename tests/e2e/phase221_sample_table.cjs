@@ -1,0 +1,67 @@
+const assert = require('node:assert/strict')
+const { chromium } = require('playwright')
+
+async function main() {
+  const browser = await chromium.launch()
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+    let requests = 0
+    page.on('request', req => {
+      if (new URL(req.url()).pathname.endsWith('/upstream-sample')) requests += 1
+    })
+    await page.goto(process.env.REDDINGTON_SAMPLE_TABLE_BASE + '/', { waitUntil: 'networkidle' })
+    await page.evaluate(() => {
+      [...document.querySelectorAll('button, li, a')].find(item => item.textContent.trim() === 'Sample records table')?.click()
+    })
+    const node = page.locator('#nodes .graph-node[data-node="compose"]')
+    await node.waitFor()
+    await page.evaluate(() => document.getElementById('fit-view').click())
+    await node.dblclick()
+    const host = page.locator('#node-editor-input-fields')
+    await host.locator('[data-input-token]').filter({ hasText: '{{$node.produce.customer}}' }).waitFor()
+    assert.equal(requests, 0)
+    await page.locator('[data-input-tab="sample"]').click()
+    await page.locator('#node-editor-sample-source').selectOption('produce')
+    const pre = host.locator('[data-input-sample="true"]')
+    const display = host.locator('#node-editor-sample-display')
+    await display.waitFor()
+    assert.equal(await display.inputValue(), '')
+    assert.equal(JSON.parse(await pre.textContent()).customer, 'Alice')
+    assert.deepEqual(await display.locator('option').allTextContents(), ['JSON', 'Table · records', 'Table · wide'])
+    const fetched = requests
+    await display.selectOption({ label: 'Table · records' })
+    const table = host.locator('[data-input-sample-table="true"]')
+    await table.waitFor()
+    const columns = await table.locator('th').allTextContents()
+    const first = await table.locator('tbody tr').nth(0).locator('td').allTextContents()
+    const second = await table.locator('tbody tr').nth(1).locator('td').allTextContents()
+    assert.equal(first[columns.indexOf('id')], '1')
+    assert.equal(first[columns.indexOf('name')], '"Ana"')
+    assert.equal(first[columns.indexOf('optional')], 'null')
+    assert.equal(second[columns.indexOf('optional')], '—')
+    assert.equal(first[columns.indexOf('password')], '"***"')
+    assert.equal(second[columns.indexOf('password')], '"***"')
+    assert.equal(first[columns.indexOf('safe')], '"<b>literal</b>"')
+    assert.equal(await table.locator('b').count(), 0)
+    assert.ok(!(await host.innerText()).includes('bluebird'))
+    assert.ok(!(await host.innerText()).includes('violet'))
+    await display.selectOption({ label: 'Table · wide' })
+    assert.equal(await table.locator('th').count(), 12)
+    assert.match(await host.innerText(), /Showing first 12 of 13 fields/)
+    await display.selectOption({ label: 'JSON' })
+    assert.equal(Object.keys(JSON.parse(await pre.textContent()).wide[0]).length, 13)
+    assert.equal(requests, fetched, 'display changes fetched a new sample')
+    await display.selectOption({ label: 'Table · records' })
+    await page.locator('#node-editor-sample-source').selectOption('')
+    await pre.waitFor()
+    assert.equal(JSON.parse(await pre.textContent()).trigger_marker, true)
+    assert.equal(await display.count(), 0)
+    await page.locator('#node-editor-sample-source').selectOption('produce')
+    await display.waitFor()
+    assert.equal(await display.inputValue(), '')
+  } finally {
+    await browser.close()
+  }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1 })

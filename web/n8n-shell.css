@@ -877,6 +877,11 @@ body[data-role="profile"] #canvas-logs-panel {
   overflow-wrap: anywhere;
 }
 
+.input-sample-table-wrap { min-width: 0; max-width: 100%; overflow-x: auto; }
+.input-sample-table { width: max-content; min-width: 100%; table-layout: auto; }
+.input-sample-table th,
+.input-sample-table td { min-width: 90px; max-width: 180px; white-space: pre-wrap; }
+
 .input-catalog-json {
   margin: 0;
   padding: 8px;
