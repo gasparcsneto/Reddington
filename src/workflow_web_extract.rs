@@ -40,6 +40,7 @@ pub enum ExtractMode {
     Text,
     Links,
     Metadata,
+    Feed,
 }
 
 impl ExtractMode {
@@ -49,6 +50,7 @@ impl ExtractMode {
             Self::Text => "text",
             Self::Links => "links",
             Self::Metadata => "metadata",
+            Self::Feed => "feed",
         }
     }
 
@@ -58,6 +60,7 @@ impl ExtractMode {
             Self::Text => "TEXT",
             Self::Links => "LINKS",
             Self::Metadata => "META",
+            Self::Feed => "FEED",
         }
     }
 }
@@ -141,6 +144,16 @@ impl WebExtractBinding {
             && (!valid_text(selector, MAX_SELECTOR, false) || contains_secret_material(selector))
         {
             return Err(Error::Invalid("invalid web_extract selector".into()));
+        }
+        if self.mode == ExtractMode::Feed
+            && self
+                .selector
+                .as_deref()
+                .is_some_and(|value| !value.trim().is_empty())
+        {
+            return Err(Error::Invalid(
+                "feed mode does not take a CSS selector".into(),
+            ));
         }
         if !(1..=MAX_CHARS_CAP).contains(&self.max_chars) {
             return Err(Error::Invalid(
@@ -522,13 +535,22 @@ pub fn apply_extract(
     );
     output.insert("mode".into(), json!(prepared.mode.as_str()));
     output.insert("ingested_doc_id".into(), ingested);
+    if prepared.mode == ExtractMode::Feed {
+        output.insert(
+            "feed_entries".into(),
+            extracted
+                .get("feed_entries")
+                .cloned()
+                .unwrap_or_else(|| json!([])),
+        );
+    }
     // The page is cut to what a step may hand on, the form that was not asked
     // for first. It used to fail the step: at the default size for a page not
     // in ASCII, and for any long page from 33,000 characters up.
-    let order: &[&str] = if prepared.mode.as_str() == "text" {
-        &["markdown", "text", "links", "headings"]
-    } else {
-        &["text", "markdown", "links", "headings"]
+    let order: &[&str] = match prepared.mode {
+        ExtractMode::Text => &["markdown", "text", "links", "headings"],
+        ExtractMode::Feed => &["text", "markdown", "links", "feed_entries"],
+        _ => &["text", "markdown", "links", "headings"],
     };
     crate::model::fit_payload(&mut output, order);
     crate::model::validate_payload(&output)?;

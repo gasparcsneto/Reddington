@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 197: read an RSS or Atom feed
+
+In **Web Extract**, choose **RSS or Atom Feed**. Set the feed URL or enter the XML in the inline source field. **Test Extract** previews the feed and shows the structured `feed_entries` array, containing `title`, `link`, `id` and `published`. In a graph, downstream nodes receive that array alongside a plain-text summary. A chat linked to the workflow can read the summary. Agents with `web_fetch` enabled can request the same data with `{"mode":"feed","url":"https://example.invalid/feed"}`.
+
+Feed mode uses the same HTTP authorization and redirect checks as other Web Extract modes. DTDs and excessively large or nested feeds are refused. Links in entries are returned as data. The reader does not load them.
+
 ## Phase 195: format workflow sticky notes
 
 Use the note editor on Canvas, or choose **Open Workflow Sticky Notes** from the command palette in Chat. Both edit the notes on the open workflow. Choose one of eight colors. **Markdown** adds a preview of headings, ordered and unordered lists, emphasis, and inline code. Choose **Edit** to return to the source. Save the usual workflow revision to keep the changes.

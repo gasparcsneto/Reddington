@@ -14,6 +14,7 @@ import time
 import urllib.error
 import urllib.request
 from urllib.parse import urljoin, urlparse
+from xml.etree import ElementTree
 
 # The server starts this helper in isolated mode, which leaves its own folder
 # off the import path.
@@ -24,6 +25,8 @@ MAX_REQUEST = 262_144
 MAX_HTML = 524_288
 MAX_LINKS = 40
 MAX_HEADINGS = 40
+MAX_FEED_ENTRIES = 20
+ATOM = "{http://www.w3.org/2005/Atom}"
 SKIP_TAGS = {"script", "style", "noscript", "svg", "nav", "footer"}
 BLOCK_TAGS = {"p", "div", "section", "article", "main", "header", "tr", "table", "blockquote", "pre"}
 HEADING_TAGS = {"h1", "h2", "h3", "h4", "h5", "h6"}
@@ -94,12 +97,14 @@ def credential_headers(spec):
     return headers
 
 
-def fetch_html(url, timeout_s, extra_headers=None):
+def fetch_html(url, timeout_s, extra_headers=None, *, feed=False):
     current = enforce_url(url)
     first = origin(current)
     opener = guarded_opener(_NoRedirect, allow_private=allow_local())
     for _ in range(4):
-        headers = {"User-Agent": "ReddingtonWebExtract/0.1", "Accept": "text/html,application/xhtml+xml"}
+        accept = ("application/rss+xml,application/atom+xml,application/xml,text/xml"
+                  if feed else "text/html,application/xhtml+xml")
+        headers = {"User-Agent": "ReddingtonWebExtract/0.1", "Accept": accept}
         # The credential belongs to the site that was asked for. A redirect to
         # another one is followed without it.
         if extra_headers and origin(current) == first:
@@ -113,10 +118,14 @@ def fetch_html(url, timeout_s, extra_headers=None):
             with opener.open(request, timeout=timeout_s) as response:
                 raw = response.read(MAX_HTML + 1)
                 if len(raw) > MAX_HTML:
+                    if feed:
+                        raise ValueError("feed exceeds the fetch size limit")
                     raw = raw[:MAX_HTML]
-                charset = response.headers.get_content_charset() or "utf-8"
                 final_url = response.geturl() or current
                 enforce_url(final_url)
+                if feed:
+                    return raw, final_url
+                charset = response.headers.get_content_charset() or "utf-8"
                 return raw.decode(charset, errors="replace"), final_url
         except urllib.error.HTTPError as error:
             if error.code in {301, 302, 303, 307, 308}:
@@ -415,6 +424,85 @@ def extract(html, base_url, selector, max_chars, mode):
     }
 
 
+class FeedTree(ElementTree.TreeBuilder):
+    """Stop before building an oversized tree and reject all DTDs."""
+
+    def __init__(self):
+        super().__init__()
+        self.depth = 0
+        self.elements = 0
+
+    def doctype(self, name, public_id, system_id):
+        raise ValueError("feed DTDs are not allowed")
+
+    def start(self, tag, attributes):
+        self.depth += 1
+        self.elements += 1
+        if self.depth > 32 or self.elements > 4096:
+            raise ValueError("feed exceeds the XML structure limit")
+        return super().start(tag, attributes)
+
+    def end(self, tag):
+        self.depth -= 1
+        return super().end(tag)
+
+
+def feed_text(element, names, limit):
+    for name in names:
+        part = element.find(name)
+        if part is not None:
+            value = " ".join("".join(part.itertext()).split())[:limit]
+            if value:
+                return value
+    return ""
+
+
+def feed_link(entry, base_url, atom):
+    if atom:
+        address = next((link.get("href", "") for link in entry.findall(ATOM + "link")
+                        if link.get("rel", "alternate") == "alternate" and link.get("href")), "")
+    else:
+        address = entry.findtext("link", "")
+    address = address.strip()
+    if not address or any(character.isspace() or ord(character) < 32 for character in address):
+        return ""
+    try:
+        resolved = urljoin(base_url, address)
+        parsed = urlparse(resolved)
+        if (parsed.scheme in {"http", "https"} and parsed.hostname
+                and parsed.username is None and parsed.password is None and len(resolved) <= 1200):
+            return resolved
+    except ValueError:
+        pass
+    return ""
+
+
+def extract_feed(source, base_url, max_chars):
+    root = ElementTree.fromstring(source, parser=ElementTree.XMLParser(target=FeedTree()))
+    atom = root.tag == ATOM + "feed"
+    feed = root if atom else None
+    if root.tag == "rss":
+        feed = root.find("channel")
+    if feed is None:
+        raise ValueError("expected an RSS channel or Atom feed")
+    title = feed_text(feed, (ATOM + "title",) if atom else ("title",), 240)
+    entries = []
+    for entry in feed.findall(ATOM + "entry" if atom else "item")[:MAX_FEED_ENTRIES]:
+        entries.append({
+            "title": feed_text(entry, (ATOM + "title",) if atom else ("title",), 240),
+            "link": feed_link(entry, base_url, atom),
+            "id": feed_text(entry, (ATOM + "id",) if atom else ("guid",), 240),
+            "published": feed_text(entry, (ATOM + "published", ATOM + "updated") if atom else ("pubDate",), 80),
+        })
+    links = [{"text": entry["title"], "href": entry["link"]} for entry in entries if entry["link"]]
+    text = "\n".join(part for part in [title, *(entry["title"] for entry in entries)] if part)[:max_chars]
+    return {
+        "title": title, "description": "", "canonical": base_url, "markdown": text, "text": text,
+        "links": links, "headings": [], "link_count": len(links), "char_count": len(text),
+        "feed_entries": entries,
+    }
+
+
 def main():
     raw = sys.stdin.buffer.read(MAX_REQUEST + 1)
     if len(raw) > MAX_REQUEST:
@@ -426,7 +514,7 @@ def main():
     if not isinstance(request, dict):
         return fail("request must be an object")
     mode = str(request.get("mode") or "markdown")
-    if mode not in {"markdown", "text", "links", "metadata"}:
+    if mode not in {"markdown", "text", "links", "metadata", "feed"}:
         return fail("invalid mode")
     try:
         max_chars = int(request.get("max_chars") or 12000)
@@ -445,10 +533,11 @@ def main():
             html = html_input
             final_url = url or "inline:html"
         elif url:
-            html, final_url = fetch_html(url, timeout_s, extra_headers)
+            html, final_url = fetch_html(url, timeout_s, extra_headers, feed=mode == "feed")
         else:
             return fail("web_extract requires url or html_input")
-        extracted = extract(html, final_url if final_url.startswith("http") else url, selector, max_chars, mode)
+        base_url = final_url if final_url.startswith("http") else url
+        extracted = extract_feed(html, base_url, max_chars) if mode == "feed" else extract(html, base_url, selector, max_chars, mode)
     except Exception as error:  # noqa: BLE001 — helper must return a bounded error string
         return fail(str(error)[:240])
     extracted.update({

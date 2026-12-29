@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### RSS and Atom feed reading (Phase 197)
+
+- Web Extract reads bounded RSS or Atom feeds from a URL or inline XML and returns entries with titles, links, IDs, and dates. The agent's `web_fetch` tool accepts the same feed mode and uses the existing outbound guard.
+
 ### Workflow sticky notes (Phase 195)
 
 - Sticky notes offer eight colors and an optional Markdown preview. Use the same note editor on Canvas or open Workflow Sticky Notes from Chat's command palette. Existing notes still load as plain text.

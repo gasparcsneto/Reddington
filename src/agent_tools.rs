@@ -95,8 +95,8 @@ pub const NATIVE_TOOLS: &[ToolSpec] = &[
     },
     ToolSpec {
         id: "web_fetch",
-        description: "Fetch a public web page and return its readable text.",
-        arguments: r#"{"url": "https://…", "mode": "markdown|text|links|metadata"}"#,
+        description: "Fetch a public web page or read the entries in an RSS or Atom feed.",
+        arguments: r#"{"url": "https://…", "mode": "markdown|text|links|metadata|feed"}"#,
         effect: Effect::Read,
     },
     ToolSpec {

@@ -349,6 +349,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of RSS and Atom feed reading (Phase 197)
+
+- The existing Web Extract mode reads RSS channel/item feeds and Atom feeds with the standard Atom namespace. It returns up to 20 entries in source order. Dates are source strings. The 512 KiB fetch limit, XML tree limits, and the ordinary workflow payload budget also apply.
+- RSS 1.0 RDF, full-content extraction, feed polling, deduplication, and triggering on new entries are outside this phase. A CSS selector applies only to HTML modes. Feed links and enclosures have no follow-up network calls.
+- Tests use local HTTP and model fixtures. A feed fetched by a deployed Studio remains untrusted content and uses the configured permissions and network policy.
+
 ### Limits of workflow sticky notes (Phase 195)
 
 - Markdown supports three heading levels, one-level ordered and unordered lists, emphasis and inline code. Preview renders HTML, links and image syntax as text and fetches no resources. There is no full CommonMark renderer.
