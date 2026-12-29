@@ -565,7 +565,11 @@ impl SqliteStore {
                     need.get("model_tier") == serde_json::to_value(provider.classification).ok().as_ref()
                         && need.get("location") == serde_json::to_value(provider.locality).ok().as_ref()
                 };
-                let available = local_providers.iter().any(|provider| provider.id == id);
+                let available = local_providers
+                    .iter()
+                    .filter(|provider| provider.enabled)
+                    .filter(same_class)
+                    .any(|provider| provider.id == id);
                 // Candidates keep the model tier (standard/abliterated) and location (local/cloud).
                 let candidates: Vec<&str> = local_providers
                     .iter()
