@@ -45,6 +45,12 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     return session?.mode === 'direct_model' && provider?.kind === 'acp'
   }
 
+  // Only a local model is asked for a thread's name: the server refuses any other.
+  function asksLocalModel(session) {
+    const id = session?.provider_id || 'llama-local'
+    return !isHarness(session) && chatProviders().find(item => item.id === id)?.locality === 'local'
+  }
+
   async function refresh() {
     const query = state.query ? `&q=${encodeURIComponent(state.query)}` : ''
     const listed = await request(scoped(`/api/chat/sessions?x=1${query}`), undefined, 'GET')
@@ -396,11 +402,11 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     persona.title = session.system_prompt || 'Set a system prompt for direct-model replies'
     persona.onclick = () => personaDialog.open(session)
     actions.append(rename)
-    if (!isHarness(session)) {
+    if (asksLocalModel(session)) {
       const suggest = document.createElement('button')
       suggest.type = 'button'
       suggest.textContent = 'Suggest name'
-      suggest.title = "Ask this thread's model for a name (one model call)"
+      suggest.title = "Ask this thread's local model for a name (one model call)"
       suggest.onclick = () => suggestTitle(session, suggest).catch(error => message(error.message, true))
       actions.append(suggest)
     }

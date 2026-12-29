@@ -202,6 +202,11 @@ def main():
         "messages": messages,
         "temperature": 0,
     }
+    most = request.get("max_tokens")
+    if most is not None:
+        if type(most) is not int or not 1 <= most <= 32_768:
+            return fail("invalid max_tokens")
+        completion["max_tokens"] = most
     if stream:
         completion["stream"] = True
         headers["Accept"] = "text/event-stream, application/json"

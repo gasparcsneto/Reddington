@@ -19,6 +19,9 @@ async function main() {
     const labels = await row.locator('.cloudroom-thread-actions button').allTextContents()
     assert.deepEqual(labels, ['Rename', 'Suggest name', 'Pin', 'Persona', 'Delete'])
     assert.equal(asked, 0)
+    // Not offered where the thread's model is not a local one.
+    const cloud = page.locator(`.cloudroom-thread[data-session="${config.cloud}"] .cloudroom-thread-actions button`)
+    assert.deepEqual(await cloud.allTextContents(), ['Rename', 'Pin', 'Persona', 'Delete'])
     await row.getByRole('button', { name: 'Suggest name' }).click()
     await page.waitForFunction(([id, title]) =>
       document.querySelector(`.cloudroom-thread[data-session="${id}"] .cloudroom-thread-title`)?.textContent === title,
