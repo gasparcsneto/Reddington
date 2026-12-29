@@ -506,6 +506,7 @@ mod tests {
             "git commit -m \"never run rm -rf / or mkfs; reboot\"",
             "cat > clean.sh <<'END'\nrm -rf /\nshutdown now\nEND\nls",
             "ls # rm -rf /",
+            "ls # then; rm -rf /",
             "find / -name '*.log' -delete",
             "find . -delete",
             "find /etc -type f",
