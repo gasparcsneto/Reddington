@@ -1041,7 +1041,12 @@ impl SqliteStore {
             workflow: revision.workflow,
             revision: Some(revision.revision),
         };
-        reject_secrets(&serde_json::to_value(&bundle).unwrap_or(Value::Null))?;
+        let encoded = serde_json::to_value(&bundle)
+            .map_err(|_| Error::Invalid("workflow bundle could not be encoded".into()))?;
+        let workspace = self.workflow_workspace_id(id)?;
+        let variables = self.list_workspace_variables(&workspace)?;
+        crate::workspace_vars::assert_known_variable_export_hygiene(&variables, &encoded)?;
+        reject_secrets(&encoded)?;
         Ok(bundle)
     }
 
@@ -1194,6 +1199,45 @@ mod fetched_tests {
             Err(Error::Invalid(message)) => message,
             other => panic!("not refused: {other:?}"),
         }
+    }
+
+    #[test]
+    fn workflow_export_checks_known_workspace_values_in_each_revision() {
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let mut old = document();
+        old["nodes"][1]["fields"]["kept"] = json!("buried-value");
+        WorkflowStore::publish(
+            &mut store,
+            Publication {
+                workflow: serde_json::from_value(old).unwrap(),
+                expected_revision: None,
+                version_note: None,
+            },
+        )
+        .unwrap();
+        store
+            .connection
+            .execute(
+                "INSERT INTO workspace_variables VALUES ('legacy','default','LEGACY_SECRET','buried-value','',1,1)",
+                [],
+            )
+            .unwrap();
+        let error = store.export_workflow("fetched", None).unwrap_err();
+        assert!(!error.to_string().contains("buried-value"));
+        WorkflowStore::publish(
+            &mut store,
+            Publication {
+                workflow: serde_json::from_value(document()).unwrap(),
+                expected_revision: Some(1),
+                version_note: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            store.export_workflow("fetched", None).unwrap().revision,
+            Some(2)
+        );
+        assert!(store.export_workflow("fetched", Some(1)).is_err());
     }
 
     #[test]

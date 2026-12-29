@@ -1778,3 +1778,5 @@ Phase 222-R — Passive field catalogs mask known sensitive linked-workspace var
 Phase 223-R — Response-only workspace variable views mask recognized legacy sensitive data and the Studio refuses editing masked placeholders. New writes reject recognized and known values. Existing storage, historic audit and exports are not purged or globally sanitized. Rust and graph/linked-chat smoke registered; exact-SHA runtime validation pending.
 
 Phase 224-R — Workspace bundle/package exports refuse recognized selected legacy sensitive variable rows and known literal copies, without rewriting stored data. Individual workflow exports and unknown historic copies are not covered. Rust and graph/linked-chat smoke registered; exact-SHA runtime validation pending.
+
+Phase 225-R — Individual workflow API/CLI bundle exports refuse known sensitive workspace values on the selected revision; clean revisions and other workspaces are unaffected. Raw reads, chat exports and unknown historical copies remain outside this check. Rust and API/CLI/graph/linked-chat smoke registered; exact-SHA runtime validation pending.
