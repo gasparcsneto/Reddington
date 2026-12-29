@@ -136,6 +136,21 @@ def kept_when_there_is_no_name(base, scripted, one):
     scripted.status = 200
 
 
+def a_notice_of_the_server_is_no_answer(base, scripted):
+    """What the server writes when the model failed says nothing of the subject."""
+    failed = thread(base)
+    scripted.status = 500
+    call(base, f"/api/chat/sessions/{failed}/messages", method="POST", payload={"content": "Which bees nest in walls?"})
+    scripted.status = 200
+    notice = call(base, f"/api/chat/sessions/{failed}")["messages"][-1]
+    check(notice["role"] == "assistant" and "did not return a completion" in notice["content"], notice)
+    scripted.asked.clear()
+    scripted.reply = "Bees in walls"
+    check(suggest(base, failed)["title"] == "Bees in walls")
+    sent = json.dumps(scripted.asked)
+    check("Which bees nest" in sent and "did not return a completion" not in sent, sent)
+
+
 def a_rename_meanwhile_wins(base, scripted, one):
     scripted.gate, scripted.reply = threading.Event(), "From the model"
     scripted.asked.clear()
@@ -195,6 +210,7 @@ def main():
                 return
             one = named_by_its_model(base, scripted)
             kept_when_there_is_no_name(base, scripted, one)
+            a_notice_of_the_server_is_no_answer(base, scripted)
             a_rename_meanwhile_wins(base, scripted, one)
             refused(base, scripted, url)
         with sqlite3.connect(path) as db:
