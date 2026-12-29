@@ -849,6 +849,28 @@ mod tests {
     }
 
     #[test]
+    fn record_sample_preserves_null_and_absence_without_exposing_passwords() {
+        use serde_json::json;
+        let value = json!({
+            "records": [
+                {"id": 1, "optional": null, "password": "bluebird"},
+                {"id": 2, "password": "violet"}
+            ]
+        });
+        let mut budget = SampleBudget::new();
+        let projected = budget.project(&value, &BTreeMap::new(), 0).unwrap();
+        assert_eq!(
+            projected,
+            json!({"records": [
+                {"id": 1, "optional": null, "password": "***"},
+                {"id": 2, "password": "***"}
+            ]})
+        );
+        assert!(projected["records"][1].get("optional").is_none());
+        assert!(budget.redacted && !budget.truncated);
+    }
+
+    #[test]
     fn preview_and_upstream_use_only_the_linked_workspace() {
         use serde_json::json;
         let mut db = SqliteStore::open(":memory:").unwrap();

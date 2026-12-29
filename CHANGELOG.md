@@ -1102,3 +1102,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 219-R: omit credential-shaped object keys from passive upstream, trigger and input reference catalogs, and mask aggregate previews containing such keys, before rendering Schema, Table or JSON. Uses the existing opaque-value heuristic; benign long identifiers can be omitted. No schema or dependency change.
 
 - Phase 220-R: optional Sample input-pane tab retrieves a structured, redacted JSON projection of one saved upstream output or latest trigger input. Safe types remain; masked names/values, depth, node, array, string and encoded-byte limits constrain the sample. Existing field catalog unchanged; no schema, dependency or service change.
+
+- Phase 221-R: read-only record table presentation of explicitly selected, already masked structured samples; distinguish absent fields from null, bound visible columns, retain JSON mode. No new endpoint, data access, schema or dependency.
