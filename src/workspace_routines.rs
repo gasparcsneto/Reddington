@@ -5,7 +5,7 @@ use crate::permission::{PermissionMode, plan_workflow};
 use crate::ports::{ExecutionQueue, WorkflowStore};
 use crate::sqlite::SqliteStore;
 use crate::workflow_nodes::{
-    TriggerBinding, TriggerType, one_shot_due, relative_ms, upcoming_fire_ms, valid_http_method,
+    TriggerBinding, TriggerType, one_shot_due, relative_ms, upcoming_due_ms, valid_http_method,
     valid_webhook_path,
 };
 use rusqlite::{OptionalExtension, Row, params};
@@ -314,7 +314,7 @@ impl SqliteStore {
         if self.workspace_routine(&draft.id).is_ok() {
             return Err(Error::Conflict("routine already exists".into()));
         }
-        let next_ms = next_due(&draft.trigger, draft.enabled, None, now)?;
+        let next_ms = next_due(&draft.id, &draft.trigger, draft.enabled, None, now)?;
         let input = serde_json::to_string(&draft.input)
             .map_err(|_| Error::Invalid("invalid routine input".into()))?;
         self.connection.execute(
@@ -371,7 +371,7 @@ impl SqliteStore {
         // leaves the time as it stands.
         let same_line = current.enabled && current.trigger.schedule == draft.trigger.schedule;
         let kept = same_line.then_some(current.next_ms);
-        let next_ms = next_due(&draft.trigger, current.enabled, kept, now)?;
+        let next_ms = next_due(id, &draft.trigger, current.enabled, kept, now)?;
         let input = serde_json::to_string(&draft.input)
             .map_err(|_| Error::Invalid("invalid routine input".into()))?;
         self.connection.execute(
@@ -421,7 +421,7 @@ impl SqliteStore {
         let current = self.workspace_routine(id)?;
         // Turned on, `in:` counts from now; left on, it stays as it stands.
         let kept = current.enabled.then_some(current.next_ms);
-        let next_ms = next_due(&current.trigger, enabled, kept, now)?;
+        let next_ms = next_due(id, &current.trigger, enabled, kept, now)?;
         self.connection.execute(
             "UPDATE workspace_routines SET enabled=?2, next_ms=?3, updated_ms=?4 WHERE id=?1",
             params![id, i64::from(enabled), next_ms, now],
@@ -476,7 +476,8 @@ impl SqliteStore {
             // The slot is used up before anything can go wrong with it. A
             // routine in plan mode, or one whose run cannot be queued, would
             // otherwise stay due and be fired again twice a second for ever.
-            let next = next_due(&routine.trigger, routine.enabled, Some(None), now).unwrap_or(None);
+            let next =
+                next_due(id, &routine.trigger, routine.enabled, Some(None), now).unwrap_or(None);
             self.connection.execute(
                 "UPDATE workspace_routines SET next_ms=?2 WHERE id=?1",
                 params![id, next],
@@ -572,7 +573,7 @@ impl SqliteStore {
             params![
                 id,
                 now,
-                next_due(&routine.trigger, routine.enabled, Some(kept), now)?
+                next_due(id, &routine.trigger, routine.enabled, Some(kept), now)?
             ],
         )?;
         let history = self.record_routine_run(RoutineRunWrite {
@@ -776,6 +777,7 @@ struct RoutineRunWrite<'a> {
 /// same line while the routine is on (none once it fired), and `None` for a
 /// line that is new or a routine that was off, which count from `now`.
 fn next_due(
+    id: &str,
     trigger: &TriggerBinding,
     enabled: bool,
     kept: Option<Option<i64>>,
@@ -788,12 +790,15 @@ fn next_due(
         .schedule
         .as_deref()
         .ok_or_else(|| Error::Invalid("schedule triggers require an expression".into()))?;
-    Ok(match upcoming_fire_ms(expression, now)? {
-        Some(next) => Some(next),
-        None if relative_ms(expression).is_some() => one_shot_due(expression, kept, now),
-        // A one-shot time that is behind leaves the routine with nothing due.
-        None => None,
-    })
+    // A `jitter:` is drawn from the routine's id, which it keeps.
+    Ok(
+        match upcoming_due_ms(&format!("routine\n{id}"), expression, now)? {
+            Some(next) => Some(next),
+            None if relative_ms(expression).is_some() => one_shot_due(expression, kept, now),
+            // A one-shot time that is behind leaves the routine with nothing due.
+            None => None,
+        },
+    )
 }
 
 fn memory_effects(workflow: &Workflow, steps: &[crate::model::StepView]) -> (bool, bool) {
@@ -946,6 +951,117 @@ mod tests {
         assert!(history[0].run_id.is_none());
         assert!(store.claim("test-worker", due).unwrap().is_none());
         assert!(store.plan_workspace_routine("scope-check", due).is_err());
+    }
+
+    #[test]
+    fn a_routine_with_a_jitter_keeps_its_time_through_saves_and_runs_each_time_once() {
+        const MINUTE: i64 = 60_000;
+        const HOUR: i64 = 60 * MINUTE;
+        let mut store = SqliteStore::open(":memory:").unwrap();
+        let graph: Workflow = serde_json::from_value(json!({
+            "id":"spread", "name":"Spread", "schema_version":32,
+            "permission_mode":"full_access",
+            "nodes":[{"id":"start", "kind":"trigger", "trigger":{"trigger_type":"manual"}},
+                {"id":"last", "kind":"set", "fields":{"done":true}}],
+            "edges":[{"from":"start", "from_port":"main", "to":"last", "to_port":"main"}]
+        }))
+        .unwrap();
+        store
+            .publish(crate::model::Publication {
+                workflow: graph,
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
+        let line = "0 * * * * jitter:10m";
+        let draft = |id: &str, line: &str| -> RoutineDraft {
+            serde_json::from_value(json!({
+                "id":id,"name":"Spread","workflow_id":"spread",
+                "trigger":{"trigger_type":"schedule","schedule":line},
+                "permission_mode":"full_access","enabled":true
+            }))
+            .unwrap()
+        };
+        let update = |line: &str, name: &str| -> RoutineUpdate {
+            serde_json::from_value(json!({
+                "name":name,"workflow_id":"spread","permission_mode":"full_access",
+                "trigger":{"trigger_type":"schedule","schedule":line}
+            }))
+            .unwrap()
+        };
+        // 2027-06-01T00:30:00Z; the line's next time is 01:00.
+        let start = 1_811_809_800_000;
+        let slot = start + 30 * MINUTE;
+        let due = store
+            .create_workspace_routine(draft("spread-a", line), start)
+            .unwrap()
+            .next_ms
+            .unwrap();
+        assert!((slot..=slot + 10 * MINUTE).contains(&due), "{due}");
+        // Another routine written alike runs at another moment.
+        let other = store
+            .create_workspace_routine(draft("spread-b", line), start)
+            .unwrap()
+            .next_ms
+            .unwrap();
+        assert!(
+            (slot..=slot + 10 * MINUTE).contains(&other) && other != due,
+            "{other}"
+        );
+        // Saved again, renamed, turned on while on, run by hand, also after
+        // the line's own time has passed: the time stands.
+        assert!(due > slot + 2, "pick a routine whose first time is moved");
+        for now in [start + 5_000, slot - 1, slot, slot + 1, due - 1] {
+            let saved = store
+                .update_workspace_routine("spread-a", update(line, "Renamed"), now)
+                .unwrap();
+            assert_eq!(saved.next_ms, Some(due), "{now}");
+            let on = store
+                .set_workspace_routine_enabled("spread-a", true, now)
+                .unwrap();
+            assert_eq!(on.next_ms, Some(due), "{now}");
+        }
+        store
+            .run_workspace_routine("spread-a", "manual", Payload::new(), slot + 1)
+            .unwrap();
+        assert_eq!(
+            store.workspace_routine("spread-a").unwrap().next_ms,
+            Some(due)
+        );
+        // Its scheduled run moves it to the next hour's time.
+        store
+            .run_workspace_routine("spread-a", "schedule", Payload::new(), due)
+            .unwrap();
+        let second = store
+            .workspace_routine("spread-a")
+            .unwrap()
+            .next_ms
+            .unwrap();
+        assert!(
+            (slot + HOUR..=slot + HOUR + 10 * MINUTE).contains(&second),
+            "{second}"
+        );
+        // An interval's wait is lengthened.
+        let every = store
+            .update_workspace_routine("spread-a", update("@every 1m jitter:10s", "Renamed"), start)
+            .unwrap();
+        let wait = every.next_ms.unwrap() - start;
+        assert!((MINUTE..=MINUTE + 10_000).contains(&wait), "{wait}");
+        // What is refused.
+        for refused in ["0 * * * * jitter:2h", "in:30m jitter:5m"] {
+            assert!(
+                store
+                    .update_workspace_routine("spread-a", update(refused, "Renamed"), start)
+                    .is_err(),
+                "{refused}"
+            );
+            assert!(
+                store
+                    .create_workspace_routine(draft("spread-c", refused), start)
+                    .is_err(),
+                "{refused}"
+            );
+        }
     }
 
     #[test]

@@ -47,16 +47,22 @@ class Phase157ContractTests(unittest.TestCase):
         triggers = read("src/studio_triggers.rs")
         squashed = squash(triggers)
         self.assertEqual(triggers.count("Some(next_trigger_fire_ms(expr, now)?)"), 0)
-        self.assertEqual(squashed.count("matchupcoming_trigger_fire_ms(expr,now)?{Some(next)=>Some(next),"), 2)
+        # Through the jitter's reading (Phase 179), which is the same function for a line without one.
+        self.assertEqual(squashed.count("matchupcoming_trigger_due_ms("), 2)
+        self.assertEqual(squashed.count("expr,now,)?{Some(next)=>Some(next),"), 2)
+        self.assertIn("matchjitter_ms(expression){Some(_)=>next_due_ms(key,expression,after_ms).map(Some),None=>upcoming_trigger_fire_ms(expression,after_ms),}", squashed)
         # Saved again with the same line, a time still waiting to fire stays waiting.
         self.assertIn("ANDenabled=1ANDtrigger_type='schedule'ANDschedule_expr=?4", squashed)
         self.assertIn("letsame=current.enabled&&current.schedule_expr.as_deref()==Some(expr.as_str());one_shot_due(expr,same.then_some(current.next_run_at),now)", squashed)
         self.assertIn("matchkept{Some(due)=>due,", squash(body_of(read("src/workflow_nodes.rs"), "pub fn one_shot_due(")))
         # Fired, it is moved on to nothing, as any schedule without a further time.
-        self.assertIn("letnext=next_trigger_fire_ms(&expression,now.max(due_at)).ok();", squashed)
+        self.assertIn("letnext=next_trigger_due_ms(&key,&expression,now.max(due_at)).ok();", squashed)
+        self.assertIn("matchjitter_ms(expression){Some(_)=>next_due_ms(key,expression,after_ms),None=>next_trigger_fire_ms(expression,after_ms),}", squashed)
         self.assertIn('format!("{preview}·nofurtherrun")', squashed)
         routines = squash(body_of(read("src/workspace_routines.rs"), "fn next_due("))
-        self.assertIn("upcoming_fire_ms(expression,now)", routines)
+        self.assertIn('upcoming_due_ms(&format!("routine\\n{id}"),expression,now)', routines)
+        self.assertIn("matchjitter_ms(expression){Some(_)=>next_due_ms(key,expression,after_ms).map(Some),None=>upcoming_fire_ms(expression,after_ms),}",
+                      squash(body_of(read("src/workflow_nodes.rs"), "pub fn upcoming_due_ms(")))
 
     def test_the_editor(self):
         page = read("web/index.html")

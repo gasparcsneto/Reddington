@@ -52,7 +52,7 @@ class Phase177ContractTests(unittest.TestCase):
         self.assertIn("letsame=current.enabled&&current.schedule_expr.as_deref()==Some(expr.as_str());one_shot_due(expr,same.then_some(current.next_run_at),now)", triggers)
         self.assertEqual(triggers.count("one_shot_due(expr,"), 2)
         # A fire moves it on to nothing.
-        self.assertIn("letnext=next_trigger_fire_ms(&expression,now.max(due_at)).ok();", triggers)
+        self.assertIn("letnext=next_trigger_due_ms(&key,&expression,now.max(due_at)).ok();", triggers)
         self.assertIn('ifletSome(rest)=expression.strip_prefix("in:"){returnformat!("once,{}afteritwasset",rest.trim());}', triggers)
 
     def test_a_routine_keeps_its_time_through_a_save_and_a_run_by_hand(self):
@@ -60,11 +60,11 @@ class Phase177ContractTests(unittest.TestCase):
         due = squash(body_of(source, "fn next_due("))
         self.assertIn("Noneifrelative_ms(expression).is_some()=>one_shot_due(expression,kept,now),", due)
         squashed = squash(source)
-        self.assertIn("next_due(&draft.trigger,draft.enabled,None,now)?", squashed)
+        self.assertIn("next_due(&draft.id,&draft.trigger,draft.enabled,None,now)?", squashed)
         self.assertIn("letsame_line=current.enabled&&current.trigger.schedule==draft.trigger.schedule;letkept=same_line.then_some(current.next_ms);", squashed)
-        self.assertIn("letkept=current.enabled.then_some(current.next_ms);letnext_ms=next_due(&current.trigger,enabled,kept,now)?;", squashed)
+        self.assertIn("letkept=current.enabled.then_some(current.next_ms);letnext_ms=next_due(id,&current.trigger,enabled,kept,now)?;", squashed)
         # Its own fire uses the time up; any other run leaves it.
-        self.assertIn("next_due(&routine.trigger,routine.enabled,Some(None),now).unwrap_or(None)", squashed)
+        self.assertIn("next_due(id,&routine.trigger,routine.enabled,Some(None),now).unwrap_or(None)", squashed)
         self.assertIn('letkept=ifsource=="schedule"{None}else{routine.next_ms};', squashed)
         self.assertEqual(source.count("next_due("), 6)
 
@@ -85,7 +85,7 @@ class Phase177ContractTests(unittest.TestCase):
         row = next(line for line in read("docs/PARITY_MATRIX.md").splitlines() if line.startswith("| Schedule formats and job features |"))
         self.assertIn("| Partial |", row)
         self.assertIn("Phase 177", row)
-        self.assertIn("no natural language, no jitter", row)
+        self.assertIn("no natural language", row)
 
 
 if __name__ == "__main__":

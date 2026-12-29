@@ -848,6 +848,40 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 179: a schedule that repeats may be spread with `jitter:`
+
+`split_jitter`, `jitter_offset_ms` and `next_due_ms` in `src/workflow_nodes.rs`; `next_trigger_due_ms` and the four places a trigger's next run is set in `src/studio_triggers.rs`; `next_due` in `src/workspace_routines.rs`. No workflow schema change and no SQLite change.
+
+Twenty workflows scheduled `0 9 * * *` all start in the same second and ask the same model provider at once. A schedule line that repeats may end with how far its times may be moved:
+
+| Line | Runs |
+| --- | --- |
+| `0 9 * * * jitter:5m` | every day, between 09:00:00 and 09:05:00 UTC |
+| `TZ=America/Sao_Paulo 0 9 * * MON-FRI jitter:10m` | on weekdays, in the ten minutes from 09:00 in São Paulo |
+| `@every 15m jitter:30s` | each wait is 15 minutes and up to 30 seconds more |
+| `interval:60 jitter:10s` | each wait is 60 to 70 seconds |
+
+`jitter:` is written last, with one unit (`s`, `m`, `h`), a whole number, from 1 second to 1 hour. It goes on the schedule of a trigger node and on the schedule of a routine. A workflow's own `time_zone` is still written before a cron line, and the jitter stays last.
+
+**How much later** is whole seconds from none up to the length, and it is worked out, not drawn at the moment: from the trigger's place (workspace, workflow, node) or the routine's id, and from the time being moved. So:
+
+| What happens | The moment |
+| --- | --- |
+| two triggers written alike | differ |
+| the same trigger, another day | differs |
+| the workflow is saved again, or the trigger is changed without a new line | stands, also after the line's own time has passed |
+| the server is restarted | stands |
+
+Nothing is stored for it: the next run time kept with the trigger or routine is the moved one, and it can be worked out again from the line.
+
+A cron line keeps every one of its times. The next run is the earliest of its moved times still ahead, so a save between 09:00 and the moved 09:03:20 does not lose that day. For the same reason a line first set at 09:02 runs today if today's moved time has not come yet. An interval has no times of its own: its wait is counted from the last run, or from the save, and then lengthened.
+
+The trigger's line reads `cron 0 9 * * *, each time up to 5m later · next 2027-01-05T09:03:20Z`, and the canvas badge ends with `+≤5m`.
+
+Refused when the workflow or routine is saved, with what `jitter:` takes: a jitter that is not last (`jitter:5m 0 9 * * *`), a length that is not one (`jitter:5`, `jitter:soon`), more than 1 hour (`jitter:2h`), and a jitter on a line that fires once (`at:… jitter:5m`, `in:30m jitter:5m`).
+
+The limits are in `docs/RELEASE_READINESS.md`: the amount can be worked out by anyone who can read the workflow, a jitter longer than the gap between two times runs them out of order, and an interval with a jitter drifts.
+
 ## Phase 178: `reddington doctor` says whether an installation is in order
 
 `src/studio_doctor.rs` (the checks), `src/doctor_cli.rs` (the command), four more checks and the levels in `self_check` of `src/studio_system.rs`, `renderChecks` in `web/system-health.js`. No workflow schema change and no SQLite change.

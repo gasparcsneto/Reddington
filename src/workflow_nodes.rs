@@ -4,6 +4,7 @@ use crate::model_providers::{contains_secret_material, valid_env_name};
 use crate::schedule_zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 
 pub const IR_VERSION: u32 = 9;
 const MAX_SCHEDULE: usize = 160;
@@ -330,7 +331,11 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
     if expression.is_empty() || expression.len() > MAX_SCHEDULE {
         return Err(Error::Invalid("invalid schedule expression".into()));
     }
+    let (expression, jitter) = split_jitter(expression)?;
     let (zone, expression) = split_zone(expression)?;
+    if jitter.is_some() && (expression.starts_with("in:") || expression.starts_with("at:")) {
+        return Err(Error::Invalid(JITTER_ONCE.into()));
+    }
     let interval = expression.starts_with("@every ") || expression.starts_with("interval:");
     if interval && zone.is_some() {
         return Err(Error::Invalid(
@@ -390,6 +395,67 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
         weekday: parse_cron_field(&named(fields[4], &WEEKDAYS, 0)?, 0, 6)?,
         zone: zone.unwrap_or(Zone::UTC),
     }))
+}
+
+/// What `jitter:` takes.
+pub const JITTER_FORM: &str =
+    "jitter: is written last, with a length of time such as 30s, 5m or 1h, from 1 second to 1 hour";
+
+/// What a one-shot line with `jitter:` is told.
+pub const JITTER_ONCE: &str = "jitter: applies to a schedule that repeats, not to at: or in:";
+
+/// The longest `jitter:`. It bounds how many times of a line are looked at
+/// to find the next one due.
+const MAX_JITTER_MS: i64 = 3_600_000;
+
+/// `0 9 * * * jitter:5m`: the line, and how much later each of its times
+/// may run, in milliseconds. A line with no `jitter:` is given back whole.
+pub fn split_jitter(expression: &str) -> Result<(&str, Option<i64>)> {
+    let expression = expression.trim();
+    let refused = || Error::Invalid(JITTER_FORM.into());
+    let (line, length) = match expression.rsplit_once(char::is_whitespace) {
+        Some((line, last)) if last.starts_with("jitter:") => {
+            (line.trim_end(), &last["jitter:".len()..])
+        }
+        _ => (expression, ""),
+    };
+    // Written anywhere but last, or twice, it would be read as part of the line.
+    if line
+        .split_whitespace()
+        .any(|word| word.starts_with("jitter:"))
+    {
+        return Err(refused());
+    }
+    if line.len() == expression.len() {
+        return Ok((expression, None));
+    }
+    let length = parse_interval(length)
+        .ok()
+        .filter(|length| *length <= MAX_JITTER_MS)
+        .ok_or_else(refused)?;
+    Ok((line, Some(length)))
+}
+
+/// The `jitter:` of a line in milliseconds; none for a line without one or
+/// one that does not read.
+pub fn jitter_ms(expression: &str) -> Option<i64> {
+    split_jitter(expression).ok().and_then(|(_, jitter)| jitter)
+}
+
+/// How much later than `slot_ms` the schedule kept under `key` runs that
+/// time: whole seconds from none up to `jitter_ms`. It is worked out from
+/// the two and nothing else, so the same schedule gives the same answer for
+/// the same time after a restart or a save, and two schedules written alike
+/// give different ones.
+pub fn jitter_offset_ms(key: &str, slot_ms: i64, jitter_ms: i64) -> i64 {
+    let mut hasher = Sha256::new();
+    hasher.update(key.as_bytes());
+    hasher.update([0]);
+    hasher.update(slot_ms.to_be_bytes());
+    let digest = hasher.finalize();
+    let drawn = u64::from_be_bytes(digest[..8].try_into().expect("eight bytes of a digest"));
+    let seconds = (jitter_ms / 1_000).max(0) as u64;
+    (drawn % (seconds + 1)) as i64 * 1_000
 }
 
 /// `TZ=America/Sao_Paulo 0 9 * * *` (also `CRON_TZ=`): the zone and the rest.
@@ -735,6 +801,57 @@ pub fn next_fire_ms(expression: &str, after_ms: i64) -> Result<i64> {
         ScheduleSpec::Once(_) => Err(Error::Invalid(ONCE_PASSED.into())),
         ScheduleSpec::After(_) => Err(Error::Invalid(AFTER_HAS_NO_NEXT.into())),
         ScheduleSpec::Cron(spec) => next_cron_ms(&spec, after_ms),
+    }
+}
+
+/// When the schedule kept under `key` is next due after `after_ms`: its
+/// next time, moved later by its `jitter:` if it has one.
+///
+/// With a jitter the answer is the earliest of the line's times, each moved
+/// by its own amount, that falls after `after_ms`. It is worked out from the
+/// line, the key and `after_ms` alone: asked again at any moment before that
+/// time (a save, a restart), it says the same, and asked at that time it
+/// says the one after. An interval has no times of its own: its wait is
+/// counted from `after_ms` and lengthened.
+pub fn next_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<i64> {
+    let (line, jitter) = split_jitter(expression)?;
+    let Some(jitter) = jitter else {
+        return next_fire_ms(line, after_ms);
+    };
+    match parse_schedule(expression)? {
+        ScheduleSpec::IntervalMs(interval) => {
+            let slot = after_ms.saturating_add(interval);
+            Ok(slot.saturating_add(jitter_offset_ms(key, slot, jitter)))
+        }
+        ScheduleSpec::Cron(spec) => {
+            // A time up to one jitter behind may still be ahead once moved,
+            // and none later than the first one ahead plus one jitter can
+            // come before that one.
+            let last = next_cron_ms(&spec, after_ms)?.saturating_add(jitter);
+            let mut cursor = after_ms.saturating_sub(jitter).saturating_sub(1);
+            let mut due: Option<i64> = None;
+            while let Ok(slot) = next_cron_ms(&spec, cursor) {
+                if slot > last {
+                    break;
+                }
+                let moved = slot.saturating_add(jitter_offset_ms(key, slot, jitter));
+                if moved > after_ms && due.is_none_or(|found| moved < found) {
+                    due = Some(moved);
+                }
+                cursor = slot;
+            }
+            due.ok_or_else(|| Error::Invalid("the schedule has no time ahead".into()))
+        }
+        // `parse_schedule` refuses a jitter on a line that fires once.
+        ScheduleSpec::Once(_) | ScheduleSpec::After(_) => Err(Error::Invalid(JITTER_ONCE.into())),
+    }
+}
+
+/// `next_due_ms`, with none for a one-shot time that is not ahead any more.
+pub fn upcoming_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<Option<i64>> {
+    match jitter_ms(expression) {
+        Some(_) => next_due_ms(key, expression, after_ms).map(Some),
+        None => upcoming_fire_ms(expression, after_ms),
     }
 }
 
@@ -1226,6 +1343,230 @@ mod tests {
                 Some(*after)
             })
             .collect()
+    }
+
+    #[test]
+    fn a_jitter_is_read_last_and_only_on_a_schedule_that_repeats() {
+        for (written, line, length) in [
+            ("0 9 * * * jitter:5m", "0 9 * * *", 300_000),
+            ("@every 15m jitter:30s", "@every 15m", 30_000),
+            ("interval:60 jitter:10s", "interval:60", 10_000),
+            ("@daily   jitter:90s ", "@daily", 90_000),
+            ("0 9 * * MON-FRI jitter:1h", "0 9 * * MON-FRI", 3_600_000),
+            ("0 9 * * * jitter:60m", "0 9 * * *", 3_600_000),
+            (
+                "TZ=America/Sao_Paulo 0 9 * * * jitter:1s",
+                "TZ=America/Sao_Paulo 0 9 * * *",
+                1_000,
+            ),
+        ] {
+            assert_eq!(split_jitter(written).unwrap(), (line, Some(length)));
+            assert_eq!(jitter_ms(written), Some(length), "{written}");
+            // The schedule is the line's own.
+            assert_eq!(
+                parse_schedule(written).unwrap(),
+                parse_schedule(line).unwrap()
+            );
+            assert_eq!(jitter_ms(line), None);
+            assert_eq!(split_jitter(line).unwrap(), (line, None));
+        }
+        for refused in [
+            "jitter:5m",
+            "jitter:5m 0 9 * * *",
+            "0 9 * jitter:5m * *",
+            "0 9 * * * jitter:5m jitter:5m",
+            "0 9 * * * jitter:",
+            "0 9 * * * jitter:5",
+            "0 9 * * * jitter:0s",
+            "0 9 * * * jitter:-5m",
+            "0 9 * * * jitter:5x",
+            "0 9 * * * jitter:1.5m",
+            "0 9 * * * jitter:61m",
+            "0 9 * * * jitter:3601s",
+            "0 9 * * * jitter:2h",
+            "0 9 * * * jitter:1d",
+            "@every 15m jitter:99999999999999999999s",
+        ] {
+            assert_eq!(
+                parse_schedule(refused).unwrap_err().to_string(),
+                Error::Invalid(JITTER_FORM.into()).to_string(),
+                "{refused}"
+            );
+            assert_eq!(jitter_ms(refused), None);
+        }
+        // A length that stands apart is not a jitter, and the line does not read.
+        assert!(parse_schedule("0 9 * * * jitter: 5m").is_err());
+        for once in [
+            "in:30m jitter:5m",
+            "at:2027-01-05T09:00:00Z jitter:5m",
+            "TZ=UTC at:2027-01-05T09:00 jitter:5m",
+        ] {
+            assert_eq!(
+                parse_schedule(once).unwrap_err().to_string(),
+                Error::Invalid(JITTER_ONCE.into()).to_string(),
+                "{once}"
+            );
+            assert!(next_due_ms("key", once, 0).is_err());
+        }
+    }
+
+    #[test]
+    fn a_jitter_moves_each_time_by_an_amount_of_its_own() {
+        let slot = utc_ms(2027, 6, 1, 9, 0);
+        // Whole seconds, from none up to the whole length, both reached.
+        let drawn: Vec<i64> = (0..2_000)
+            .map(|index| jitter_offset_ms(&format!("key-{index}"), slot, 10_000))
+            .collect();
+        assert!(
+            drawn
+                .iter()
+                .all(|ms| (0..=10_000).contains(ms) && ms % 1_000 == 0)
+        );
+        for amount in (0..=10_000).step_by(1_000) {
+            assert!(drawn.contains(&amount), "{amount} is never drawn");
+        }
+        // The same for the same schedule and time; another for another of either.
+        assert_eq!(
+            jitter_offset_ms("key-1", slot, 3_600_000),
+            jitter_offset_ms("key-1", slot, 3_600_000)
+        );
+        let by_key: std::collections::BTreeSet<i64> = (0..50)
+            .map(|index| jitter_offset_ms(&format!("key-{index}"), slot, 3_600_000))
+            .collect();
+        let by_time: std::collections::BTreeSet<i64> = (0..50)
+            .map(|hour| jitter_offset_ms("key-1", slot + hour * 3_600_000, 3_600_000))
+            .collect();
+        assert!(
+            by_key.len() > 40 && by_time.len() > 40,
+            "{by_key:?} {by_time:?}"
+        );
+        // The key and the time are not run together.
+        assert_ne!(
+            jitter_offset_ms("a", 0x6200, 3_600_000),
+            jitter_offset_ms("ab", 0, 3_600_000)
+        );
+    }
+
+    /// The times `schedule` is due under `key` after `after`, one after the other.
+    fn dues(key: &str, schedule: &str, after: i64, count: usize) -> Vec<i64> {
+        (0..count)
+            .scan(after, |after, _| {
+                *after = next_due_ms(key, schedule, *after).unwrap();
+                Some(*after)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn with_a_jitter_each_time_runs_once_and_within_its_length() {
+        const MINUTE: i64 = 60_000;
+        const HOUR: i64 = 60 * MINUTE;
+        let line = "0 * * * * jitter:10m";
+        let start = utc_ms(2027, 6, 1, 0, 30);
+        let walked = dues("a", line, start, 48);
+        for (index, due) in walked.iter().enumerate() {
+            // One for each hour, none later than the jitter after it.
+            let slot = utc_ms(2027, 6, 1, 1, 0) + index as i64 * HOUR;
+            assert!((slot..=slot + 10 * MINUTE).contains(due), "{index}: {due}");
+            assert_eq!(*due, slot + jitter_offset_ms("a", slot, 10 * MINUTE));
+        }
+        // Not all at the top of the hour, and not all alike.
+        let offsets: std::collections::BTreeSet<i64> =
+            walked.iter().map(|due| due % HOUR).collect();
+        assert!(offsets.len() > 30, "{offsets:?}");
+        // Another schedule written alike runs at other moments.
+        assert_ne!(walked, dues("b", line, start, 48));
+
+        // Asked again at any moment before it comes, the answer is the same:
+        // before the line's own time, at it, and after it within the jitter.
+        let first = walked[0];
+        let slot = utc_ms(2027, 6, 1, 1, 0);
+        assert!(first > slot + 1, "pick a key whose first time is moved");
+        for asked in [start, start + 1, slot - 1, slot, slot + 1, first - 1] {
+            assert_eq!(next_due_ms("a", line, asked).unwrap(), first, "{asked}");
+        }
+        // At its moment, and after it, the one that follows.
+        assert_eq!(next_due_ms("a", line, first).unwrap(), walked[1]);
+        assert_eq!(next_due_ms("a", line, first + 1).unwrap(), walked[1]);
+        // Long after (the server was down), the first one still ahead.
+        assert_eq!(next_due_ms("a", line, walked[20]).unwrap(), walked[21]);
+
+        // A zone moves the line's time as it does without a jitter.
+        let nine = next_due_ms("a", "TZ=America/Sao_Paulo 0 9 * * * jitter:30m", start).unwrap();
+        let noon = utc_ms(2027, 6, 1, 12, 0);
+        assert!((noon..=noon + 30 * MINUTE).contains(&nine), "{nine}");
+    }
+
+    #[test]
+    fn a_jitter_longer_than_the_gap_loses_no_time_but_one_on_the_same_second() {
+        const MINUTE: i64 = 60_000;
+        let line = "* * * * * jitter:5m";
+        let start = utc_ms(2027, 6, 1, 0, 0) + 17_000;
+        // Every minute's time, moved, that falls after the start: each of
+        // them is due once, in the order they come.
+        let first = utc_ms(2027, 6, 1, 0, 0) - 10 * MINUTE;
+        let mut expected: Vec<i64> = (0..400)
+            .map(|index| first + index * MINUTE)
+            .map(|slot| slot + jitter_offset_ms("busy", slot, 5 * MINUTE))
+            .filter(|due| *due > start)
+            .collect();
+        expected.sort_unstable();
+        let ties = expected.len();
+        expected.dedup();
+        let walked = dues("busy", line, start, 200);
+        assert_eq!(walked, expected[..200]);
+        assert!(walked.windows(2).all(|pair| pair[0] < pair[1]));
+        // Two times that land on the same second are one run.
+        assert!(ties > expected.len(), "no two times landed together");
+    }
+
+    #[test]
+    fn a_jitter_lengthens_each_wait_of_an_interval() {
+        let line = "@every 15m jitter:30s";
+        let walked = dues("a", line, 1_000, 40);
+        let mut after = 1_000;
+        for due in &walked {
+            let slot = after + 900_000;
+            assert_eq!(*due, slot + jitter_offset_ms("a", slot, 30_000));
+            assert!((slot..=slot + 30_000).contains(due));
+            after = *due;
+        }
+        assert!(walked.windows(2).any(|pair| pair[1] - pair[0] != 900_000));
+        let seconds = next_due_ms("a", "interval:60 jitter:10s", 5_000).unwrap();
+        assert!((65_000..=75_000).contains(&seconds), "{seconds}");
+    }
+
+    #[test]
+    fn without_a_jitter_the_time_due_is_the_schedule_s_own() {
+        let noon = utc_ms(2027, 6, 1, 12, 0);
+        for line in [
+            "0 9 * * *",
+            "@every 15m",
+            "interval:60",
+            "TZ=America/Sao_Paulo 0 9 * * MON-FRI",
+            "at:2031-03-10T12:00:00Z",
+        ] {
+            assert_eq!(
+                next_due_ms("a", line, noon).unwrap(),
+                next_fire_ms(line, noon).unwrap(),
+                "{line}"
+            );
+            assert_eq!(
+                upcoming_due_ms("a", line, noon).unwrap(),
+                upcoming_fire_ms(line, noon).unwrap(),
+                "{line}"
+            );
+        }
+        // A one-shot time that is behind, or counted from when it was set, has none.
+        for line in ["at:2020-01-01T00:00:00Z", "in:30m"] {
+            assert_eq!(upcoming_due_ms("a", line, noon).unwrap(), None, "{line}");
+            assert!(next_due_ms("a", line, noon).is_err(), "{line}");
+        }
+        assert_eq!(
+            upcoming_due_ms("a", "0 9 * * * jitter:5m", noon).unwrap(),
+            Some(next_due_ms("a", "0 9 * * * jitter:5m", noon).unwrap())
+        );
+        assert!(upcoming_due_ms("a", "0 9 * * * jitter:2h", noon).is_err());
     }
 
     #[test]

@@ -169,6 +169,14 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### A schedule that repeats may be spread with `jitter:` (Phase 179)
+- A schedule line that repeats may end with `jitter:` and a length of time from 1 second to 1 hour: `0 9 * * * jitter:5m`, `@every 15m jitter:30s`, `TZ=America/Sao_Paulo 0 9 * * MON-FRI jitter:10m`. Each of its times then runs from none up to that much later. It is read on a schedule trigger and on a routine.
+- How much later is worked out from the trigger's place (workspace, workflow and node) or the routine's id, and from the time itself: triggers written alike start at different moments, and the same trigger gives the same moment for the same time after a save, a change that leaves the line as it is, or a restart. Nothing is kept for it: no SQLite change and no workflow schema change.
+- A cron line keeps each of its times: one run for each, also when the workflow is saved after the line's own time and before the moved one. An interval has no times of its own: each wait is the interval and up to the jitter more.
+- The trigger's line reads `cron 0 9 * * *, each time up to 5m later · next <time>`, with the moved time; the canvas badge ends with `+≤5m`. The schedule field's hint says how it is written.
+- Refused when the workflow or routine is saved, with what `jitter:` takes: one that is not written last, a length that is not one, more than 1 hour, and a jitter on a line that fires once (`at:`, `in:`).
+- A schedule without `jitter:` is what it was.
+
 ### `reddington doctor` says whether an installation is in order (Phase 178)
 - New command `reddington doctor [--json]`. Without a server, from the environment and the database the server would start with, it makes a list of checks and says for each whether it is `ok`, a `WARNING`, `FAILED` or `skipped`, with what to do about it. Exit code 0 when nothing failed (warnings included), 1 when something did, 64 for a wrong flag.
 - The settings a start refuses are read as the server reads them, and every wrong one is reported in the same run (the server stops at the first): the address (`REDDINGTON_ADDR`, and whether anything answers there now), the members file (`REDDINGTON_AUTH_FILE`), workers (`REDDINGTON_WORKER`, `REDDINGTON_WORKERS`), the sandbox, the harnesses and the limits. It also says when the isolation this process can give a session is less than the settings ask for.

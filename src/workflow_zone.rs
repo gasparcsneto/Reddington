@@ -196,6 +196,18 @@ mod tests {
             assert_eq!(scheduled(no_clock, zone), no_clock);
         }
         assert_eq!(scheduled("0 9 * * *", None), "0 9 * * *");
+        // A jitter is written last and stays there; the line still reads.
+        let spread = scheduled("0 9 * * * jitter:5m", zone);
+        assert_eq!(spread, "TZ=America/Sao_Paulo 0 9 * * * jitter:5m");
+        assert_eq!(
+            crate::workflow_nodes::jitter_ms(&spread),
+            Some(5 * 60 * 1_000)
+        );
+        assert!(crate::workflow_nodes::parse_schedule(&spread).is_ok());
+        assert_eq!(
+            scheduled("@every 15m jitter:30s", zone),
+            "@every 15m jitter:30s"
+        );
         // Written twice, it is written once.
         let once = scheduled("0 9 * * *", zone).into_owned();
         assert_eq!(scheduled(&once, zone), once);
