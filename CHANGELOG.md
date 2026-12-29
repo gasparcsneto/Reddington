@@ -1099,3 +1099,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 221-R: read-only record table presentation of explicitly selected, already masked structured samples; distinguish absent fields from null, bound visible columns, retain JSON mode. No new endpoint, data access, schema or dependency.
 
 - Phase 222-R: passive catalog previews and payload-derived paths also mask or omit exact known sensitive workspace-variable values, including legacy records, before clipping. No new data access, schema or dependency.
+
+- Phase 223-R: response-only variable views mask legacy sensitive values and matching descriptions/keys; new writes refuse known sensitive values and explicit credential-shaped descriptions. Masked rows are not editable from the Studio form. No storage rewrite, schema or dependency change.
