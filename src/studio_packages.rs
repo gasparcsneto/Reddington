@@ -287,6 +287,39 @@ fn plan_package_tables(
     Ok((create, kept))
 }
 
+// Use the same reference walker as export and remap. An incomplete manifest
+// must not bypass the provider compatibility and explicit mapping checks.
+fn validate_provider_requirements(package: &Value) -> Result<()> {
+    let invalid = |message: &str| Error::Invalid(format!("invalid package: {message}"));
+    let mut declared = BTreeSet::new();
+    if let Some(requirements) = package.pointer("/requirements/providers") {
+        let entries = requirements
+            .as_array()
+            .ok_or_else(|| invalid("provider requirements must be an array"))?;
+        for entry in entries {
+            let id = text(entry, "id");
+            if id.is_empty() {
+                return Err(invalid("provider requirement must have an id"));
+            }
+            if !declared.insert(id) {
+                return Err(invalid("duplicate provider requirement id"));
+            }
+        }
+    }
+    for workflow in list(package, "/contents/workflows") {
+        if references(workflow)
+            .providers
+            .iter()
+            .any(|id| !declared.contains(id.as_str()))
+        {
+            return Err(invalid(
+                "workflow provider reference missing from requirements",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Checks a package's shape, integrity and secret hygiene.
 pub fn validate(package: &Value) -> Result<()> {
     let invalid = |message: &str| Error::Invalid(format!("invalid package: {message}"));
@@ -326,7 +359,8 @@ pub fn validate(package: &Value) -> Result<()> {
     assert_secret_hygiene(package).map_err(|error| match error {
         Error::Invalid(message) => Error::Invalid(message.replace("bundle", "package")),
         other => other,
-    })
+    })?;
+    validate_provider_requirements(package)
 }
 
 fn env_template(package_name: &str, requirements: &Value) -> String {
@@ -994,6 +1028,46 @@ mod tests {
         let mut wrong = good;
         wrong["format"] = json!("something.else");
         assert!(validate(&wrong).is_err());
+    }
+
+    #[test]
+    fn provider_requirements_cover_references_and_are_unambiguous() {
+        let mut good = package();
+        good["contents"]["workflows"] = json!([
+            {"model": {"provider_id": "p"}},
+            {"router": {"provider_chain": ["p", "q"]}}
+        ]);
+        good["requirements"]["providers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"id": "q", "unknown_at_export": true}));
+        good["integrity"] = json!({"sha256": digest(&good)});
+        validate(&good).unwrap();
+
+        for (requirements, message) in [
+            (json!([]), "missing from requirements"),
+            (json!([{"id": "p"}]), "missing from requirements"),
+            (
+                json!([{"id": "p"}, {"id": "p"}, {"id": "q"}]),
+                "duplicate provider",
+            ),
+            (json!([{"id": "p"}, {}]), "must have an id"),
+            (json!({"id": "p"}), "must be an array"),
+        ] {
+            let mut bad = good.clone();
+            bad["requirements"]["providers"] = requirements;
+            bad["integrity"] = json!({"sha256": digest(&bad)});
+            assert!(validate(&bad).unwrap_err().to_string().contains(message));
+        }
+        let mut absent = good;
+        absent.as_object_mut().unwrap().remove("requirements");
+        absent["integrity"] = json!({"sha256": digest(&absent)});
+        assert!(
+            validate(&absent)
+                .unwrap_err()
+                .to_string()
+                .contains("missing from requirements")
+        );
     }
 
     #[test]
