@@ -368,6 +368,10 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The thread keeps the name it took from a first message taken back.
 - "Ask again" is two requests, sent by the page. If the second does not
   reach the server, the message is back in the box and not in the thread.
+- A text that is kept for its thread is held by the page: it is gone when
+  the page is loaded again. Its attachments are not kept.
+- With the answer to the second request lost, a message that arrived late
+  may be in the thread after the page said that it may not have been sent.
 - Models are asked at temperature 0: asked again, one may well give the
   same answer.
 
