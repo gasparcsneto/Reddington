@@ -349,6 +349,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of run annotations (Phase 192)
+
+- A run holds one shared rating, up to ten tags of at most 40 characters each, and a note of at most 1,000 characters. Changes do not record who wrote them or keep previous versions. Browser text is rendered as plain text. Server validation rejects recognized credential material and is not a general detector for all secrets.
+- Workflow nodes and agent tools cannot annotate runs. Chat can edit annotations only for replies linked to a saved workflow run. These annotations do not provide arbitrary execution data or track time saved.
+- Annotations follow the retention of the underlying run. Deleting the run also removes its annotation. Workflow schema 32 and SQLite `user_version` 72 are unchanged.
+
 ### Limits of stopping an agent that goes round in circles (Phase 191)
 - **An agent that repeated itself and then finished may now fail.** Four
   calls in a row with nothing new end the step, where before it had until

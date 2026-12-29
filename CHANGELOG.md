@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Run annotations (Phase 192)
+
+- Rate, tag and leave a note on a saved execution from Run History or a linked workflow chat reply. Run History filters by rating and exact tag, including a tag named `all`. The API preserves fields omitted from an update. Workflow schema and SQLite `user_version` stay unchanged.
+
 ### Isolate run-time watchdog failures (Phase 126)
 
 - A damaged workflow revision or failed settlement no longer aborts the remaining checks in a watchdog sweep. The current incomplete-check count degrades System Health, with a cumulative counter and bounded sanitized logging; a later clean pass clears the current issue. Existing time ceilings, terminal transaction, and cancellation semantics unchanged. No schema or dependency change.

@@ -29,10 +29,10 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| n8n | 92 | 20 | 57 | 12 | 3 | 0 |
+| n8n | 92 | 20 | 58 | 11 | 3 | 0 |
 | Cloudroom | 59 | 5 | 34 | 16 | 4 | 0 |
 | Hermes Agent | 90 | 20 | 42 | 25 | 2 | 1 |
-| Total | 241 | 45 | 133 | 53 | 9 | 1 |
+| Total | 241 | 45 | 134 | 52 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -54,7 +54,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Manual, partial and production executions | Partial | `web/n8n-shell.js`, `src/workflow_stop_after.rs` | Since Phase 82 "Execute step" runs up to that node (`stop_after`); earlier output is not reused, no dirty-node markers |
 | Executions lists with filters | Partial | `src/studio_triggers.rs` | Filters: workspace, status, trigger type; Phase 160: applied by the database (they used to reach only the newest runs), plus workflow, start time (`started_after`, `started_before`) and pages (`before`), with the same controls in the run history drawer; Phase 176: one call replays up to 50 runs (`POST /api/runs/replay`), each on its own, and the drawer has **Replay failed runs shown**; none by custom data, no saved filters, no deleting of runs (one or many), and no replay of every run a filter matches beyond those listed |
 | Retry a failed execution from saved state; debug it in the editor | Has | `src/studio_dlq.rs`, `src/run_timeline.rs` | Dead-letter replay from the failed node; replay scrubber with "Pin Step Output"  Phase 169-R preserves later operator dismissal/deletion when an admitted replay succeeds; settlement does not cancel the replay or survive a server restart. |
-| Custom execution data, execution annotations, time saved | Missing | — | Searched `custom_data`, `time_saved` |
+| Custom execution data, execution annotations, time saved | Partial | `src/run_annotations.rs`, `web/run-annotations.js`, `tests/studio_phase192_run_annotations_smoke.py` | Phase 192: add a rating, tags and a note in run history or a workflow chat reply with a recorded run. Filter by rating and tag. Custom execution data and time-saved tracking are still missing |
 | Workflow settings (error workflow, timezone, save options, timeout, order) | Partial | `src/model.rs`, `src/run_limits.rs`, `src/workflow_zone.rs`, `src/workflow_run_keep.rs`, `tests/studio_phase168_workflow_time_zone_smoke.py` | Error workflow and run ceilings; Phase 108: `run_keep` per workflow, minutes a run keeps its data after success and after failure (the run stays listed); Phase 103: a time ceiling per workflow (`limits.max_seconds`) and for every run; Phase 168: one `time_zone` per workflow (`src/workflow_zone.rs`) that its schedules, `$now`/`$today` and its date steps follow where they name none; execution order has nothing to switch (there is one order); Phase 180: a count of runs that keep their data, per workflow and outcome (`run_keep.success_count`, `run_keep.failure_count`); keep times and counts are per outcome with one minute or one run as the least, and there is no setting for runs started by hand |
 | Tags, folders, favorites; convert selection to sub-workflow; canvas-only mode | Missing | — | Searched `folder`, `favorite`; tags exist only on prompts, skills, knowledge |
 | Templates; JSON export/import; import from URL | Partial | `src/workflow_resilience_api.rs`, `web/workflow-templates.js` | Built-in gallery and file export/import; Phase 90 research templates fetch the supplied URL and call the configured router (`src/workflow_web_extract.rs`, `src/workflow_data_table.rs`); Phase 165: a workflow document fetched from an address to read before importing (`POST /api/workflows/fetch-url`, the same host policy as `web_extract`, 256 KiB, no credential); no custom library, no import in one step, no address behind a sign-in |

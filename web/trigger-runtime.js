@@ -1,3 +1,5 @@
+import { runAnnotationButton } from './run-annotations.js'
+
 const byId = (id) => document.getElementById(id)
 
 function formatTime(ms) {
@@ -103,8 +105,9 @@ export function triggerRuntime({
   const state = {
     triggers: [], history: [], filter: 'all', selected: null, inspected: null, listening: null,
     // The other filters of the run history, and whether older runs than those shown may exist.
-    status: 'all', from: '', to: '', thisWorkflow: false, older: false,
+    status: 'all', from: '', to: '', vote: 'all', tag: '', thisWorkflow: false, older: false,
   }
+  let historyVersion = 0
 
   // A time typed on this computer's clock, as the instant the server compares with.
   function instant(value) {
@@ -117,6 +120,8 @@ export function triggerRuntime({
     const query = new URLSearchParams({ limit: String(PAGE) })
     if (state.filter !== 'all') query.set('trigger_type', state.filter)
     if (state.status !== 'all') query.set('status', state.status)
+    if (state.vote !== 'all') query.set('vote', state.vote)
+    if (state.tag.trim()) query.set('tag', state.tag.trim())
     const from = instant(state.from)
     const to = instant(state.to)
     if (from !== null) query.set('started_after', String(from))
@@ -184,10 +189,12 @@ export function triggerRuntime({
   }
 
   async function refresh() {
+    const version = ++historyVersion
     const [triggers, history] = await Promise.all([
       request(scoped('/api/triggers'), undefined, 'GET'),
       request(historyPath(), undefined, 'GET'),
     ])
+    if (version !== historyVersion) return state
     state.triggers = triggers ?? []
     state.history = history ?? []
     state.older = state.history.length === PAGE
@@ -201,7 +208,9 @@ export function triggerRuntime({
   async function loadOlder() {
     const last = state.history[state.history.length - 1]
     if (!last) return
+    const version = historyVersion
     const page = (await request(historyPath(last.run_id), undefined, 'GET')) ?? []
+    if (version !== historyVersion || last !== state.history.at(-1)) return
     state.history = state.history.concat(page)
     state.older = page.length === PAGE
     renderPanel()
@@ -403,7 +412,9 @@ export function triggerRuntime({
           if (openWorkflow) await openWorkflow(item.workflow_id)
           if (openReplay) await openReplay(item.run_id)
         })
-        row.append(pick, title, meta, cost, replay)
+        const annotate = runAnnotationButton(request, item.run_id, item.annotation,
+          () => runUi(() => refresh()))
+        row.append(pick, title, meta, cost, replay, annotate)
         historyList.append(row)
       }
     }
@@ -519,7 +530,8 @@ export function triggerRuntime({
         await runUi(() => refresh())
       })
     }
-    const fields = { 'history-status': 'status', 'history-from': 'from', 'history-to': 'to' }
+    const fields = { 'history-status': 'status', 'history-from': 'from', 'history-to': 'to',
+      'history-vote': 'vote', 'history-tag': 'tag' }
     for (const [id, key] of Object.entries(fields)) {
       byId(id)?.addEventListener('change', event => {
         state[key] = event.target.value
@@ -531,10 +543,12 @@ export function triggerRuntime({
       runUi(() => refresh())
     })
     byId('history-clear')?.addEventListener('click', () => {
-      Object.assign(state, { status: 'all', from: '', to: '', thisWorkflow: false })
+      Object.assign(state, { status: 'all', from: '', to: '', vote: 'all', tag: '', thisWorkflow: false })
       byId('history-status').value = 'all'
       byId('history-from').value = ''
       byId('history-to').value = ''
+      byId('history-vote').value = 'all'
+      byId('history-tag').value = ''
       byId('history-this-workflow').checked = false
       runUi(() => refresh())
     })

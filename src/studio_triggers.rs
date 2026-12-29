@@ -3,6 +3,7 @@ use crate::model::{Error, Payload, Result, StartRun, Workflow, valid_id, validat
 use crate::model_providers::{contains_secret_material, valid_env_name};
 use crate::ports::{ExecutionQueue, WorkflowStore};
 use crate::published_apps::{bearer_token, tokens_match};
+use crate::run_annotations::{RunAnnotation, Vote, clean_tag};
 use crate::sqlite::SqliteStore;
 use crate::studio_workspaces::resolve_workspace_id;
 use crate::webhook_options::{WebhookAuth, WebhookOptions};
@@ -127,6 +128,7 @@ pub struct RunHistoryItem {
     pub total_cost_usd: f64,
     pub node_count: i64,
     pub created_at: i64,
+    pub annotation: RunAnnotation,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -216,6 +218,9 @@ pub struct HistoryQuery {
     pub started_after: Option<i64>,
     /// Started before this instant (milliseconds).
     pub started_before: Option<i64>,
+    /// What was said of the run; `none` for the runs nobody has judged.
+    pub vote: Option<Vote>,
+    pub tag: Option<String>,
     /// Only runs older than this run id: the last id of the page before.
     pub before: Option<i64>,
     pub limit: Option<u32>,
@@ -1690,9 +1695,13 @@ impl SqliteStore {
         let mut statement = self.connection.prepare(&format!(
             "SELECT r.id, r.workflow_id, w.name, COALESCE(r.trigger_source,'manual'), r.state,
                     r.created_ms, r.finished_ms, COALESCE(r.estimated_cost_usd,0),
-                    (SELECT COUNT(*) FROM steps s WHERE s.run_id=r.id)
+                    (SELECT COUNT(*) FROM steps s WHERE s.run_id=r.id),
+                    COALESCE(a.vote,0), COALESCE(a.note,''),
+                    (SELECT json_group_array(tag) FROM
+                        (SELECT tag FROM run_tags WHERE run_id=r.id ORDER BY tag))
              FROM runs r
              JOIN workflows w ON w.id=r.workflow_id
+             LEFT JOIN run_annotations a ON a.run_id=r.id
              WHERE (?1 IS NULL OR COALESCE(w.workspace_id,'default')=?1)
                AND (?2 IS NULL OR r.workflow_id=?2)
                AND (?3 IS NULL OR COALESCE(r.trigger_source,'manual')=?3)
@@ -1700,6 +1709,9 @@ impl SqliteStore {
                AND (?5 IS NULL OR r.created_ms<?5)
                AND (?6 IS NULL OR r.id<?6)
                AND (?8 IS NULL OR 1) AND {state_clause}
+               AND (?9 IS NULL OR COALESCE(a.vote,0)=?9)
+               AND (?10 IS NULL OR EXISTS
+                    (SELECT 1 FROM run_tags t WHERE t.run_id=r.id AND t.tag=?10))
              ORDER BY r.id DESC
              LIMIT ?7"
         ))?;
@@ -1713,8 +1725,11 @@ impl SqliteStore {
                 query.before,
                 limit,
                 state,
+                query.vote.map(Vote::stored),
+                query.tag,
             ],
             |row| {
+                let tags: String = row.get(11)?;
                 let state: String = row.get(4)?;
                 let created: i64 = row.get(5)?;
                 let finished: Option<i64> = row.get(6)?;
@@ -1734,6 +1749,11 @@ impl SqliteStore {
                     total_cost_usd: row.get(7)?,
                     node_count: row.get(8)?,
                     created_at: created,
+                    annotation: RunAnnotation {
+                        vote: Vote::read(row.get(9)?),
+                        note: row.get(10)?,
+                        tags: serde_json::from_str(&tags).unwrap_or_default(),
+                    },
                 })
             },
         )?;
@@ -1856,6 +1876,7 @@ fn query_instant(raw: Option<&str>, name: &str) -> Result<Option<i64>> {
 }
 
 pub fn history_filters(raw: Option<&str>) -> Result<HistoryQuery> {
+    let given = |name| query_value(raw, name).filter(|value| !value.is_empty());
     let before = query_value(raw, "before")
         .filter(|value| !value.is_empty())
         .map(|value| {
@@ -1873,6 +1894,12 @@ pub fn history_filters(raw: Option<&str>) -> Result<HistoryQuery> {
         workflow_id: query_value(raw, "workflow_id"),
         started_after: query_instant(raw, "started_after")?,
         started_before: query_instant(raw, "started_before")?,
+        vote: given("vote")
+            .filter(|value| value != "all")
+            .as_deref()
+            .map(Vote::parse)
+            .transpose()?,
+        tag: given("tag").as_deref().map(clean_tag).transpose()?,
         before,
         limit: query_limit(raw)?,
     };
