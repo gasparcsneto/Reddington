@@ -1598,6 +1598,19 @@ mod tests {
     }
 
     #[test]
+    fn graph_positions_round_trip_independently_of_step_bindings() {
+        let mut workflow = example();
+        workflow.nodes[0].position = Some(Position { x: -80, y: 160 });
+        workflow.nodes[1].position = Some(Position { x: 80, y: 480 });
+        let encoded = serde_json::to_value(&workflow).unwrap();
+        let restored: Workflow = serde_json::from_value(encoded).unwrap();
+        assert_eq!(restored.nodes[0].position, workflow.nodes[0].position);
+        assert_eq!(restored.nodes[1].position, workflow.nodes[1].position);
+        assert_eq!(restored.nodes[1].fields, workflow.nodes[1].fields);
+        assert!(restored.validate().is_ok());
+    }
+
+    #[test]
     fn an_output_is_cut_where_named_until_it_fits() {
         let mut payload = Payload::new();
         payload.insert("kept".into(), serde_json::json!("k".repeat(20_000)));
