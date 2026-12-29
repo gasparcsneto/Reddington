@@ -40,10 +40,13 @@ async function main() {
     await options.first().waitFor()
 
     // Names that begin with the letters come first. A persona and another workspace's prompt are not offered.
+    const before = read
     await page.keyboard.type('zeb')
     await page.waitForFunction(() => document.querySelectorAll('#cloudroom-snippets li').length === 4)
     assert.deepEqual(await names(), ['Zebra long', 'Zebra review', 'Zebra signature', 'Mild zebra'])
     assert.deepEqual(await marked(), ['Zebra long'])
+    // Read once for a word, not at every letter of it.
+    assert.equal(read, before)
     assert.equal(await box.getAttribute('aria-activedescendant'), 'cloudroom-snippet-0')
     if (config.shot) await page.screenshot({ path: config.shot })
 
