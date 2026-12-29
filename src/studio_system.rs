@@ -136,8 +136,7 @@ pub struct SelfCheckItem {
 
 /// How a check came out. `Failed` is something that does not work;
 /// `Warning` is something that works but that the operator will want to
-/// know; `Skipped` is a check that could not be made because an earlier one
-/// failed.
+/// know; `Skipped` is a check that could not be made in this environment.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
@@ -295,6 +294,7 @@ pub fn self_check(store: &mut SqliteStore) -> Result<SelfCheckReport> {
         database_read_check,
         database_write_check,
         integrity_check,
+        database_capacity(store),
         templates_check,
         registry_check,
         helpers_check,
@@ -476,6 +476,63 @@ fn database_read(store: &SqliteStore) -> Result<String> {
         .connection
         .query_row("SELECT COUNT(*) FROM workflows", [], |row| row.get(0))?;
     Ok(format!("read {count} workflows"))
+}
+
+const MIB: u128 = 1024 * 1024;
+const DATABASE_SPACE_WARNING: u128 = 64 * MIB;
+
+fn database_capacity(store: &SqliteStore) -> SelfCheckItem {
+    let started = Instant::now();
+    let available = store
+        .connection
+        .path()
+        .filter(|path| !path.is_empty())
+        .ok_or("SQLite does not report a usable database filename")
+        .and_then(available_disk_bytes);
+    let mut item = capacity_check(available);
+    item.duration_ms = started.elapsed().as_millis() as u64;
+    item
+}
+
+fn capacity_check(available: std::result::Result<u128, &'static str>) -> SelfCheckItem {
+    const NAME: &str = "database_capacity";
+    let bytes = match available {
+        Ok(bytes) => bytes,
+        Err(reason) => return SelfCheckItem::new(NAME, Level::Skipped, reason, None),
+    };
+    let detail = format!("{} MiB available on the SQLite filesystem", bytes / MIB);
+    if bytes < DATABASE_SPACE_WARNING {
+        return SelfCheckItem::new(
+            NAME,
+            Level::Warning,
+            format!("{detail} (less than 64 MiB)"),
+            Some("free space on the SQLite filesystem before running more workflows"),
+        );
+    }
+    SelfCheckItem::new(NAME, Level::Ok, detail, None)
+}
+
+#[cfg(unix)]
+fn available_disk_bytes(path: &str) -> std::result::Result<u128, &'static str> {
+    let path = std::ffi::CString::new(path).map_err(|_| "SQLite reported an invalid filename")?;
+    let mut info = std::mem::MaybeUninit::<libc::statvfs>::uninit();
+    // SAFETY: `path` is a live NUL-terminated string and `info` is aligned,
+    // writable storage. A successful statvfs call initializes the structure.
+    let info = unsafe {
+        if libc::statvfs(path.as_ptr(), info.as_mut_ptr()) != 0 {
+            return Err("filesystem capacity could not be read for the SQLite database");
+        }
+        info.assume_init()
+    };
+    if info.f_frsize == 0 {
+        return Err("the SQLite filesystem did not report a fragment size");
+    }
+    Ok(u128::from(info.f_bavail) * u128::from(info.f_frsize))
+}
+
+#[cfg(not(unix))]
+fn available_disk_bytes(_: &str) -> std::result::Result<u128, &'static str> {
+    Err("filesystem capacity is unavailable on this platform")
 }
 
 /// The scratch table of the write check. The name is the check's own: it is
@@ -754,6 +811,21 @@ fn leaks_secret(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn database_capacity_warns_below_the_boundary_and_skips_missing_measurements() {
+        let full = capacity_check(Ok(0));
+        assert_eq!(full.level, Level::Warning);
+        assert!(full.ok && full.fix.is_some());
+        assert!(full.detail.contains("0 MiB"));
+        assert_eq!(capacity_check(Ok(64 * MIB - 1)).level, Level::Warning);
+        let enough = capacity_check(Ok(64 * MIB));
+        assert_eq!(enough.level, Level::Ok);
+        assert!(enough.fix.is_none());
+        let missing = capacity_check(Err("measurement unavailable"));
+        assert_eq!(missing.level, Level::Skipped);
+        assert!(missing.ok && missing.fix.is_none());
+    }
 
     #[test]
     fn catalog_lists_twenty_eight_sorted_kinds() {

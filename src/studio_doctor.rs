@@ -432,6 +432,7 @@ mod tests {
                 "database_read",
                 "database_write",
                 "database_integrity",
+                "database_capacity",
                 "starter_templates",
                 "node_registry",
                 "helper_scripts",
