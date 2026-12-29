@@ -2,6 +2,7 @@
 // elsewhere meanwhile. Every wait is for something the test itself lets go.
 const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
+const { keepInterception, watchStatuses, waitForStatus } = require('./delayed-chat.cjs')
 
 const config = JSON.parse(process.env.REDDINGTON_UNDO_DELAYED)
 
@@ -17,9 +18,7 @@ async function main() {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     const errors = []
     page.on('pageerror', error => errors.push(String(error)))
-    // Keep interception enabled as one-shot routes disappear. Otherwise a
-    // follow-up chat refresh can race Chromium's interception being disabled.
-    await page.route(url => url.pathname.startsWith('/api/'), route => route.continue())
+    await keepInterception(page)
     await page.goto(config.base + '/', { waitUntil: 'networkidle' })
     await page.click('[data-studio-view="chat"]')
     const box = '#cloudroom-prompt'
@@ -43,26 +42,14 @@ async function main() {
     }
     const press = name => page.locator('#cloudroom-messages').getByRole('button', { name, exact: true }).click()
     const kept = page.locator('.cloudroom-kept > p')
-    // Collect the text from each mutation, including writes displaced before delivery.
-    await page.evaluate(() => {
-      const status = document.getElementById('status')
-      window.said = []
-      new MutationObserver(records => {
-        for (const record of records) {
-          if (record.type === 'characterData' && record.oldValue !== null) window.said.push(record.oldValue)
-          for (const node of record.addedNodes) window.said.push(node.textContent)
-        }
-        window.said.push(status.textContent)
-      }).observe(status, { childList: true, characterData: true, characterDataOldValue: true, subtree: true })
-    })
+    await watchStatuses(page)
     const says = async text => {
       try {
-        await page.waitForFunction(expected => window.said.some(item => item.includes(expected)), text, { timeout: 10000 })
+        await waitForStatus(page, text)
       } catch (error) {
         const seen = await page.evaluate(() => window.said)
         throw new Error(`Missing status ${JSON.stringify(text)}; saw ${JSON.stringify(seen)}; requests ${JSON.stringify(network.slice(-45))}; page errors ${JSON.stringify(errors)}`, { cause: error })
       }
-      await page.evaluate(() => { window.said = [] })
     }
     const workspace = id => page.selectOption('#workspace-switcher', id)
     // The server has answered the next request to `path`; the page is told when
