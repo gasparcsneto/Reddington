@@ -24,7 +24,7 @@ from studio_phase31_api_smoke import failing_workflow
 
 CHECKS = 0
 LAYOUT = 72
-ON_THE_DATABASE = ["database_read", "database_write", "database_integrity", "starter_templates", "node_registry",
+ON_THE_DATABASE = ["database_read", "database_write", "database_integrity", "database_capacity", "starter_templates", "node_registry",
                    "helper_scripts", "model_providers", "credential_profiles", "dead_letters"]
 BEFORE_IT = ["listen_address", "members", "worker_settings", "sandbox_settings", "harness_settings",
              "session_isolation", "limit_settings", "database_file"]
@@ -137,7 +137,7 @@ def beside_a_server(binary, tmp):
         check(checks["session_isolation"]["level"] in ("ok", "warning"), checks["session_isolation"])
         check(checks["dead_letters"]["detail"] == "no failed run waits in the dead-letter queue")
         check(checks["credential_profiles"]["detail"] == "0 credential profiles, every variable they name is set")
-        check(found["failed"] == 0 and found["skipped"] == 0, found)
+        check(found["failed"] == 0 and found["skipped"] == int(checks["database_capacity"]["level"] == "skipped"), found)
         # The scratch table of the write check is gone, and the layout is as it was.
         with closing(sqlite3.connect(database)) as connection:
             check(connection.execute("SELECT COUNT(*) FROM sqlite_master WHERE name='reddington_self_check'").fetchone()[0] == 0)
@@ -146,7 +146,9 @@ def beside_a_server(binary, tmp):
         # The Studio's own self-check is the same list on the database, each with its level.
         own = call(base, "/api/system/self-check", method="POST", payload={})
         check([item["name"] for item in own["checks"]] == ON_THE_DATABASE, own)
-        check(own["ok"] is True and all(item["level"] in ("ok", "warning") for item in own["checks"]), own)
+        check(own["ok"] is True and all(item["level"] in ("ok", "warning") or
+                                       item["name"] == "database_capacity" and item["level"] == "skipped"
+                                       for item in own["checks"]), own)
         check(all(set(item) <= {"name", "ok", "level", "detail", "fix", "duration_ms"} for item in own["checks"]), own)
         check(all(("fix" in item) is (item["level"] == "warning") for item in own["checks"]), own)
 

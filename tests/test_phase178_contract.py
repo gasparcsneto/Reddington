@@ -68,7 +68,8 @@ class Phase178ContractTests(unittest.TestCase):
         for name in order:
             self.assertIn(name, check)
         listed = check[check.index("letchecks=vec!["):]
-        self.assertIn("database_read_check,database_write_check,integrity_check,templates_check,registry_check,helpers_check,"
+        self.assertIn("database_read_check,database_write_check,integrity_check,database_capacity(store),"
+                      "templates_check,registry_check,helpers_check,"
                       'judged("model_providers",||model_providers(store)),judged("credential_profiles",||credential_profiles(store)),'
                       'judged("dead_letters",||dead_letters(store)),];', listed)
         system = read("src/studio_system.rs")
@@ -135,8 +136,9 @@ class Phase178ContractTests(unittest.TestCase):
 
     def test_the_studio_draws_a_warning_and_its_fix(self):
         page = read("web/system-health.js")
-        self.assertIn("const warned = check.ok && check.level === 'warning'", page)
-        self.assertIn("heading.textContent = `${warned ? 'WARN' : check.ok ? 'PASS' : 'FAIL'} · ${check.name}`", page)
+        self.assertIn("warning: 'WARN'", page)
+        self.assertIn("failed: 'FAIL'", page)
+        self.assertIn("item.dataset.level = check.level", page)
         self.assertIn("fix.textContent = `Fix: ${check.fix}`", page)
         self.assertIn("Self-check passed with ${warnings} warning", page)
         self.assertIn('.system-health-check[data-level="warning"]', read("web/style.css"))

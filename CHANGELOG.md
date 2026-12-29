@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### SQLite filesystem capacity (Phase 194)
+
+- Doctor and the Studio self-check report the available space on the SQLite filesystem on Unix. Less than 64 MiB raises a warning. The diagnostic can be opened from Canvas and Chat and the report omits the filesystem path.
+
 ### Run annotations (Phase 192)
 
 - Rate, tag and leave a note on a saved execution from Run History or a linked workflow chat reply. Run History filters by rating and exact tag, including a tag named `all`. The API preserves fields omitted from an update. Workflow schema and SQLite `user_version` stay unchanged.

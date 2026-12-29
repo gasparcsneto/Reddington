@@ -1,4 +1,5 @@
 const byId = (id) => document.getElementById(id)
+const CHECK_LABELS = { ok: 'PASS', warning: 'WARN', failed: 'FAIL', skipped: 'SKIP' }
 
 function secretLeak(value) {
   const encoded = JSON.stringify(value)
@@ -139,11 +140,9 @@ export function systemHealth({ request, message }) {
       const item = document.createElement('li')
       item.className = 'system-health-check'
       item.dataset.ok = check.ok ? 'true' : 'false'
-      // A warning works but is worth knowing: it is not a failure.
-      const warned = check.ok && check.level === 'warning'
-      if (warned) item.dataset.level = 'warning'
+      item.dataset.level = check.level ?? (check.ok ? 'ok' : 'failed')
       const heading = document.createElement('strong')
-      heading.textContent = `${warned ? 'WARN' : check.ok ? 'PASS' : 'FAIL'} · ${check.name}`
+      heading.textContent = `${CHECK_LABELS[item.dataset.level]} · ${check.name === 'database_capacity' ? 'Database free space' : check.name}`
       const body = document.createElement('p')
       body.textContent = `${check.detail} · ${check.duration_ms} ms`
       item.append(heading, body)

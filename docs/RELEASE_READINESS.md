@@ -349,6 +349,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of the SQLite filesystem capacity check (Phase 194)
+
+- The check samples available space on the filesystem of the open SQLite database on Unix. The 64 MiB warning is a fixed advisory threshold. It does not reserve space, prevent a write, or predict future usage or account-specific quotas.
+- In-memory databases, unusable filenames, failed measurements and platforms without the probe give a skipped check. Only the SQLite filesystem is measured. Separate mounts for artifacts, scratch space and backups are outside this check.
+- The diagnostic sends no filesystem path to Studio and makes no provider request. No schema or migration change.
+
 ### Limits of run annotations (Phase 192)
 
 - A run holds one shared rating, up to ten tags of at most 40 characters each, and a note of at most 1,000 characters. Changes do not record who wrote them or keep previous versions. Browser text is rendered as plain text. Server validation rejects recognized credential material and is not a general detector for all secrets.

@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict')
 const { chromium } = require('playwright')
+const { keepInterception, watchStatuses, waitForStatus } = require('./delayed-chat.cjs')
 
 const config = JSON.parse(process.env.REDDINGTON_EDIT)
 
@@ -12,7 +13,9 @@ async function main() {
     const asked = []
     let answer = false
     page.on('dialog', dialog => { asked.push(dialog.message()); return answer ? dialog.accept() : dialog.dismiss() })
+    await keepInterception(page)
     await page.goto(config.base + '/', { waitUntil: 'networkidle' })
+    await watchStatuses(page)
     await page.click('[data-studio-view="chat"]')
     await page.locator(`.cloudroom-thread[data-session="${config.thread}"] .cloudroom-thread-title`).click()
     const shows = texts => page.waitForFunction(expected =>
@@ -30,7 +33,7 @@ async function main() {
     // With something in the box, nothing is asked and nothing goes.
     await page.fill('#cloudroom-prompt', 'Half a thought')
     await edit.click()
-    await page.waitForFunction(() => document.getElementById('status').textContent.includes('Send or clear'))
+    await waitForStatus(page, 'Send or clear')
     assert.deepEqual(asked, [])
     await page.fill('#cloudroom-prompt', '')
     // Refused by the person: all is as it was, and the button can be pressed again.
@@ -66,7 +69,7 @@ async function main() {
     await open(config.other)
     await shows(['Other p189', 'Yes.'])
     release()
-    await page.waitForFunction(() => document.getElementById('status').textContent.includes('kept in its thread'))
+    await waitForStatus(page, 'kept in its thread')
     assert.equal(await page.inputValue('#cloudroom-prompt'), '')
     await open(config.thread)
     await shows([])

@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 194: check SQLite filesystem capacity
+
+In Canvas or Chat, choose **Open System Health Dashboard** from the command palette and select **Run Self-Check**. **Database free space** reports usable filesystem capacity in MiB for the database opened by the server. `reddington doctor --json` and `POST /api/system/self-check` expose the same check as `database_capacity`.
+
+On Unix the result is a warning below 64 MiB. It is skipped when a filesystem measurement is unavailable. A warning advises the operator to free space. The SQLite write round-trip remains a separate check.
+
 ## Phase 192: annotate an execution
 
 Open **Triggers & Run History** and select **Annotate run** on a saved execution. Choose a rating, enter comma-separated tags and add a note. The same editor is available on Chat replies linked to a recorded workflow run. A reply and its history row read and update the same annotation.
