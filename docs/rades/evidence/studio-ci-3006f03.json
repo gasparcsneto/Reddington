@@ -1,0 +1,17 @@
+{
+  "both_passed": false,
+  "events": {
+    "pull_request": {
+      "conclusion": null,
+      "run": null,
+      "status": "missing"
+    },
+    "push": {
+      "conclusion": "success",
+      "run": 52422784321,
+      "status": "success"
+    }
+  },
+  "head": "3006f0381c4314ce42939c9476fc248f5867e358",
+  "workflow_id": 453027347
+}

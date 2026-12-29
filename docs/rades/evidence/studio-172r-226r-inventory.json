@@ -1,0 +1,1430 @@
+{
+  "base": "3c6f4ae13849765493997a15a0ad56a64dcf3e2e",
+  "candidate_only_commits": 55,
+  "destination": "549a9f51f2c029eca56f2ca0e171d265f518657c",
+  "destination_only_commits": 87,
+  "destination_paths_changed_since_base": 118,
+  "phases": [
+    {
+      "parent": "3c6f4ae13849765493997a15a0ad56a64dcf3e2e",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/sqlite.rs",
+        "src/studio_dlq.rs",
+        "tests/durable.rs",
+        "tests/studio_phase172_atomic_dlq_admission_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/sqlite.rs"
+      ],
+      "phase": 172,
+      "sha": "2404b693a5823858fee4704f8ee3687bbb0c148a"
+    },
+    {
+      "parent": "2404b693a5823858fee4704f8ee3687bbb0c148a",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/sqlite.rs",
+        "src/studio_dlq.rs",
+        "tests/durable.rs",
+        "tests/studio_phase173_durable_dlq_replay_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/sqlite.rs"
+      ],
+      "phase": 173,
+      "sha": "b179e172306551d618c8d1a23183cf2e5eb028fd"
+    },
+    {
+      "parent": "b179e172306551d618c8d1a23183cf2e5eb028fd",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_dlq.rs",
+        "tests/durable.rs",
+        "tests/studio_phase174_dlq_prefix_guard_smoke.py",
+        "tests/studio_phase31_api_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 174,
+      "sha": "bc6b4b4e449d28dd2ac6b9e0bb321596b60ebb04"
+    },
+    {
+      "parent": "bc6b4b4e449d28dd2ac6b9e0bb321596b60ebb04",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs",
+        "src/agent_tools.rs",
+        "tests/studio_phase175_bounded_name_find_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs",
+        "src/agent_tools.rs"
+      ],
+      "phase": 175,
+      "sha": "98963721ef3546790cc8bb87d8c5fcd7987ffede"
+    },
+    {
+      "parent": "98963721ef3546790cc8bb87d8c5fcd7987ffede",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs",
+        "src/agent_tools.rs",
+        "tests/studio_phase176_bounded_content_search_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs",
+        "src/agent_tools.rs"
+      ],
+      "phase": 176,
+      "sha": "0a484188472119f12169a9e75abe3bcb2d4a3cba"
+    },
+    {
+      "parent": "0a484188472119f12169a9e75abe3bcb2d4a3cba",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/chat_run_origin.rs",
+        "src/lib.rs",
+        "src/sqlite.rs",
+        "src/studio_chat_api.rs",
+        "tests/durable.rs",
+        "tests/durable/phase177.rs",
+        "tests/studio_phase102_completion_stream_smoke.py",
+        "tests/studio_phase103_run_time_ceiling_smoke.py",
+        "tests/studio_phase104_http_pagination_smoke.py",
+        "tests/studio_phase105_run_keep_count_smoke.py",
+        "tests/studio_phase106_metrics_smoke.py",
+        "tests/studio_phase107_api_keys_smoke.py",
+        "tests/studio_phase108_workflow_run_keep_smoke.py",
+        "tests/studio_phase113_git_threads_smoke.py",
+        "tests/studio_phase115_harness_receipts_smoke.py",
+        "tests/studio_phase120_harness_archive_smoke.py",
+        "tests/studio_phase122_harness_compaction_smoke.py",
+        "tests/studio_phase124_harness_queue_recovery_smoke.py",
+        "tests/studio_phase125_harness_time_budget_smoke.py",
+        "tests/studio_phase162_month_budget_smoke.py",
+        "tests/studio_phase163_published_idempotency_smoke.py",
+        "tests/studio_phase169_published_stream_smoke.py",
+        "tests/studio_phase170_openai_idempotency_smoke.py",
+        "tests/studio_phase171_email_copies_smoke.py",
+        "tests/studio_phase173_stream_reader_wait_smoke.py",
+        "tests/studio_phase174_form_fields_smoke.py",
+        "tests/studio_phase175_wait_resume_smoke.py",
+        "tests/studio_phase176_replay_runs_smoke.py",
+        "tests/studio_phase177_chat_origin_smoke.py",
+        "tests/studio_phase177_relative_schedule_smoke.py",
+        "tests/studio_phase178_doctor_smoke.py",
+        "tests/studio_phase179_schedule_jitter_smoke.py",
+        "tests/studio_phase180_run_keep_count_smoke.py",
+        "tests/studio_phase27_api_smoke.py",
+        "tests/studio_phase31_api_smoke.py",
+        "tests/studio_phase32_api_smoke.py",
+        "tests/studio_phase33_api_smoke.py",
+        "tests/studio_phase34_api_smoke.py",
+        "tests/studio_phase36_streaming_cancel_smoke.py",
+        "tests/studio_phase37_subworkflow_mcp_smoke.py",
+        "tests/studio_phase38_hermes_agent_smoke.py",
+        "tests/studio_phase39_integrations_hub_smoke.py",
+        "tests/studio_phase40_channels_workers_smoke.py",
+        "tests/studio_phase41_access_roles_smoke.py",
+        "tests/studio_phase42_packages_smoke.py",
+        "tests/studio_phase44_streaming_nodes_smoke.py",
+        "tests/studio_phase47_members_smoke.py",
+        "tests/studio_phase49_external_worker_streaming_smoke.py",
+        "tests/studio_phase50_relay_protection_smoke.py",
+        "tests/studio_phase52_run_ceilings_smoke.py",
+        "tests/studio_phase53_session_sandbox_smoke.py",
+        "tests/studio_phase54_ssh_compute_smoke.py",
+        "tests/studio_phase55_gpu_rental_smoke.py",
+        "tests/studio_phase56_harness_chat_smoke.py",
+        "tests/studio_phase58_plain_words_smoke.py",
+        "tests/studio_phase60_stop_and_respond_smoke.py",
+        "tests/studio_phase61_n8n_convert_smoke.py",
+        "tests/studio_phase62_expression_functions_smoke.py",
+        "tests/studio_phase63_review_fixes_smoke.py",
+        "tests/studio_phase64_review_security_smoke.py",
+        "tests/studio_phase66_honest_steps_smoke.py",
+        "tests/studio_phase67_engine_data_smoke.py",
+        "tests/studio_phase68_real_answers_smoke.py",
+        "tests/studio_phase69_imports_safety_smoke.py",
+        "tests/studio_phase70_side_chat_presets_smoke.py",
+        "tests/test_phase102_contract.py",
+        "tests/test_phase103_contract.py",
+        "tests/test_phase104_contract.py",
+        "tests/test_phase105_contract.py",
+        "tests/test_phase113_contract.py",
+        "tests/test_phase49_contract.py",
+        "tests/test_phase56_contract.py",
+        "tests/test_phase57_contract.py",
+        "tests/test_phase58_contract.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/lib.rs",
+        "src/sqlite.rs",
+        "src/studio_chat_api.rs",
+        "tests/studio_phase178_doctor_smoke.py",
+        "tests/test_phase103_contract.py"
+      ],
+      "phase": 177,
+      "sha": "83b101f15bb3b90df973d8904145ec5158f5b832"
+    },
+    {
+      "parent": "83b101f15bb3b90df973d8904145ec5158f5b832",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs",
+        "src/agent_tools.rs",
+        "src/chat_run_origin.rs",
+        "tests/durable.rs",
+        "tests/durable/phase178.rs",
+        "tests/studio_phase178_message_search_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs",
+        "src/agent_tools.rs"
+      ],
+      "phase": 178,
+      "sha": "cdfa190df771e46810fc8d4182f9ccfc150efd4b"
+    },
+    {
+      "parent": "cdfa190df771e46810fc8d4182f9ccfc150efd4b",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs",
+        "src/agent_schedule.rs",
+        "src/agent_tools.rs",
+        "src/lib.rs",
+        "tests/durable.rs",
+        "tests/durable/phase179.rs",
+        "tests/studio_phase179_schedule_list_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs",
+        "src/agent_tools.rs",
+        "src/lib.rs"
+      ],
+      "phase": 179,
+      "sha": "129d110caa70ab945e5ee805dc28aeda52c80a15"
+    },
+    {
+      "parent": "129d110caa70ab945e5ee805dc28aeda52c80a15",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/workspace_routines.rs",
+        "tests/studio_phase180_latest_routine_permissions_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 180,
+      "sha": "f9d24acae740b715649b8ed10a189705f56eff72"
+    },
+    {
+      "parent": "f9d24acae740b715649b8ed10a189705f56eff72",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "src/sqlite.rs",
+        "src/workflow_schedule.rs",
+        "src/workspace_vars.rs",
+        "tests/durable/workflow_schedule.rs",
+        "tests/studio_phase136_cache_secret_fence_smoke.py",
+        "tests/studio_phase154_http_form_body_smoke.py",
+        "tests/studio_phase181_run_key_fence_smoke.py",
+        "tests/studio_phase58_plain_words_smoke.py",
+        "tests/studio_phase60_stop_and_respond_smoke.py",
+        "tests/studio_phase62_expression_functions_smoke.py",
+        "tests/workflow_schedule_api_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "src/sqlite.rs"
+      ],
+      "phase": 181,
+      "sha": "07f78482748233ca58fa57cf8ade8fe089346a5e"
+    },
+    {
+      "parent": "07f78482748233ca58fa57cf8ade8fe089346a5e",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/integrations_hub.rs",
+        "tests/studio_phase182_yaml_block_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 182,
+      "sha": "489ba0dd5c7650633fd03a9871fc9eb252dd947a"
+    },
+    {
+      "parent": "489ba0dd5c7650633fd03a9871fc9eb252dd947a",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "src/expression_filters.rs",
+        "tests/studio_phase183_text_field_operands_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md"
+      ],
+      "phase": 183,
+      "sha": "058acedc6ab54eafaea8a4a7973cdc111f47c35f"
+    },
+    {
+      "parent": "058acedc6ab54eafaea8a4a7973cdc111f47c35f",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/expression_filters.rs",
+        "tests/studio_phase184_expression_division_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 184,
+      "sha": "db95a86495e22665926e050e0e97593c1ff98a59"
+    },
+    {
+      "parent": "db95a86495e22665926e050e0e97593c1ff98a59",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/expression_filters.rs",
+        "tests/studio_phase185_scalar_integer_operands_smoke.py",
+        "tests/test_phase128_contract.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 185,
+      "sha": "f892255ff501ceab5ffda5814aaccf5d65397d1d"
+    },
+    {
+      "parent": "f892255ff501ceab5ffda5814aaccf5d65397d1d",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/identity.rs",
+        "tests/e2e/phase186_profile_workspace.cjs",
+        "tests/studio_phase186_profile_workspace_smoke.py",
+        "web/canvas-ergonomics.js",
+        "web/command-palette.js",
+        "web/editor.js",
+        "web/index.html",
+        "web/n8n-shell.css"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "web/editor.js",
+        "web/index.html"
+      ],
+      "phase": 186,
+      "sha": "db941babaf6c04872dcf3f65bbc0702420d7fe1a"
+    },
+    {
+      "parent": "db941babaf6c04872dcf3f65bbc0702420d7fe1a",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/access_roles.rs",
+        "tests/e2e/phase187_operator_panels.cjs",
+        "tests/studio_phase187_operator_panels_smoke.py",
+        "web/editor.js",
+        "web/index.html",
+        "web/n8n-shell.css",
+        "web/visual-explorer.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "web/editor.js",
+        "web/index.html",
+        "web/visual-explorer.js"
+      ],
+      "phase": 187,
+      "sha": "46409db778d8ade50ec204648035317d0f6a0f4a"
+    },
+    {
+      "parent": "46409db778d8ade50ec204648035317d0f6a0f4a",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/expression_filters.rs",
+        "tests/studio_phase188_date_field_operands_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 188,
+      "sha": "5ff4e12eb058ea388e4b9ae0f1faaf0b4c870b23"
+    },
+    {
+      "parent": "5ff4e12eb058ea388e4b9ae0f1faaf0b4c870b23",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/expression_filters.rs",
+        "tests/studio_phase189_pluck_field_operand_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 189,
+      "sha": "d3636d1e9c95aced9212b1ad072f52c1c2391230"
+    },
+    {
+      "parent": "d3636d1e9c95aced9212b1ad072f52c1c2391230",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/expression_filters.rs",
+        "tests/studio_phase190_numeric_sensitive_operands_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 190,
+      "sha": "9192d69cfd057540887a2dec01137249498e7a24"
+    },
+    {
+      "parent": "9192d69cfd057540887a2dec01137249498e7a24",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/expression_filters.rs",
+        "tests/studio_phase191_boolean_expressions_smoke.py",
+        "tests/studio_phase62_expression_functions_smoke.py",
+        "tests/studio_phase83_expression_zone_smoke.py",
+        "tests/test_phase62_contract.py",
+        "tests/test_phase83_contract.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 191,
+      "sha": "900ad581e2dde6dda7d67f6535ac1a8f63001ffd"
+    },
+    {
+      "parent": "900ad581e2dde6dda7d67f6535ac1a8f63001ffd",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/e2e/phase192_input_fields.cjs",
+        "tests/studio_phase192_input_fields_smoke.py",
+        "web/n8n-shell.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 192,
+      "sha": "e2b2bdc6e63c8e433ef662f3b71d5e4e17cdf7bf"
+    },
+    {
+      "parent": "e2b2bdc6e63c8e433ef662f3b71d5e4e17cdf7bf",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/e2e/phase193_input_drag.cjs",
+        "tests/studio_phase193_input_drag_smoke.py",
+        "web/expression-picker.js",
+        "web/n8n-shell.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 193,
+      "sha": "242dd419d7394a9472c448691d561d955f4d084c"
+    },
+    {
+      "parent": "242dd419d7394a9472c448691d561d955f4d084c",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/studio_phase194_nested_input_catalog_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 194,
+      "sha": "8f8c5aef5d489b8fbef14d4d7dbdb0521addd9a6"
+    },
+    {
+      "parent": "8f8c5aef5d489b8fbef14d4d7dbdb0521addd9a6",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/studio_phase195_catalog_name_mask_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 195,
+      "sha": "04f51e02943d27306b575805b6d918a8cb4ec1cd"
+    },
+    {
+      "parent": "04f51e02943d27306b575805b6d918a8cb4ec1cd",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/e2e/phase196_input_catalog_views.cjs",
+        "tests/studio_phase196_input_catalog_views_smoke.py",
+        "web/n8n-shell.css",
+        "web/n8n-shell.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 196,
+      "sha": "7bbcf554a8a5d7a40f94821d1e2fdc8d3bbf6b49"
+    },
+    {
+      "parent": "7bbcf554a8a5d7a40f94821d1e2fdc8d3bbf6b49",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/e2e/phase197_expression_preview_scope.cjs",
+        "tests/studio_phase197_expression_preview_scope_smoke.py",
+        "web/n8n-shell.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 197,
+      "sha": "1eb114e6d32f19033abee60dd758cfc11c5a273e"
+    },
+    {
+      "parent": "1eb114e6d32f19033abee60dd758cfc11c5a273e",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/e2e/phase198_map_preview_scope.cjs",
+        "tests/studio_phase198_map_preview_scope_smoke.py",
+        "web/editor.js",
+        "web/expression-picker.js",
+        "web/n8n-shell.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "web/editor.js"
+      ],
+      "phase": 198,
+      "sha": "5bb6eafc340f8e3b3063f782ef51014be3fce547"
+    },
+    {
+      "parent": "5bb6eafc340f8e3b3063f782ef51014be3fce547",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/model.rs",
+        "tests/e2e/phase199_fit_canvas_overlays.cjs",
+        "tests/studio_phase199_fit_canvas_overlays_smoke.py",
+        "web/canvas-ergonomics.js",
+        "web/editor.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "web/editor.js"
+      ],
+      "phase": 199,
+      "sha": "e0801930f65320d6ab8c1111485a8dd2ee6294f8"
+    },
+    {
+      "parent": "e0801930f65320d6ab8c1111485a8dd2ee6294f8",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_chat.rs",
+        "tests/e2e/phase200_view_rail_scope.cjs",
+        "tests/studio_phase200_view_rail_scope_smoke.py",
+        "web/n8n-shell.js",
+        "web/studio-views.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_chat.rs"
+      ],
+      "phase": 200,
+      "sha": "4bf2bfd8be62da9cf2633fc010daf7f1d640dfe1"
+    },
+    {
+      "parent": "4bf2bfd8be62da9cf2633fc010daf7f1d640dfe1",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/model.rs",
+        "tests/e2e/phase201_header_breadcrumb.cjs",
+        "tests/studio_phase201_header_breadcrumb_smoke.py",
+        "web/index.html",
+        "web/n8n-shell.css"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "web/index.html"
+      ],
+      "phase": 201,
+      "sha": "788f687c9f3b90105117e123306102b428e52878"
+    },
+    {
+      "parent": "788f687c9f3b90105117e123306102b428e52878",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/file_receipts.rs",
+        "src/main.rs",
+        "src/published_apps.rs",
+        "src/published_apps_api.rs",
+        "tests/e2e/phase202_published_attachments.cjs",
+        "tests/studio_phase202_published_attachments_smoke.py",
+        "tests/test_phase151_contract.py",
+        "tests/test_phase202_contract.py",
+        "tests/test_phase25_contract.py",
+        "web/app-runner.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/main.rs"
+      ],
+      "phase": 202,
+      "sha": "32b602149f51f9ff45c1ad4f72cf4f3219b2735f"
+    },
+    {
+      "parent": "32b602149f51f9ff45c1ad4f72cf4f3219b2735f",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "integrations/mcp_call.py",
+        "src/workflow_mcp_tool.rs",
+        "tests/fixtures/mcp_stdio_group.py",
+        "tests/studio_phase203_mcp_stdio_cleanup_smoke.py",
+        "tests/test_mcp_stdio_cleanup.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 203,
+      "sha": "9ccc54a0cc9e8cae8f80c7a12119ea380279e98f"
+    },
+    {
+      "parent": "9ccc54a0cc9e8cae8f80c7a12119ea380279e98f",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "integrations/mcp_call.py",
+        "src/workflow_mcp_tool.rs",
+        "tests/fixtures/mcp_stdio_group.py",
+        "tests/studio_phase204_mcp_stdio_write_smoke.py",
+        "tests/test_mcp_stdio_cleanup.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 204,
+      "sha": "2a5e01a4f84afd5e027da6291fd2a24fd3850b4b"
+    },
+    {
+      "parent": "2a5e01a4f84afd5e027da6291fd2a24fd3850b4b",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "integrations/mcp_call.py",
+        "integrations/mcp_stdio_guard.py",
+        "src/studio_system.rs",
+        "src/workflow_mcp_tool.rs",
+        "tests/studio_phase205_mcp_stdio_guard_smoke.py",
+        "tests/test_mcp_stdio_cleanup.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_system.rs"
+      ],
+      "phase": 205,
+      "sha": "195a4164cd1693733fd8dde74024df9bc42c794e"
+    },
+    {
+      "parent": "195a4164cd1693733fd8dde74024df9bc42c794e",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/integrations_hub.rs",
+        "tests/studio_phase206_yaml_duplicate_keys_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 206,
+      "sha": "f5af83baa4f8bb376b002d429216434c72a1c49d"
+    },
+    {
+      "parent": "f5af83baa4f8bb376b002d429216434c72a1c49d",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_tools.rs",
+        "tests/studio_phase207_shell_reader_cleanup_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_tools.rs"
+      ],
+      "phase": 207,
+      "sha": "f98304b802840773778dea678da5f9a3283ce324"
+    },
+    {
+      "parent": "f98304b802840773778dea678da5f9a3283ce324",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs",
+        "src/sandbox.rs",
+        "tests/studio_phase208_sandbox_cleanup_confirmation_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/agent_runtime.rs"
+      ],
+      "phase": 208,
+      "sha": "34f142e8ee9cc4e547256f6f83276c74fe11e0bc"
+    },
+    {
+      "parent": "34f142e8ee9cc4e547256f6f83276c74fe11e0bc",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/harness_api.rs",
+        "tests/studio_phase209_harness_cleanup_confirmation_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 209,
+      "sha": "38ea3ea2c1399433ad2fb1d7eb04c82e2177b04c"
+    },
+    {
+      "parent": "38ea3ea2c1399433ad2fb1d7eb04c82e2177b04c",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "integrations/http_request.py",
+        "src/integrations_hub.rs",
+        "src/integrations_hub_api.rs",
+        "tests/studio_phase210_json_duplicate_keys_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 210,
+      "sha": "a25e0edc1d654cdee17b94ead0345e77a5d33f0d"
+    },
+    {
+      "parent": "a25e0edc1d654cdee17b94ead0345e77a5d33f0d",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/integrations_hub.rs",
+        "src/integrations_hub_api.rs",
+        "tests/e2e/phase211_n8n_json_source.cjs",
+        "tests/studio_phase211_n8n_json_source_smoke.py",
+        "web/integrations-hub.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 211,
+      "sha": "764abd3e0ea696f6a1483b45cfbf373d77da39db"
+    },
+    {
+      "parent": "764abd3e0ea696f6a1483b45cfbf373d77da39db",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_packages_api.rs",
+        "tests/e2e/phase212_package_json_source.cjs",
+        "tests/studio_phase212_package_json_source_smoke.py",
+        "web/integrations-hub.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 212,
+      "sha": "c0a010fae54f62d52b02de3c0976e2c846102ad4"
+    },
+    {
+      "parent": "c0a010fae54f62d52b02de3c0976e2c846102ad4",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_packages_api.rs",
+        "tests/e2e/phase212_package_json_source.cjs",
+        "tests/e2e/phase213_package_review.cjs",
+        "tests/studio_phase213_package_review_smoke.py",
+        "web/integrations-hub.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 213,
+      "sha": "49bc9a7dfa619dc081ecd11c5c6069f4be9c8ba4"
+    },
+    {
+      "parent": "49bc9a7dfa619dc081ecd11c5c6069f4be9c8ba4",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_packages.rs",
+        "tests/durable/phase42.rs",
+        "tests/studio_phase214_package_provider_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 214,
+      "sha": "9a3b5ccbf3ee519534d80e7956ba470b07d216d0"
+    },
+    {
+      "parent": "9a3b5ccbf3ee519534d80e7956ba470b07d216d0",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_packages.rs",
+        "tests/studio_phase215_package_requirements_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 215,
+      "sha": "17453c4a1d99b0c8c28633d84253d78e8cc2a3ac"
+    },
+    {
+      "parent": "17453c4a1d99b0c8c28633d84253d78e8cc2a3ac",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_packages.rs",
+        "tests/studio_phase216_package_resource_requirements_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 216,
+      "sha": "57080543d8067ae84cc78424c9cf932e3618e08d"
+    },
+    {
+      "parent": "57080543d8067ae84cc78424c9cf932e3618e08d",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_packages.rs",
+        "tests/studio_phase217_package_resource_mapping_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 217,
+      "sha": "9ca81b0b22b6c611173cd2d84dc18304fed32de3"
+    },
+    {
+      "parent": "9ca81b0b22b6c611173cd2d84dc18304fed32de3",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/workflow_transform.rs",
+        "tests/studio_phase218_merge_limits_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/workflow_transform.rs"
+      ],
+      "phase": 218,
+      "sha": "061d72e590660d8f38e96a62d1f6c318c33c61e1"
+    },
+    {
+      "parent": "061d72e590660d8f38e96a62d1f6c318c33c61e1",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/e2e/phase219_catalog_key_privacy.cjs",
+        "tests/studio_phase219_catalog_key_privacy_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 219,
+      "sha": "0f267277dc50271c43749b228c3e9fd5ed0ef7a8"
+    },
+    {
+      "parent": "0f267277dc50271c43749b228c3e9fd5ed0ef7a8",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "src/studio_expressions_api.rs",
+        "tests/e2e/phase220_upstream_sample.cjs",
+        "tests/studio_phase220_upstream_sample_smoke.py",
+        "web/index.html",
+        "web/n8n-shell.css",
+        "web/n8n-shell.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "web/index.html"
+      ],
+      "phase": 220,
+      "sha": "3c44d70724613915df12d5ee0d9d5d95d760714a"
+    },
+    {
+      "parent": "3c44d70724613915df12d5ee0d9d5d95d760714a",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/e2e/phase221_sample_table.cjs",
+        "tests/studio_phase221_sample_table_smoke.py",
+        "web/n8n-shell.css",
+        "web/n8n-shell.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 221,
+      "sha": "6f1d00ee9108ab010d2335d32f7109c17709c7ca"
+    },
+    {
+      "parent": "6f1d00ee9108ab010d2335d32f7109c17709c7ca",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_expressions.rs",
+        "tests/studio_phase222_catalog_known_secrets_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 222,
+      "sha": "8da6690702aab893e876b228a0d93888f1f567bd"
+    },
+    {
+      "parent": "8da6690702aab893e876b228a0d93888f1f567bd",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/workspace_vars.rs",
+        "src/workspace_vars_api.rs",
+        "tests/studio_phase223_variable_api_privacy_smoke.py",
+        "web/workspace-variables.js"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 223,
+      "sha": "a8a51fe502b6730b07d4401a802020696756e5ed"
+    },
+    {
+      "parent": "a8a51fe502b6730b07d4401a802020696756e5ed",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_packages.rs",
+        "src/workspace_bundle.rs",
+        "src/workspace_vars.rs",
+        "tests/studio_phase224_legacy_variable_exports_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 224,
+      "sha": "c5f3a0b8fc655450e50a98c068a774a8c00a881e"
+    },
+    {
+      "parent": "c5f3a0b8fc655450e50a98c068a774a8c00a881e",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/workflow_resilience.rs",
+        "tests/studio_phase225_workflow_export_privacy_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md"
+      ],
+      "phase": 225,
+      "sha": "978d695cb9c8da7c22d9282a5d6128d700ad0e69"
+    },
+    {
+      "parent": "978d695cb9c8da7c22d9282a5d6128d700ad0e69",
+      "patch_status": "different_patch",
+      "paths": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_chat.rs",
+        "src/workspace_vars.rs",
+        "tests/studio_phase226_chat_export_privacy_smoke.py"
+      ],
+      "paths_changed_in_destination": [
+        ".github/workflows/phase-0.yml",
+        "CHANGELOG.md",
+        "docs/CONSOLIDATION_STUDIO_GUIDE.md",
+        "docs/PARITY_MATRIX.md",
+        "docs/RELEASE_READINESS.md",
+        "src/studio_chat.rs"
+      ],
+      "phase": 226,
+      "sha": "3006f0381c4314ce42939c9476fc248f5867e358"
+    }
+  ],
+  "tip": "3006f0381c4314ce42939c9476fc248f5867e358"
+}

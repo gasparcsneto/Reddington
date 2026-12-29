@@ -1,0 +1,37 @@
+{
+  "objective": "Coordenar a retomada do Studio com evidências verificáveis e sem reabrir as 150 tarefas operacionais do RADES",
+  "tasks": [
+    {
+      "id": "RADES-COMP-STUDIO-CHAIN-INVENTORY",
+      "title": "Comparar a cadeia preservada do Studio com a consolidação",
+      "role": "engineering",
+      "priority": 1,
+      "after": [],
+      "acceptance": "Verificar intervalo, pais e SHAs exatos, separar equivalência de patch de colisões de caminho e produzir inventário reproduzível em modo somente leitura."
+    },
+    {
+      "id": "RADES-COMP-STUDIO-EXACT-CI",
+      "title": "Distinguir o resultado da CI de push e de pull request",
+      "role": "validation",
+      "priority": 2,
+      "after": ["RADES-COMP-STUDIO-CHAIN-INVENTORY"],
+      "acceptance": "Classificar os eventos independentemente e recusar provas de SHA, fluxo ou candidato diferentes. Distinguir validação cumulativa histórica de candidato atual."
+    },
+    {
+      "id": "RADES-COMP-CHECKPOINT-EXPORT",
+      "title": "Gerar handoff sanitizado para uma reserva autorizada",
+      "role": "engineering",
+      "priority": 3,
+      "after": ["RADES-COMP-STUDIO-EXACT-CI"],
+      "acceptance": "A partir do ledger complementar e referências públicas, exportar decisão e próxima ação retomáveis, sem incluir tokens de lease nem reutilizar checkpoints dos gates operacionais."
+    },
+    {
+      "id": "RADES-COMP-LEASE-RECONCILIATION",
+      "title": "Qualificar reconciliação de propriedade entre executores",
+      "role": "validation",
+      "priority": 4,
+      "after": ["RADES-COMP-CHECKPOINT-EXPORT"],
+      "acceptance": "Testar contenda, perda do processo, divergência de base e recuperação sem iniciar duas vezes o mesmo trabalho. Reutilizar o mecanismo de lease existente."
+    }
+  ]
+}

@@ -179,7 +179,7 @@ def checkpoint(db, task_id, lease, reference, now):
     record(db, task_id, "checkpoint", now, {"reference": reference})
 
 
-def status(db):
+def status(db, *, include_events=True):
     objective = db.execute("SELECT description, digest FROM objective").fetchone()
     if objective is None:
         raise ValueError("Initialize the ledger first")
@@ -196,7 +196,7 @@ def status(db):
     events = [
         {**dict(row), "detail": json.loads(row["detail"])}
         for row in db.execute("SELECT * FROM event ORDER BY seq")
-    ]
+    ] if include_events else []
     next_task = db.execute(READY).fetchone()
     if any(task["state"] == "running" for task in tasks):
         next_task = None
