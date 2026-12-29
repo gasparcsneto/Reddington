@@ -1,3 +1,5 @@
+import { agentToolSelection } from './agent-profiles.js'
+
 const tabs = [
   { id: 'providers', label: 'AIs' },
   { id: 'agents', label: 'Agents' },
@@ -43,6 +45,8 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
   const list = document.getElementById('explorer-list')
   const status = document.getElementById('explorer-status')
   const createForm = document.getElementById('agent-create')
+  const profileTools = createForm && agentToolSelection(document.getElementById('agent-create-tool-preset'),
+    document.getElementById('agent-create-tools'))
   const createPanel = document.getElementById('agent-create-panel')
   const routinePanel = document.getElementById('routine-create-panel')
   const routineForm = document.getElementById('routine-create')
@@ -611,6 +615,7 @@ export function visualExplorer({ request, scoped = path => path, onAdd, onOpenWo
           routing_classification: document.getElementById('agent-create-class').value || undefined,
           routing_locality: document.getElementById('agent-create-locality').value || undefined,
           permission_mode: document.getElementById('agent-create-mode').value,
+          allowed_tools: profileTools.read(),
         })
         createForm.reset()
         await refresh()
