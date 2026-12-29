@@ -943,5 +943,15 @@
       "version": "0.5.0",
       "license_text": "MIT"
     }
-  ]
+  ],
+  "repack_from_verified_tree": {
+    "same_bytes": true,
+    "tar_sha256": "31788ec454f05db5d8bec0354aa3dc9afa8a3ceece5efd0d5e9799d0fadbacde",
+    "archive_sha256": "9d33d91da8b6e5af6742cc7022220fc8a97c44f19b2caf29cf02a12231cb5a9a",
+    "tools": {
+      "tar": "GNU tar 1.35",
+      "zstd": "1.5.7"
+    },
+    "clean_upstream_rebuild_verified": false
+  }
 }

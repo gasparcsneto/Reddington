@@ -32,6 +32,15 @@ Para repetir a revisão estática com acesso autorizado aos arquivos, registre o
 
 O GitHub Actions demonstrou delegação de cgroup v2 no ensaio sintético do PR #163. Nesta sessão Codex Cloud, a montagem cgroup v2 está somente para leitura. Nenhum processo do bundle foi executado.
 
-O repositório e seus mecanismos de publicação são públicos. Nenhum canal privado existente e autorizado foi verificado para entregar o bundle ao runner. A reconstrução no runner com fontes públicas fixadas é alternativa de preparação. Hoje faltam a proveniência fechada dos artefatos de runtime, uma receita byte a byte que preserve layout, finais de linha e metadados do tar. Uma reconstrução que gere bytes diferentes precisa de uma nova revisão e aprovação para seus próprios digests. Não houve upload do candidato nem despacho de execução Hermes. [Prova de delegação](https://github.com/gasparcsneto/Reddington/actions/runs/51427191978) · [Procedimento de qualificação](cloud-only-operational-qualification.md)
+O empacotamento byte a byte foi reproduzido **a partir da mesma árvore expandida já verificada**, sem gravar outro arquivo. Use GNU tar 1.35 e Zstandard 1.5.7 no diretório que contém `bundle/` e `manifest.json`:
+
+```bash
+set -o pipefail
+tar --sort=name --mtime=@0 --owner=0 --group=0 --numeric-owner -cf - -- bundle manifest.json | zstd -q -c | sha256sum
+```
+
+O tar descomprimido voltou a gerar o SHA-256 `31788ec454f05db5d8bec0354aa3dc9afa8a3ceece5efd0d5e9799d0fadbacde`. O resultado compactado foi idêntico ao digest do candidato. Para reconstruir a árvore em outro runner ainda é preciso fechar a proveniência e as receitas de instalação dos artefatos que a compõem.
+
+O repositório e seus mecanismos de publicação são públicos. Nenhum canal privado existente e autorizado foi verificado para entregar o bundle ao runner. A reconstrução no runner com fontes públicas fixadas é alternativa de preparação. Hoje faltam a proveniência fechada dos artefatos de runtime, uma receita reproduzível para montar o conteúdo expandido a partir das origens. Uma reconstrução que gere bytes diferentes precisa de uma nova revisão e aprovação para seus próprios digests. Não houve upload do candidato nem despacho de execução Hermes. [Prova de delegação](https://github.com/gasparcsneto/Reddington/actions/runs/51427191978) · [Procedimento de qualificação](cloud-only-operational-qualification.md)
 
 O ensaio intermediário PostgreSQL do PR #164 e os requisitos H1–H7 para hosts independentes permanecem registrados. A aprovação da topologia e a rota privada entre hosts continuam sendo gates distintos do laboratório multi-container. [CI do #164](https://github.com/gasparcsneto/Reddington/actions/runs/51598050099)
