@@ -199,6 +199,7 @@ impl SqliteStore {
         }
         let prompt_templates = self.list_prompt_templates(workspace_id)?;
         let variables = self.list_workspace_variables(workspace_id)?;
+        crate::workspace_vars::require_exportable_variable_rows(&variables, |_| true)?;
         let skills = self.list_studio_skills(&Default::default())?;
         let mcp_connectors = self
             .list_mcp_connectors(&Default::default())?
@@ -222,6 +223,7 @@ impl SqliteStore {
         };
         let encoded = serde_json::to_value(&bundle)
             .map_err(|_| Error::Invalid("bundle could not be encoded".into()))?;
+        crate::workspace_vars::assert_known_variable_export_hygiene(&bundle.variables, &encoded)?;
         assert_secret_hygiene(&encoded)?;
         Ok(bundle)
     }
