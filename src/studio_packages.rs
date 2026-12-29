@@ -288,33 +288,50 @@ fn plan_package_tables(
 }
 
 // Use the same reference walker as export and remap. An incomplete manifest
-// must not bypass the provider compatibility and explicit mapping checks.
-fn validate_provider_requirements(package: &Value) -> Result<()> {
+// must not bypass the existing compatibility and explicit mapping checks.
+fn mapped_requirement_ids<'a>(
+    package: &'a Value,
+    pointer: &str,
+    label: &str,
+) -> Result<BTreeSet<&'a str>> {
     let invalid = |message: &str| Error::Invalid(format!("invalid package: {message}"));
     let mut declared = BTreeSet::new();
-    if let Some(requirements) = package.pointer("/requirements/providers") {
+    if let Some(requirements) = package.pointer(pointer) {
         let entries = requirements
             .as_array()
-            .ok_or_else(|| invalid("provider requirements must be an array"))?;
+            .ok_or_else(|| invalid(&format!("{label} requirements must be an array")))?;
         for entry in entries {
             let id = text(entry, "id");
             if id.is_empty() {
-                return Err(invalid("provider requirement must have an id"));
+                return Err(invalid(&format!("{label} requirement must have an id")));
             }
             if !declared.insert(id) {
-                return Err(invalid("duplicate provider requirement id"));
+                return Err(invalid(&format!("duplicate {label} requirement id")));
             }
         }
     }
+    Ok(declared)
+}
+
+fn validate_mapped_requirements(package: &Value) -> Result<()> {
+    let providers = mapped_requirement_ids(package, "/requirements/providers", "provider")?;
+    let credentials = mapped_requirement_ids(package, "/requirements/credentials", "credential")?;
+    let connectors =
+        mapped_requirement_ids(package, "/requirements/mcp_connectors", "MCP connector")?;
+    let groups = [
+        ("provider", providers),
+        ("credential", credentials),
+        ("MCP connector", connectors),
+    ];
     for workflow in list(package, "/contents/workflows") {
-        if references(workflow)
-            .providers
-            .iter()
-            .any(|id| !declared.contains(id.as_str()))
-        {
-            return Err(invalid(
-                "workflow provider reference missing from requirements",
-            ));
+        let found = references(workflow);
+        let actual = [found.providers, found.credentials, found.connectors];
+        for ((label, declared), actual) in groups.iter().zip(actual) {
+            if actual.iter().any(|id| !declared.contains(id.as_str())) {
+                return Err(Error::Invalid(format!(
+                    "invalid package: workflow {label} reference missing from requirements"
+                )));
+            }
         }
     }
     Ok(())
@@ -360,7 +377,7 @@ pub fn validate(package: &Value) -> Result<()> {
         Error::Invalid(message) => Error::Invalid(message.replace("bundle", "package")),
         other => other,
     })?;
-    validate_provider_requirements(package)
+    validate_mapped_requirements(package)
 }
 
 fn env_template(package_name: &str, requirements: &Value) -> String {
@@ -1068,6 +1085,44 @@ mod tests {
                 .to_string()
                 .contains("missing from requirements")
         );
+    }
+
+    #[test]
+    fn credential_and_connector_requirements_cover_references() {
+        let mut good = package();
+        good["contents"]["workflows"] = json!([
+            {"http": {"credential_profile_id": "crm"}},
+            {"mcp_tool": {"connector_id": "docs"}}
+        ]);
+        good["requirements"]["credentials"] = json!([{"id": "crm"}]);
+        good["requirements"]["mcp_connectors"] = json!([{"id": "docs"}]);
+        good["integrity"] = json!({"sha256": digest(&good)});
+        validate(&good).unwrap();
+
+        for (group, label, id) in [
+            ("credentials", "credential", "crm"),
+            ("mcp_connectors", "MCP connector", "docs"),
+        ] {
+            for (requirements, message) in [
+                (json!([]), format!("workflow {label} reference missing")),
+                (
+                    json!([{"id": id}, {"id": id}]),
+                    format!("duplicate {label}"),
+                ),
+                (json!([{}]), format!("{label} requirement must have an id")),
+                (json!({}), format!("{label} requirements must be an array")),
+            ] {
+                let mut bad = good.clone();
+                bad["requirements"][group] = requirements;
+                bad["integrity"] = json!({"sha256": digest(&bad)});
+                assert!(
+                    validate(&bad)
+                        .unwrap_err()
+                        .to_string()
+                        .contains(message.as_str())
+                );
+            }
+        }
     }
 
     #[test]
