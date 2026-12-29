@@ -1,0 +1,37 @@
+# Revisão estática do candidato Hermes
+
+**Decisão de engenharia: reter o candidato.** Esta revisão cobre os bytes disponíveis no Codex Cloud e usa como base operacional o PR #164. A qualificação real no GitHub Actions segue condicionada à aprovação do digest por canal independente, à entrega privada autorizada e ao preflight do executor. O estado do RADES permanece em 148/150. [Solicitação de revisão](https://github.com/gasparcsneto/Reddington/pull/164#issuecomment-8036215594) · [Checkpoint](../rades/distributed-postgres-multihost-experiment-spec-state.json)
+
+| Objeto | Bytes | SHA-256 |
+| --- | ---: | --- |
+| Manifesto v1 | 5.043.385 | `5cdc56dcb661ed6489eb5eba1083fe5227debb95ba6b88932735a7d96bcb7305` |
+| Arquivo tar.zst | 373.553.807 | `9d33d91da8b6e5af6742cc7022220fc8a97c44f19b2caf29cf02a12231cb5a9a` |
+| Carga regular expandida | 899.718.123 | 41.063 hashes individuais conferidos |
+
+A leitura em fluxo do arquivo confirmou o manifesto interno, comparou os membros regulares ao inventário e rejeitou links, entradas inesperadas, caminhos incompatíveis, duplicatas e bits perigosos nos arquivos. O inventário expandido foi conferido em separado. A evidência publica a distribuição dos tamanhos e as declarações de licença por distribuição Python. O inventário completo e os resultados individuais da varredura ficam no ambiente de revisão. [Evidência sanitizada](evidence/hermes-bundle-review.json)
+
+## Origem e licenças
+
+| Componente | Verificação | Pendência |
+| --- | --- | --- |
+| Hermes | O manifesto declara `0d1146454c1f98757ec420f14ab480c29dc8367e`, e a licença MIT da raiz está presente. | Confirmar correspondência integral com a origem e revisar arquivos de terceiros e avisos dentro da árvore. |
+| CPython | Versão de referência 3.14.10. O texto de licença acompanha a biblioteca padrão. | Vincular o runtime ao arquivo e digest do distribuidor e inventariar bibliotecas nativas. |
+| Venv | 91 distribuições inventariadas por `*.dist-info/METADATA`. 46 declaram `License-Expression`, duas carecem de declaração útil e três carecem de arquivo de licença identificado. | Conferir avisos efetivos, termos aplicáveis, binários incluídos e digest do artefato de origem por distribuição. Uma declaração do pacote sozinha não comprova conformidade. |
+| llama.cpp | Release `b7966`, licença MIT presente, SHA do arquivo publicado conferido nos metadados da release. O executável no bundle tem SHA próprio no manifesto. | Vincular todos os binários e bibliotecas selados à origem de distribuição. |
+| Pesos GGUF | A revisão publicada `09816acd5d99df7be770d85ea30822623dab342c` declara Apache-2.0. O digest de 105.454.432 bytes publicado para o blob coincide com o manifesto conferido no bundle. | Confirmar os avisos aplicáveis na distribuição final. |
+
+[Origem Hermes](https://github.com/NousResearch/hermes-agent/tree/0d1146454c1f98757ec420f14ab480c29dc8367e) · [Release llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b7966) · [Metadados versionados dos pesos](https://huggingface.co/api/models/bartowski/SmolLM2-135M-Instruct-GGUF/revision/09816acd5d99df7be770d85ea30822623dab342c?blobs=true)
+
+## Varredura e recuperação da revisão
+
+A varredura local de todos os membros regulares procurou cabeçalhos PEM de chaves privadas, padrões de tokens de serviços e nomes sensíveis. Foram encontrados 15 sinais de cabeçalhos, 61 de formato de token e 11 de nomes sensíveis, por categoria e arquivo. Categorias podem se sobrepor. Os 13 cabeçalhos e 58 padrões de token em caminhos com nomes de fixture são uma classificação pelo caminho. Sua origem e inocuidade ainda precisam de confirmação. Os arquivos sinalizados fora desses caminhos também exigem triagem privada. A varredura não cobre formatos arbitrários ou segredos codificados e não prova ausência de credenciais.
+
+Para repetir a revisão estática com acesso autorizado aos arquivos, registre os dois digests com `sha256sum`. Use um leitor tar em fluxo sem extrair sobre o checkout, confronte a cópia interna do manifesto, aceite apenas diretórios esperados e arquivos regulares do inventário, e faça a igualdade entre os conjuntos de entradas e os hashes SHA-256 de cada membro. Para a cópia expandida, confira tipos sem seguir links, tamanho e digest pelo mesmo inventário. Leia somente os cabeçalhos `Name`, `Version`, `License-Expression`, `License` e classificadores de licença do venv. Exporte apenas totais de varredura e metadados de licença. O verificador de implantação documenta as checagens adicionais que o runner deve fazer com o digest aprovado. [Verificador do manifesto](../../integrations/acp_manifest.py)
+
+## Entrega autorizada
+
+O GitHub Actions demonstrou delegação de cgroup v2 no ensaio sintético do PR #163. Nesta sessão Codex Cloud, a montagem cgroup v2 está somente para leitura. Nenhum processo do bundle foi executado.
+
+O repositório e seus mecanismos de publicação são públicos. Nenhum canal privado existente e autorizado foi verificado para entregar o bundle ao runner. A reconstrução no runner com fontes públicas fixadas é alternativa de preparação. Hoje faltam a proveniência fechada dos artefatos de runtime, a receita byte a byte do arquivo e a triagem da varredura. Uma reconstrução que gere bytes diferentes precisa de uma nova revisão e aprovação para seus próprios digests. Não houve upload do candidato nem despacho de execução Hermes. [Prova de delegação](https://github.com/gasparcsneto/Reddington/actions/runs/51427191978) · [Procedimento de qualificação](cloud-only-operational-qualification.md)
+
+O ensaio intermediário PostgreSQL do PR #164 e os requisitos H1–H7 para hosts independentes permanecem registrados. A aprovação da topologia e a rota privada entre hosts continuam sendo gates distintos do laboratório multi-container. [CI do #164](https://github.com/gasparcsneto/Reddington/actions/runs/51598050099)

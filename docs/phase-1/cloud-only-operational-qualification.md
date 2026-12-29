@@ -27,6 +27,8 @@ A bridge desconecta um cliente com conexão aberta e restaura a rota. A sessão 
 
 ## Hermes · qualificação real
 
+A revisão estática do candidato registra os digests, inventário, proveniência e as condições que impedem sua entrega. [Revisão do bundle](hermes-bundle-review.md)
+
 O bundle precisa estar disponível no runner e acompanhado do manifesto completo e do SHA-256 aprovado por canal independente. O caminho absoluto deve ser o mesmo registrado em `venv/pyvenv.cfg`. Usar os checks atuais para inventário, propriedade, permissões, layout, dependências, binários e pesos pinados. Publicar apenas atestação sanitizada, sem conversas, credenciais ou cópia automática do bundle.
 
 Em um checkout do SHA revisado, num job Linux hospedado descartável que já recebeu os artefatos pelos meios autorizados, executar:
