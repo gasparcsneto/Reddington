@@ -3,6 +3,7 @@ pub mod agent;
 pub mod agent_calculator;
 pub mod agent_memory;
 pub mod agent_profiles;
+pub mod agent_schedule;
 pub mod agent_todo;
 pub mod agent_tools;
 pub mod answer_stream;
