@@ -95,7 +95,9 @@ class Phase155ContractTests(unittest.TestCase):
     def test_the_file_is_stored_and_its_step_settled_in_one_call(self):
         worker = squash(read("src/main.rs"))
         # Where the file will go is settled with the request, before it leaves.
-        self.assertIn("letworkspace=s.response_file_workspace(&view.workflow_id,&request)?;Ok((request,workspace))", worker)
+        self.assertIn("letworkspace=s.response_file_workspace(&view.workflow_id,&request)?;Ok((request,workspace,scope))", worker)
+        self.assertLess(worker.index("letworkspace=s.response_file_workspace(&view.workflow_id,&request)?"),
+                        worker.index("dispatch_http_page(&store,&claim,&request,scope.as_deref(),1)"))
         self.assertIn("s.settle_kept_response(&held,&request,&saved,workspace.as_deref(),response,now_ms(),)", worker)
         # A step that is no longer this worker's stored nothing and is not settled here.
         self.assertIn("Err(error)ifmatches!(error.0,model::Error::StaleLease)=>{Ok(None)}", worker)

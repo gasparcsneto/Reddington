@@ -395,7 +395,7 @@ impl SqliteStore {
         crate::file_receipts::migrate(&tx)?;
         crate::workflow_notify::migrate_email_channel(&tx)?;
         crate::notify_receipts::migrate(&tx)?;
-        crate::mcp_effect_receipts::migrate(&tx)?;
+        crate::dispatch_receipts::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -622,7 +622,7 @@ pub(crate) fn terminal_failure(
     )?;
     workflow_wait::cancel_pending(tx, run)?;
     crate::workflow_human_input::cancel_pending(tx, run)?;
-    crate::mcp_effect_receipts::interrupt(tx, run, None, now)?;
+    crate::dispatch_receipts::interrupt(tx, run, None, now)?;
     crate::workflow_subworkflow::cancel_children(tx, run, now)?;
     tx.execute(
         "UPDATE runs SET state='dead_letter',finished_ms=?2 WHERE id=?1",
@@ -664,7 +664,7 @@ fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
             continue;
         }
         event(tx, run, Some(&node), "step.lease_expired", now)?;
-        crate::mcp_effect_receipts::interrupt(tx, run, Some(&node), now)?;
+        crate::dispatch_receipts::interrupt(tx, run, Some(&node), now)?;
         crate::queue_workers::record_recovery(tx)?;
         let (workflow_id, revision_number, _, _, _, _, _) = run_row(tx, run)?;
         let workflow = revision(tx, &workflow_id, Some(revision_number))?.workflow;
@@ -673,7 +673,7 @@ fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
             .map(crate::workflow_resilience::max_attempts)
             .unwrap_or(MAX_ATTEMPTS);
         if attempt >= limit {
-            if stop_unreconciled_mcp(tx, run, &node, None, now)? {
+            if stop_unreconciled_dispatch(tx, run, &node, None, now)? {
                 continue;
             }
             terminal_failure(tx, run, &node, "lease_attempt_limit", now)?;
@@ -683,17 +683,17 @@ fn reclaim(tx: &Transaction<'_>, now: i64) -> Result<()> {
     Ok(())
 }
 
-fn stop_unreconciled_mcp(
+fn stop_unreconciled_dispatch(
     tx: &Transaction<'_>,
     run: i64,
     node: &str,
     epoch: Option<i64>,
     now: i64,
 ) -> Result<bool> {
-    let Some(operation) = crate::mcp_effect_receipts::pending(tx, run, node, epoch)? else {
+    let Some(operation) = crate::dispatch_receipts::pending(tx, run, node, epoch)? else {
         return Ok(false);
     };
-    let reason = crate::mcp_effect_receipts::reconciliation_reason(&operation);
+    let reason = crate::dispatch_receipts::reconciliation_reason(&operation);
     terminal_failure(tx, run, node, &format!("stopped: {reason}"), now)?;
     Ok(true)
 }
@@ -998,7 +998,7 @@ impl ExecutionQueue for SqliteStore {
         )?;
         workflow_wait::cancel_pending(&tx, id)?;
         crate::workflow_human_input::cancel_pending(&tx, id)?;
-        crate::mcp_effect_receipts::interrupt(&tx, id, None, now)?;
+        crate::dispatch_receipts::interrupt(&tx, id, None, now)?;
         crate::approvals_inbox::void_gates(&tx, id, now)?;
         crate::workflow_subworkflow::cancel_children(&tx, id, now)?;
         event(&tx, id, None, "run.cancelled", now)?;
@@ -1446,10 +1446,16 @@ impl ExecutionQueue for SqliteStore {
         }
         // A step in which a model call was refused did not do what it was
         // asked, whatever output the node made of the refusal: the run stops.
-        if matches!(claim.node.kind, NodeKind::Agent | NodeKind::McpTool)
-            && stop_unreconciled_mcp(&tx, claim.run_id, &claim.node.id, Some(claim.epoch), now)?
+        if crate::dispatch_receipts::protected(&claim.node)
+            && stop_unreconciled_dispatch(
+                &tx,
+                claim.run_id,
+                &claim.node.id,
+                Some(claim.epoch),
+                now,
+            )?
         {
-            // An ambiguous MCP call stops the workflow before publishing output.
+            // An ambiguous outbound effect stops the workflow before publishing output.
         } else if let Some(kind) = spend.as_ref().and_then(|spend| spend.refused) {
             stop_at_limit(&tx, claim.run_id, &claim.node.id, kind, now)?;
         } else if !workflow_batch::advance_if_batch(&tx, claim, now)?
@@ -1499,21 +1505,43 @@ impl SqliteStore {
             Failure::LimitExceeded(kind) => Some(kind),
             _ => spend.as_ref().and_then(|spend| spend.refused),
         };
-        if matches!(claim.node.kind, NodeKind::Agent | NodeKind::McpTool)
-            && stop_unreconciled_mcp(&tx, claim.run_id, &claim.node.id, Some(claim.epoch), now)?
-        {
-            // The workflow must not proceed to its on-error branch.
+        let protected = crate::dispatch_receipts::protected(&claim.node);
+        let retries = if protected
+            && stop_unreconciled_dispatch(
+                &tx,
+                claim.run_id,
+                &claim.node.id,
+                Some(claim.epoch),
+                now,
+            )? {
+            None
         } else if let Some(kind) = refused {
             stop_at_limit(&tx, claim.run_id, &claim.node.id, kind, now)?;
+            None
         } else {
-            // What a step with attempts left does next. Only a provider
-            // that asked for time makes the run's own time matter here.
-            let plan = if !matches!(cause, Failure::Stopped)
+            let retry = !matches!(cause, Failure::Stopped)
                 && crate::workflow_resilience::should_retry(
                     &claim.node,
                     cause.retryable(),
                     claim.attempt,
-                ) {
+                );
+            // Retrying an HTTP sequence would resend its acknowledged pages.
+            // If permission to continue was revoked, stop the sequence too.
+            let interrupted_http = protected
+                && claim.node.kind == NodeKind::Http
+                && (retry || matches!(cause, Failure::Stopped));
+            if interrupted_http
+                && stop_unreconciled_dispatch(&tx, claim.run_id, &claim.node.id, None, now)?
+            {
+                None
+            } else {
+                Some(retry)
+            }
+        };
+        if let Some(retries) = retries {
+            // What a step with attempts left does next. Only a provider
+            // that asked for time makes the run's own time matter here.
+            let plan = if retries {
                 let left = match cause {
                     Failure::Throttled(_) => run_time_left(&tx, claim.run_id, now)?,
                     _ => None,

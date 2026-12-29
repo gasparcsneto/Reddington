@@ -58,11 +58,15 @@ class Phase104ContractTests(unittest.TestCase):
         branch = main[main.index("s.prepare_http_for_run(run_id, &node, &input)"):main.index('eprintln!("worker could not settle an HTTP step");')]
         self.assertIn("s.prepare_http_for_run(run_id, &node, &input)?;", branch)
         self.assertIn(".and_then(|http| http.pagination.clone());", branch)
-        self.assertIn("(Ok((request, _)), Some(pagination)) => {", branch)
+        self.assertIn("(Ok((request, _, scope)), Some(pagination)) => {", branch)
         self.assertIn("reddington::http_pagination::items_budget(&claim.input)", branch)
-        self.assertIn("reddington::http_pagination::dispatch_paged(&request, &pagination, budget)", branch)
-        self.assertIn("(Ok((request, workspace)), None) => {", branch)
-        self.assertIn("reddington::workflow_http::dispatch_explained(&request).await", branch)
+        self.assertIn("reddington::http_pagination::read_pages(", branch)
+        self.assertIn("dispatch_http_page(store_ref, held, &page, workspace, current)", branch)
+        self.assertIn("(Ok((request, workspace, scope)), None) => {", branch)
+        self.assertIn("dispatch_http_page(&store, &claim, &request, scope.as_deref(), 1)", branch)
+        dispatch = main[main.index("async fn dispatch_http_page("):main.index("async fn settle_claim(")]
+        self.assertIn("workflow_http::dispatch_explained(request).await", dispatch)
+        self.assertIn("workflow_http::dispatch_with_outcome(request).await", dispatch)
 
     def test_the_helper_hands_on_the_link_header(self):
         helper = read("integrations/http_request.py")

@@ -349,6 +349,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of durable HTTP receipts (Phase 202)
+
+- The shared SQLite receipt covers POST, PUT, PATCH and DELETE in HTTP nodes, including each paginated POST request. It stores the method and position, with no URL, headers, body, credentials or external result. Earlier MCP receipts move into the shared store and remain visible through the existing read view.
+- Loss of an unconfirmed response requires operator reconciliation. A restarted lease cannot start over after a request may have taken effect. An acknowledged response is evidence of a reply. It does not establish completion of arbitrary external work.
+- A retry can continue after proven local pre-send failure if the node has no sent page to reconcile. Recovery does not resume pagination from a cursor or guarantee deduplication between separate workflow runs. The receipt does not add a peer-specific idempotency protocol. GET and existing HTTP authorization still follow their own policies.
+
 ### Limits of durable MCP receipts (Phase 201)
 
 - The receipt is written under the existing SQLite worker lease before the native Agent or MCP Tool node dispatches `tools/call`. Recovery in the same run and node checks for a prior effect before asking the model to continue. An indeterminate outcome stops the workflow, including configured on-error continuation. An acknowledgment records that the connector replied. A timeout or lost worker leaves an indeterminate outcome and requires reconciliation before any retry.

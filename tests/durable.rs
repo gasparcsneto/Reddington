@@ -1553,3 +1553,5 @@ fn what_a_call_hands_a_wait_is_kept_without_secrets() {
 
 #[path = "durable/agent_mcp_effects.rs"]
 mod agent_mcp_effects;
+#[path = "durable/http_dispatch_effects.rs"]
+mod http_dispatch_effects;

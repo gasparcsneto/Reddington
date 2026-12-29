@@ -897,14 +897,35 @@ pub async fn dispatch(prepared: &PreparedHttp) -> std::result::Result<HttpRespon
 pub async fn dispatch_explained(
     prepared: &PreparedHttp,
 ) -> std::result::Result<HttpResponse, HttpFailure> {
-    send(prepared).await.map_err(|failure| match failure {
-        Sent::Failed(failure) => (failure, None),
-        Sent::TooLarge => (Failure::InvalidOutput, Some(TOO_LARGE)),
-        Sent::FileTooLarge => (Failure::InvalidOutput, Some(FILE_TOO_LARGE)),
-    })
+    dispatch_with_outcome(prepared).await.0
+}
+
+/// The state of the outbound request is independent of whether local
+/// response decoding or settlement can produce a workflow output.
+pub async fn dispatch_with_outcome(
+    prepared: &PreparedHttp,
+) -> (
+    std::result::Result<HttpResponse, HttpFailure>,
+    crate::dispatch_receipts::EffectOutcome,
+) {
+    use crate::dispatch_receipts::EffectOutcome;
+    match send(prepared).await {
+        Ok(response) => (Ok(response), EffectOutcome::Acknowledged),
+        Err(Sent::BeforeSend(failure)) => (Err((failure, None)), EffectOutcome::NotSent),
+        Err(Sent::Failed(failure)) => (Err((failure, None)), EffectOutcome::Indeterminate),
+        Err(Sent::TooLarge) => (
+            Err((Failure::InvalidOutput, Some(TOO_LARGE))),
+            EffectOutcome::Indeterminate,
+        ),
+        Err(Sent::FileTooLarge) => (
+            Err((Failure::InvalidOutput, Some(FILE_TOO_LARGE))),
+            EffectOutcome::Indeterminate,
+        ),
+    }
 }
 
 enum Sent {
+    BeforeSend(Failure),
     Failed(Failure),
     TooLarge,
     FileTooLarge,
@@ -940,12 +961,12 @@ async fn send(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Sent
     let multipart = if prepared.parts.is_empty() {
         None
     } else {
-        Some(helper_parts(&prepared.parts).ok_or(Failure::InvalidOutput)?)
+        Some(helper_parts(&prepared.parts).ok_or(Sent::BeforeSend(Failure::InvalidOutput))?)
     };
     // Where the helper writes a response that is kept as a file.
     let keep = match &prepared.response_file {
         Some(_) => Some(Arc::new(
-            TempBody::create().map_err(|_| Failure::Transient)?,
+            TempBody::create().map_err(|_| Sent::BeforeSend(Failure::Transient))?,
         )),
         None => None,
     };
@@ -961,7 +982,8 @@ async fn send(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Sent
         "timeout_ms": prepared.timeout_ms,
         "allow_private_hosts": prepared.allow_private_hosts,
     });
-    let encoded = serde_json::to_vec(&payload).map_err(|_| Failure::InvalidOutput)?;
+    let encoded =
+        serde_json::to_vec(&payload).map_err(|_| Sent::BeforeSend(Failure::InvalidOutput))?;
     let mut command = Command::new("/usr/bin/python3");
     command
         .args(["-I", "-u"])
@@ -988,7 +1010,9 @@ async fn send(prepared: &PreparedHttp) -> std::result::Result<HttpResponse, Sent
             command.env(name, value);
         }
     }
-    let mut child = command.spawn().map_err(|_| Failure::Transient)?;
+    let mut child = command
+        .spawn()
+        .map_err(|_| Sent::BeforeSend(Failure::Transient))?;
     let mut stdin = child.stdin.take().ok_or(Failure::Transient)?;
     stdin
         .write_all(&encoded)

@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Durable receipts for mutating HTTP requests (Phase 202)
+
+- HTTP nodes record each POST, PUT, PATCH and DELETE dispatch under the worker lease. This also covers each page of a paginated POST. An unconfirmed result stops the workflow for reconciliation. GET keeps its existing retry behavior.
+
 ### Durable MCP receipts for agents and workflows (Phase 201)
 
 - The native Agent and MCP Tool nodes record authorized `tools/call` dispatches before contacting the connector. An uncertain result stops the workflow for reconciliation. A recovered agent step checks the receipt before asking its model for another turn. The operation identifies the connector and tool without retaining the request or response.
