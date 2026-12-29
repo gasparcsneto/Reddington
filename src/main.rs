@@ -35,6 +35,7 @@ mod profile_routines_supervisor;
 mod prompt_library_api;
 mod published_apps_api;
 mod run_agent_steps_api;
+mod run_annotations_api;
 mod run_cli;
 mod run_compare_api;
 mod run_limits_api;
@@ -1769,6 +1770,7 @@ fn app(
         .merge(workflow_data_table_api::routes())
         .merge(workspace_tables_api::routes())
         .merge(run_compare_api::routes())
+        .merge(run_annotations_api::routes())
         .merge(run_profile_api::routes())
         .merge(workspace_files_api::routes())
         .merge(workflow_preflight_api::routes())

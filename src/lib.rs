@@ -62,6 +62,7 @@ pub mod published_apps;
 pub mod queue_workers;
 pub mod release_gate;
 pub mod run_agent_steps;
+pub mod run_annotations;
 pub mod run_compare;
 pub mod run_events;
 pub mod run_expiry;
