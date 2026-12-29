@@ -807,7 +807,7 @@ impl SqliteStore {
                 break;
             }
         }
-        let mut prompt = history.finish(OMITTED);
+        let (mut prompt, _) = history.finish(OMITTED);
         prompt.push_str(USER);
         prompt.push_str(&current.content);
         Ok(prompt)

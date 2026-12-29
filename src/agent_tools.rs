@@ -243,8 +243,7 @@ pub struct Invocation {
     pub ok: bool,
     pub result: Value,
     pub duration_ms: i64,
-    /// The call was turned down before anything ran: the tool is not enabled for
-    /// this agent, or the permission mode does not allow it.
+    /// The call was denied before execution by a permission or safety policy.
     pub refused: bool,
 }
 
@@ -328,23 +327,65 @@ pub fn clip(value: &Value) -> Value {
     json!({ "truncated": true, "preview": kept })
 }
 
-/// The original task and a bounded suffix of complete tool receipts for the next turn.
-pub fn transcript(prompt: &str, calls: &[Invocation]) -> String {
+pub fn is_effectful(tool: &str) -> bool {
+    spec(tool).is_some_and(|spec| spec.effect != Effect::Read)
+}
+
+fn attempted_effect(call: &Invocation) -> bool {
+    !call.refused && is_effectful(&call.tool)
+}
+
+pub struct ToolTranscript {
+    pub prompt: String,
+    pub effects_compacted: bool,
+}
+
+/// The bounded model context carries a separate effect ledger when complete
+/// effect receipts no longer fit. Its IDs are the tool positions in this attempt.
+pub fn tool_transcript(prompt: &str, calls: &[Invocation]) -> ToolTranscript {
+    use std::fmt::Write as _;
+
     let mut text = prompt.to_owned();
     if calls.is_empty() {
-        return text;
+        return ToolTranscript {
+            prompt: text,
+            effects_compacted: false,
+        };
     }
     text.push_str("\n\n## Tool results so far\n");
     const OMITTED: &str = "[Earlier tool receipts omitted from model context]\n";
-    let mut window = crate::context_window::ContextWindow::new(MAX_TOOL_CONTEXT_BYTES);
+    const EFFECT_HEADING: &str = "Effect receipts from this attempt. An operator must reconcile these before another write or execution.\n";
+    let mut ledger = String::new();
+    // Tool identifiers are fixed catalog IDs. The runtime permits at most
+    // MAX_ITERATIONS invocations; no user arguments or results enter this ledger.
+    for (index, call) in calls
+        .iter()
+        .enumerate()
+        .filter(|(_, call)| attempted_effect(call))
+    {
+        let outcome = if call.ok {
+            "acknowledged success"
+        } else {
+            "outcome uncertain"
+        };
+        let _ = writeln!(ledger, "effect-{} {}: {outcome}", index + 1, call.tool);
+    }
+    let reserved = if ledger.is_empty() {
+        0
+    } else {
+        EFFECT_HEADING.len() + ledger.len()
+    };
+    let budget = MAX_TOOL_CONTEXT_BYTES.saturating_sub(reserved);
+    let mut window = crate::context_window::ContextWindow::new(budget);
+    let mut effect_previewed = false;
     for (index, call) in calls.iter().enumerate().rev() {
         let status = if call.ok { "ok" } else { "error" };
         let prefix = format!("[{}] {} ", index + 1, call.tool);
         let result = call.result.to_string();
         let mut record = format!("{prefix}{} -> {status} {result}\n", call.arguments);
-        if record.len() + OMITTED.len() > MAX_TOOL_CONTEXT_BYTES {
-            let preview_end =
-                result.floor_char_boundary(result.len().min(MAX_TOOL_CONTEXT_BYTES / 2));
+        if record.len() + OMITTED.len() > budget {
+            effect_previewed |= attempted_effect(call);
+            let preview_end = result.floor_char_boundary(result.len().min(budget / 2));
             record = format!(
                 "{prefix}[arguments omitted] -> {status} [result preview] {}\n",
                 &result[..preview_end]
@@ -354,13 +395,28 @@ pub fn transcript(prompt: &str, calls: &[Invocation]) -> String {
             break;
         }
     }
-    text.push_str(&window.finish(OMITTED));
+    let (recent, retained) = window.finish(OMITTED);
+    let effects_compacted =
+        effect_previewed || calls[..calls.len() - retained].iter().any(attempted_effect);
+    text.push_str(&recent);
+    if effects_compacted {
+        text.push_str(EFFECT_HEADING);
+        text.push_str(&ledger);
+    }
     if let Some(advice) = crate::agent_loop_guard::advice(calls) {
         text.push('\n');
         text.push_str(&advice);
     }
     text.push_str("\nCall another tool with a JSON object, or reply with the final answer.");
-    text
+    ToolTranscript {
+        prompt: text,
+        effects_compacted,
+    }
+}
+
+/// The original task and bounded tool context rendered for the next turn.
+pub fn transcript(prompt: &str, calls: &[Invocation]) -> String {
+    tool_transcript(prompt, calls).prompt
 }
 
 /// The configured agent workspace directory, canonicalised.

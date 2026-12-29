@@ -26,7 +26,7 @@ impl ContextWindow {
         true
     }
 
-    pub(crate) fn finish(mut self, note: &str) -> String {
+    pub(crate) fn finish(mut self, note: &str) -> (String, usize) {
         let mut context = String::new();
         if self.omitted {
             while self.remaining < note.len() {
@@ -39,10 +39,11 @@ impl ContextWindow {
                 context.push_str(note);
             }
         }
+        let retained = self.records.len();
         for record in self.records.into_iter().rev() {
             context.push_str(&record);
         }
-        context
+        (context, retained)
     }
 }
 
@@ -56,11 +57,11 @@ mod tests {
         assert!(window.push("new 😀\n".into()));
         assert!(window.push("older\n".into()));
         assert!(!window.push("too old\n".into()));
-        assert_eq!(window.finish("[more]\n"), "[more]\nnew 😀\n");
+        assert_eq!(window.finish("[more]\n"), ("[more]\nnew 😀\n".into(), 1));
 
         let mut short = ContextWindow::new(10);
         assert!(short.push("new\n".into()));
         assert!(short.push("old\n".into()));
-        assert_eq!(short.finish("[more]\n"), "old\nnew\n");
+        assert_eq!(short.finish("[more]\n"), ("old\nnew\n".into(), 2));
     }
 }

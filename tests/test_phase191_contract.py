@@ -14,8 +14,10 @@ class Phase191ContractTests(unittest.TestCase):
     def test_the_loop_ends_before_the_model_is_asked_again(self):
         runtime = read("src/agent_runtime.rs")
         loop = runtime[runtime.index("pub async fn run<F, Fut>("):]
-        self.assertTrue(loop.index("calls.push(Invocation {") < loop.index("agent_loop_guard::spent(&calls)")
-                        < loop.index("ask(agent_tools::transcript(prompt, &calls))"))
+        dispatched = loop[loop.index("let outcome = tokio::time::timeout("):]
+        self.assertTrue(dispatched.index("calls.push(Invocation {")
+                        < dispatched.index("agent_loop_guard::spent(&calls)")
+                        < dispatched.index("ask(transcript.prompt)"))
 
     def test_the_tools_that_wait_exist(self):
         guard, tools = read("src/agent_loop_guard.rs"), read("src/agent_tools.rs")

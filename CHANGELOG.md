@@ -13,7 +13,7 @@ Each phase landed as one pull request with its own smoke test in
 
 ### Bounded native context (Phase 200)
 
-- Direct Chat sends the current message in full and retains recent complete history within a byte budget. The Agent node sends the original task and recent tool receipts in its follow-up requests. Both mark omitted history in model context.
+- Direct Chat sends the current message in full and retains recent complete history within a byte budget. The Agent node sends the original task and recent tool receipts in its follow-up requests. Both mark omitted history in model context. If a write or execution receipt is compressed, the agent retains its outcome and requires operator reconciliation before another effect in that attempt.
 
 ### Workflow favorites (Phase 199)
 

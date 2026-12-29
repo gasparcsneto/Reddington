@@ -755,6 +755,7 @@ where
     let mut calls: Vec<Invocation> = Vec::new();
     let mut todo = TodoList::default();
     let mut reply = first_reply;
+    let mut effect_context_reduced = false;
     loop {
         let (tool, arguments) = match agent_tools::parse_turn(&reply, &context.tools) {
             Turn::Final(answer) if answer.trim().is_empty() => {
@@ -777,6 +778,18 @@ where
         let started = Instant::now();
         let remaining = context.deadline.saturating_duration_since(started);
         let refused = admit(context, &tool, &arguments).is_err();
+        if effect_context_reduced && !refused && agent_tools::is_effectful(&tool) {
+            const RECONCILE: &str = "an operator must reconcile compacted effect receipts before another write or execution";
+            calls.push(Invocation {
+                tool,
+                arguments: reddington::workflow_nodes::redact_value(&Value::Object(arguments)),
+                ok: false,
+                result: json!({ "error": RECONCILE }),
+                duration_ms: started.elapsed().as_millis() as i64,
+                refused: true,
+            });
+            return (Err(LoopStop::stopped(RECONCILE)), calls);
+        }
         let outcome = tokio::time::timeout(
             remaining,
             execute(store, context, &tool, &arguments, &mut todo),
@@ -807,7 +820,9 @@ where
             );
         }
         let remaining = context.deadline.saturating_duration_since(Instant::now());
-        match tokio::time::timeout(remaining, ask(agent_tools::transcript(prompt, &calls))).await {
+        let transcript = agent_tools::tool_transcript(prompt, &calls);
+        effect_context_reduced |= transcript.effects_compacted;
+        match tokio::time::timeout(remaining, ask(transcript.prompt)).await {
             Ok(Ok(next)) => reply = next,
             Ok(Err(cause)) => return (Err(LoopStop::model_failure(cause)), calls),
             Err(_) => {

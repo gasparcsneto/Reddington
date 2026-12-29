@@ -850,7 +850,7 @@ A link to a file's page on a code host answers with a page, not with the file: u
 
 ## Phase 200: keep recent native context within budget
 
-Direct Chat fits complete recent messages into the space remaining in its 8,000-byte chat context target. It sends the current message in full even if that message alone exceeds the target. The Agent node keeps up to 16 KiB of recent tool context in each follow-up. A Chat linked to a workflow uses the same Agent node behavior. The request marks earlier records that were left out.
+Direct Chat fits complete recent messages into the space remaining in its 8,000-byte chat context target. It sends the current message in full even if that message alone exceeds the target. The Agent node keeps up to 16 KiB of recent tool context in each follow-up. A Chat linked to a workflow uses the same Agent node behavior. The request marks earlier records that were left out. If the window drops or abbreviates an authorized Write or Exec receipt, it keeps a short ledger with the tool-call position, tool ID, and outcome. Reads can continue. A subsequent Write or Exec attempt stops the step for operator reconciliation with the existing no-auto-retry behavior.
 
 Stored chat messages and tool traces keep their existing retention policies. The native request window does not rewrite the transcript or change the fixed ACP provider route.
 
