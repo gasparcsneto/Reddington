@@ -1044,3 +1044,5 @@ A partial replay with a known failed node now checks the original run input, sch
 - Phase 190-R: numeric expression argument references now reject sensitive path segments before lookup, consistently with other reference types. Ordinary numeric operands and literals are unchanged.
 
 - Phase 191-R: `bool_and`, `bool_or` and `bool_not` compose exact JSON booleans in expression chains; binary operands may reference input fields. The function catalog now has 38 entries. No arbitrary code, new schema or dependency.
+
+- Phase 192-R: the existing node input pane lists searchable, explicit saved upstream and input field tokens using the shared workspace-scoped catalog. It retains context shortcuts and click insertion; catalog requests are fenced by selected workflow/node/workspace and are not repeated by the editor timer. No new route or schema.
