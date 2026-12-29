@@ -186,7 +186,7 @@ def refusals_at_run_time(base, receiver, picture):
 
     # A text that turns out to be a credential is not sent.
     save(base, sender("p154-secret", receiver, {"body_multipart": [{"name": "note", "value": "{{input.note}}"}]}))
-    view = run(base, "p154-secret", {"note": "sk-" + "p6Q7" * 6})
+    view = run(base, "p154-secret", {"note": "sk-example"})
     assert view["state"] == "dead_letter" and not sent("p154-secret"), view
 
 
