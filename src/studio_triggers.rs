@@ -2730,6 +2730,18 @@ mod reply_file_tests {
             called.refused("the webhook changed");
         }
 
+        // The same registration, and no webhook any more.
+        let called = Called::new("reply-kind");
+        called
+            .store
+            .connection
+            .execute(
+                "UPDATE trigger_registrations SET trigger_type='schedule' WHERE id=?1",
+                [&called.trigger.id],
+            )
+            .unwrap();
+        called.refused("the webhook changed");
+
         let mut called = Called::new("reply-gone");
         called.store.delete_trigger(&called.trigger.id).unwrap();
         called.refused("the webhook is gone");

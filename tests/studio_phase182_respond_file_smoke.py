@@ -64,6 +64,8 @@ def hook(base, path, payload=None, method="POST", query=""):
         connection.request(method, "/api/webhooks/" + path + query, body, {"Content-Type": "application/json"})
         response = connection.getresponse()
         raw = response.read()
+        names = [name.lower() for name, _ in response.getheaders()]
+        check(len(names) == len(set(names)), ("a header sent twice", response.getheaders()))
         return {"status": response.status, "body": raw,
                 "headers": {name.lower(): value for name, value in response.getheaders()}}
     finally:
