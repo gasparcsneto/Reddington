@@ -1876,7 +1876,7 @@ fn query_instant(raw: Option<&str>, name: &str) -> Result<Option<i64>> {
 }
 
 pub fn history_filters(raw: Option<&str>) -> Result<HistoryQuery> {
-    let given = |name| query_value(raw, name).filter(|value| !value.is_empty() && value != "all");
+    let given = |name| query_value(raw, name).filter(|value| !value.is_empty());
     let before = query_value(raw, "before")
         .filter(|value| !value.is_empty())
         .map(|value| {
@@ -1894,7 +1894,11 @@ pub fn history_filters(raw: Option<&str>) -> Result<HistoryQuery> {
         workflow_id: query_value(raw, "workflow_id"),
         started_after: query_instant(raw, "started_after")?,
         started_before: query_instant(raw, "started_before")?,
-        vote: given("vote").as_deref().map(Vote::parse).transpose()?,
+        vote: given("vote")
+            .filter(|value| value != "all")
+            .as_deref()
+            .map(Vote::parse)
+            .transpose()?,
         tag: given("tag").as_deref().map(clean_tag).transpose()?,
         before,
         limit: query_limit(raw)?,

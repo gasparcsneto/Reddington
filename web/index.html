@@ -344,6 +344,29 @@
       </menu>
     </form>
   </dialog>
+  <template id="run-annotation-template">
+    <dialog id="run-annotation-dialog" class="publish-workflow" aria-labelledby="run-annotation-title">
+      <form>
+        <h2 id="run-annotation-title">Run annotation</h2>
+        <fieldset disabled>
+          <label>Rating
+            <select name="vote">
+              <option value="none">Unrated</option>
+              <option value="up">Good</option>
+              <option value="down">Bad</option>
+            </select>
+          </label>
+          <label>Tags <input name="tags" placeholder="review, follow-up"></label>
+          <label>Note <textarea name="note" rows="4"></textarea></label>
+        </fieldset>
+        <p role="status"></p>
+        <menu>
+          <button type="button">Cancel</button>
+          <button type="submit" disabled>Save annotation</button>
+        </menu>
+      </form>
+    </dialog>
+  </template>
   <dialog id="workspace-dialog" aria-labelledby="workspace-dialog-title">
     <form id="workspace-form" method="dialog">
       <h2 id="workspace-dialog-title">Create workspace</h2>
@@ -441,6 +464,15 @@
       </label>
       <label>Started from (your time) <input id="history-from" type="datetime-local"></label>
       <label>to (your time) <input id="history-to" type="datetime-local"></label>
+      <label>Rating
+        <select id="history-vote">
+          <option value="all">All</option>
+          <option value="up">Good</option>
+          <option value="down">Bad</option>
+          <option value="none">Unrated</option>
+        </select>
+      </label>
+      <label>Tag <input id="history-tag"></label>
       <label class="checkbox-row"><input id="history-this-workflow" type="checkbox"> This workflow only</label>
       <button id="history-clear" type="button">Clear</button>
     </div>

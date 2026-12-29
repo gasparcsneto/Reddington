@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 192: annotate an execution
+
+Open **Triggers & Run History** and select **Annotate run** on a saved execution. Choose a rating, enter comma-separated tags and add a note. The same editor is available on Chat replies linked to a recorded workflow run. A reply and its history row read and update the same annotation.
+
+Use **Rating** or **Tag** to narrow the run history. Tag matching is case-insensitive for ASCII letters and matches the whole tag. A tag named `all` works like any other. Choose **Unrated** or empty the tags or note to remove that field on save. Viewers can read annotations. Editors and owners can update them.
+
 ## Phase 191: an agent that goes round in circles
 
 `src/agent_loop_guard.rs`. A tool call brings nothing new when an earlier call of the same agent step had the same tool, the same arguments and the same result. Counting back from the last call to the last one that did bring something:
