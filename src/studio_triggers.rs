@@ -1282,6 +1282,77 @@ impl SqliteStore {
         if same { Ok(()) } else { Err(changed()) }
     }
 
+    /// The file a webhook's reply hands over, with its bytes, if the reply
+    /// may still have it. What allows it is the workflow: the step that
+    /// answered, `node_id`, names this very file in the revision the run used.
+    /// All of it is looked at here again, together with the read, since any of
+    /// it can be taken back while the run goes on:
+    ///
+    /// - the webhook is the one that was called, as it was then, and is on
+    ///   (one that was already paused takes test calls only);
+    /// - the workflow is in the webhook's workspace, and so is the file;
+    /// - the revision that ran and the one published now both name the file in
+    ///   that step, and ask the same of the webhook's callers.
+    ///
+    /// The error says which it was, for a test or a log; a caller is told
+    /// nothing of it.
+    pub fn reply_file(
+        &self,
+        called: &TriggerRegistration,
+        run_id: i64,
+        node_id: &str,
+        file_id: &str,
+    ) -> Result<(crate::workspace_files::WorkspaceFile, Vec<u8>)> {
+        let refused = |said: &str| Error::Conflict(format!("the file is not handed over: {said}"));
+        let now = self
+            .trigger_registration(&called.id)
+            .map_err(|_| refused("the webhook is gone"))?;
+        let same = now.trigger_type == "webhook"
+            && now.workflow_id == called.workflow_id
+            && now.node_id == called.node_id
+            && now.webhook_path == called.webhook_path
+            && now.http_method == called.http_method
+            && now.auth_env_var == called.auth_env_var
+            && now.workspace_id == called.workspace_id;
+        if !same {
+            return Err(refused("the webhook changed"));
+        }
+        if called.enabled && !now.enabled {
+            return Err(refused("the webhook was paused"));
+        }
+        if self.workflow_workspace_id(&now.workflow_id)? != now.workspace_id {
+            return Err(refused("the workflow is in another workspace"));
+        }
+        let run = ExecutionQueue::run(self, run_id)?;
+        if run.workflow_id != now.workflow_id {
+            return Err(refused("the run is another workflow's"));
+        }
+        let ran = WorkflowStore::revision(self, &run.workflow_id, Some(run.revision))?.workflow;
+        let published = WorkflowStore::revision(self, &run.workflow_id, None)?.workflow;
+        let names = |workflow: &Workflow| {
+            workflow
+                .node(node_id)
+                .and_then(|node| node.transform.as_ref())
+                .and_then(|binding| binding.reply_file_id())
+                == Some(file_id)
+        };
+        if !names(&ran) {
+            return Err(refused("the revision that ran does not name it"));
+        }
+        if !names(&published) {
+            return Err(refused("the published revision does not name it any more"));
+        }
+        let asks = |workflow: &Workflow| {
+            workflow
+                .node(&now.node_id)
+                .and_then(|node| node.trigger.clone())
+        };
+        if asks(&ran).is_none() || asks(&ran) != asks(&published) {
+            return Err(refused("the webhook's step changed"));
+        }
+        self.workspace_file_bytes(file_id, Some(&now.workspace_id))
+    }
+
     /// A test call an editor is listening for: prepared as a live call is,
     /// also while the trigger is paused.
     pub fn prepare_webhook_test_call(
@@ -2480,5 +2551,237 @@ mod history_tests {
             ..Default::default()
         };
         assert!(store.run_history(&unused).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod reply_file_tests {
+    use super::*;
+    use crate::file_receipts::testing::{Home, store};
+    use crate::model::Publication;
+
+    /// A webhook whose `reply` step answers with `file_id`.
+    fn graph(file_id: &str) -> Value {
+        json!({
+            "schema_version": 29, "id": "hook", "name": "Hook", "permission_mode": "full_access",
+            "nodes": [
+                {"id": "start", "kind": "trigger", "trigger": {
+                    "trigger_type": "webhook", "path": "hook", "method": "POST",
+                    "response_mode": "respond_node"}},
+                {"id": "reply", "kind": "transform", "transform": {
+                    "operation": "respond", "content_type": "file", "file_id": file_id}}
+            ],
+            "edges": [{"from": "start", "from_port": "main", "to": "reply", "to_port": "main"}]
+        })
+    }
+
+    struct Called {
+        _home: Home,
+        store: SqliteStore,
+        trigger: TriggerRegistration,
+        run: i64,
+        file: String,
+        /// A file of the same workspace that no workflow names.
+        private: String,
+    }
+
+    impl Called {
+        /// The webhook was called and its run is queued.
+        fn new(name: &str) -> Self {
+            let (home, mut store) = store(name);
+            store
+                .create_studio_workspace(
+                    serde_json::from_value(json!({"id": "other", "name": "Other"})).unwrap(),
+                    1_000,
+                )
+                .unwrap();
+            let mut put = |name: &str, bytes: &[u8]| {
+                store
+                    .upload_workspace_file(Some("default"), name, None, bytes)
+                    .unwrap()
+                    .file
+                    .id
+            };
+            let (file, private) = (put("prices.txt", b"prices"), put("payroll.txt", b"payroll"));
+            let workflow = save(&mut store, graph(&file), None);
+            let trigger = store
+                .sync_workflow_triggers("default", &workflow, 1_000)
+                .unwrap()
+                .remove(0);
+            let run = store
+                .submit_trigger_run("hook", Payload::new(), "webhook", 1_000)
+                .unwrap();
+            Self {
+                _home: home,
+                store,
+                trigger,
+                run,
+                file,
+                private,
+            }
+        }
+
+        fn handed_over(&self) -> std::result::Result<Vec<u8>, String> {
+            self.asked("reply", &self.file)
+        }
+
+        fn asked(&self, node: &str, file: &str) -> std::result::Result<Vec<u8>, String> {
+            self.store
+                .reply_file(&self.trigger, self.run, node, file)
+                .map(|(stored, bytes)| {
+                    assert_eq!(stored.id, file);
+                    bytes
+                })
+                .map_err(|error| error.to_string())
+        }
+
+        fn refused(&self, reason: &str) {
+            let said = self.handed_over().unwrap_err();
+            assert!(said.contains(reason), "{said}");
+        }
+
+        fn patch(&mut self, change: Value) {
+            self.store
+                .patch_trigger(
+                    &self.trigger.id,
+                    serde_json::from_value(change).unwrap(),
+                    2_000,
+                )
+                .unwrap();
+        }
+    }
+
+    fn save(store: &mut SqliteStore, document: Value, expected: Option<i64>) -> Workflow {
+        store
+            .publish(Publication {
+                workflow: serde_json::from_value(document).unwrap(),
+                expected_revision: expected,
+                version_note: None,
+            })
+            .unwrap()
+            .workflow
+    }
+
+    #[test]
+    fn a_reply_has_the_file_its_step_names_and_no_other() {
+        let called = Called::new("reply-named");
+        assert_eq!(called.handed_over().unwrap(), b"prices");
+        // A file of the same workspace the workflow does not name, a step
+        // that names none, and a step that is not there.
+        for (node, file) in [
+            ("reply", called.private.as_str()),
+            ("start", called.file.as_str()),
+            ("nobody", called.file.as_str()),
+        ] {
+            let said = called.asked(node, file).unwrap_err();
+            assert!(said.contains("does not name it"), "{node} {file}: {said}");
+        }
+    }
+
+    #[test]
+    fn a_file_taken_back_while_the_run_went_on_is_not_handed_over() {
+        // The published workflow names another file now.
+        let mut called = Called::new("reply-renamed");
+        let other = called.private.clone();
+        save(&mut called.store, graph(&other), Some(1));
+        called.refused("the published revision does not name it any more");
+        // And the file it names now is not the one the run's revision named.
+        let said = called.asked("reply", &other).unwrap_err();
+        assert!(
+            said.contains("the revision that ran does not name it"),
+            "{said}"
+        );
+        // Saved back as it was, it is allowed again.
+        let file = called.file.clone();
+        save(&mut called.store, graph(&file), Some(2));
+        assert_eq!(called.handed_over().unwrap(), b"prices");
+        // The webhook asks more of its callers now than it asked this one.
+        let mut stricter = graph(&file);
+        stricter["nodes"][0]["trigger"]["secret_env"] = json!("P182_KEY");
+        save(&mut called.store, stricter, Some(3));
+        called.refused("the webhook's step changed");
+
+        // The file is deleted.
+        let mut called = Called::new("reply-deleted");
+        let file = called.file.clone();
+        called
+            .store
+            .delete_workspace_file(&file, Some("default"))
+            .unwrap();
+        assert!(called.handed_over().is_err());
+    }
+
+    #[test]
+    fn a_webhook_that_changed_hands_no_file_over() {
+        let mut called = Called::new("reply-paused");
+        called.patch(json!({"enabled": false}));
+        called.refused("the webhook was paused");
+        // A test call of a webhook that was paused when it was called.
+        called.trigger.enabled = false;
+        assert_eq!(called.handed_over().unwrap(), b"prices");
+
+        for (name, change) in [
+            ("path", json!({"webhook_path": "elsewhere"})),
+            ("method", json!({"http_method": "PUT"})),
+            ("auth", json!({"auth_env_var": "P182_KEY"})),
+        ] {
+            let mut called = Called::new(&format!("reply-{name}"));
+            called.patch(change);
+            called.refused("the webhook changed");
+        }
+
+        // The same registration, and no webhook any more.
+        let called = Called::new("reply-kind");
+        called
+            .store
+            .connection
+            .execute(
+                "UPDATE trigger_registrations SET trigger_type='schedule' WHERE id=?1",
+                [&called.trigger.id],
+            )
+            .unwrap();
+        called.refused("the webhook changed");
+
+        let mut called = Called::new("reply-gone");
+        called.store.delete_trigger(&called.trigger.id).unwrap();
+        called.refused("the webhook is gone");
+    }
+
+    #[test]
+    fn a_workflow_moved_to_another_workspace_hands_no_file_over() {
+        let mut called = Called::new("reply-moved");
+        called
+            .store
+            .assign_workflow_workspace("hook", "other")
+            .unwrap();
+        called.refused("the workflow is in another workspace");
+        // Its webhook registered there anew: that is not the one that was
+        // called, and the file is not in that workspace either.
+        called.store.delete_trigger(&called.trigger.id).unwrap();
+        let workflow = WorkflowStore::revision(&called.store, "hook", None)
+            .unwrap()
+            .workflow;
+        let moved = called
+            .store
+            .sync_workflow_triggers("other", &workflow, 3_000)
+            .unwrap()
+            .remove(0);
+        called.refused("the webhook is gone");
+        called.trigger = moved;
+        assert_eq!(called.handed_over(), Err(Error::NotFound.to_string()));
+    }
+
+    #[test]
+    fn the_run_of_another_workflow_allows_nothing() {
+        let mut called = Called::new("reply-foreign");
+        let mut document = graph(&called.file);
+        document["id"] = json!("second");
+        document["nodes"][0]["trigger"]["path"] = json!("second");
+        save(&mut called.store, document, None);
+        called.run = called
+            .store
+            .submit_trigger_run("second", Payload::new(), "webhook", 2_000)
+            .unwrap();
+        called.refused("the run is another workflow's");
     }
 }

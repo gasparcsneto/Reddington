@@ -51,6 +51,8 @@ pub enum ResponseType {
     Json,
     Text,
     Html,
+    /// A file of the workspace's File Vault, sent as it is stored.
+    File,
 }
 
 impl ResponseType {
@@ -59,14 +61,18 @@ impl ResponseType {
             Self::Json => "json",
             Self::Text => "text",
             Self::Html => "html",
+            Self::File => "file",
         }
     }
 
+    /// The type a body written by the step is sent as. A file is sent as the
+    /// type it was stored with, which `file_headers` reads.
     pub fn mime(self) -> &'static str {
         match self {
             Self::Json => "application/json",
             Self::Text => "text/plain; charset=utf-8",
             Self::Html => "text/html; charset=utf-8",
+            Self::File => OCTET_STREAM,
         }
     }
 
@@ -75,9 +81,88 @@ impl ResponseType {
             "json" => Some(Self::Json),
             "text" => Some(Self::Text),
             "html" => Some(Self::Html),
+            "file" => Some(Self::File),
             _ => None,
         }
     }
+}
+
+const OCTET_STREAM: &str = "application/octet-stream";
+
+/// The types a browser is let show in place when the step asks for it. Any
+/// other file is handed over as a download, whatever the step asks: a page,
+/// an SVG or a script stored in the vault is never opened on this address.
+const SHOWN_IN_PLACE: [&str; 6] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "application/pdf",
+    "text/plain",
+];
+
+/// The file a `respond` step answers with.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReplyFile {
+    pub id: String,
+    /// Asked to be shown in place and not saved; honoured for a few types.
+    pub inline: bool,
+}
+
+/// `Content-Type` and `Content-Disposition` for a stored file.
+pub fn file_headers(filename: &str, stored_type: &str, inline: bool) -> (String, String) {
+    let token = |text: &str| {
+        !text.is_empty()
+            && text
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"!#$&^_.+-".contains(&byte))
+    };
+    // The type without its parameters, when it reads as one.
+    let essence = stored_type
+        .split(';')
+        .next()
+        .unwrap_or_default()
+        .trim()
+        .to_ascii_lowercase();
+    let kind = match essence.split_once('/') {
+        Some((major, minor)) if token(major) && token(minor) => essence,
+        _ => OCTET_STREAM.to_owned(),
+    };
+    let shown = inline && SHOWN_IN_PLACE.contains(&kind.as_str());
+    // A name every client reads, and the name as it is for the ones that
+    // read the second form.
+    let plain: String = filename
+        .chars()
+        .map(|character| match character {
+            'a'..='z' | 'A'..='Z' | '0'..='9' | ' ' | '.' | '_' | '-' | '(' | ')' => character,
+            _ => '_',
+        })
+        .collect();
+    let plain = match plain.trim() {
+        "" => "file",
+        name => name,
+    };
+    let mut disposition = format!(
+        "{}; filename=\"{plain}\"",
+        if shown { "inline" } else { "attachment" }
+    );
+    if plain != filename && !filename.trim().is_empty() {
+        disposition.push_str("; filename*=UTF-8''");
+        for byte in filename.bytes() {
+            match byte {
+                b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                    disposition.push(byte as char);
+                }
+                _ => disposition.push_str(&format!("%{byte:02X}")),
+            }
+        }
+    }
+    let kind = if kind == "text/plain" {
+        "text/plain; charset=utf-8".to_owned()
+    } else {
+        kind
+    };
+    (kind, disposition)
 }
 
 pub fn valid_status(code: u16) -> bool {
@@ -189,6 +274,35 @@ pub fn build(
     Ok(Value::Object(response))
 }
 
+/// What `build_file` says of a `file_id` that is not an id.
+pub const NO_FILE_ID: &str = "respond with a file: file_id is not the id of a file";
+
+/// The `webhook_response` object of a `respond` step that answers with a
+/// file: the file is named, not carried. Its bytes are read when the reply
+/// is sent. The id is taken as the workflow writes it and never filled in
+/// from the run: naming the file in the saved workflow is what allows it to
+/// be handed over, so nothing a caller sends can have a say in it.
+pub fn build_file(
+    status: u16,
+    headers: Option<&BTreeMap<String, String>>,
+    file_id: &str,
+    inline: bool,
+    vars: &BTreeMap<String, String>,
+    input: &Payload,
+) -> Result<Value> {
+    if !crate::model::valid_id(file_id) {
+        return Err(Error::Invalid(NO_FILE_ID.into()));
+    }
+    let mut response = build(status, ResponseType::File, headers, None, vars, input)?;
+    response["file"] = json!({ "id": file_id, "inline": inline });
+    Ok(response)
+}
+
+/// The id of the file a step's output answers with, when it answers with one.
+pub fn file_of(output: &Payload) -> Option<String> {
+    reply_from(output)?.file.map(|file| file.id)
+}
+
 /// An HTTP reply ready to send.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reply {
@@ -196,6 +310,8 @@ pub struct Reply {
     pub content_type: Option<&'static str>,
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
+    /// The file to send in place of a body, read when the reply is sent.
+    pub file: Option<ReplyFile>,
 }
 
 /// Reads the `webhook_response` object of a step's output. Everything is
@@ -226,6 +342,28 @@ pub fn reply_from(output: &Payload) -> Option<Reply> {
     }
     // 204 and 304 carry no body, whatever the step wrote.
     let bodiless = matches!(status, 204 | 304);
+    if kind == ResponseType::File {
+        // A file reply that names no file is not one.
+        let named = response.get("file")?.as_object()?;
+        let id = named
+            .get("id")?
+            .as_str()
+            .filter(|id| crate::model::valid_id(id))?;
+        let inline = match named.get("inline") {
+            None => false,
+            Some(value) => value.as_bool()?,
+        };
+        return Some(Reply {
+            status,
+            content_type: None,
+            headers,
+            body: Vec::new(),
+            file: (!bodiless).then(|| ReplyFile {
+                id: id.to_owned(),
+                inline,
+            }),
+        });
+    }
     let body = match response.get("body").filter(|_| !bodiless) {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::String(text)) if kind != ResponseType::Json => text.clone().into_bytes(),
@@ -236,6 +374,7 @@ pub fn reply_from(output: &Payload) -> Option<Reply> {
         content_type: (!body.is_empty()).then(|| kind.mime()),
         headers,
         body,
+        file: None,
     })
 }
 
@@ -448,5 +587,194 @@ mod tests {
         assert_eq!(ResponseMode::default(), ResponseMode::RunSummary);
         assert!(serde_json::from_value::<ResponseMode>(json!("last_node")).is_err());
         assert!(valid_status(200) && valid_status(599) && !valid_status(199) && !valid_status(600));
+    }
+
+    #[test]
+    fn a_file_response_names_its_file_and_carries_no_body() {
+        let input = payload(json!({"name": "Q3"}));
+        let set = headers(&[("X-Report", "{{input.name}}")]);
+        let built =
+            build_file(200, Some(&set), "file-9f2c", true, &BTreeMap::new(), &input).unwrap();
+        assert_eq!(
+            built,
+            json!({"status": 200, "content_type": "file", "headers": {"X-Report": "Q3"},
+                   "file": {"id": "file-9f2c", "inline": true}})
+        );
+        let output = payload(json!({ "webhook_response": built }));
+        let reply = reply_from(&output).unwrap();
+        assert_eq!(reply.status, 200);
+        assert_eq!(reply.content_type, None);
+        assert!(reply.body.is_empty());
+        assert_eq!(reply.headers, [("X-Report".to_owned(), "Q3".to_owned())]);
+        assert_eq!(
+            reply.file,
+            Some(ReplyFile {
+                id: "file-9f2c".into(),
+                inline: true
+            })
+        );
+        assert_eq!(file_of(&output).as_deref(), Some("file-9f2c"));
+        // An id written as it is, and not shown in place unless asked.
+        let plain = build_file(201, None, "abc_123", false, &BTreeMap::new(), &input).unwrap();
+        assert_eq!(plain["file"], json!({"id": "abc_123", "inline": false}));
+        // What is no id is refused when the step runs.
+        for nothing in [
+            // One that would give an id, too: nothing is filled in.
+            "{{input.name}}",
+            "{{input.missing}}",
+            "",
+            "  ",
+            "a b",
+            "../etc",
+            "a/b",
+            &"x".repeat(65),
+        ] {
+            let refused = build_file(200, None, nothing, false, &BTreeMap::new(), &input);
+            assert!(
+                matches!(&refused, Err(Error::Invalid(said)) if said == NO_FILE_ID),
+                "{nothing:?}: {refused:?}"
+            );
+        }
+        // A reply written by a step that sends text answers with no file.
+        let text = build(
+            200,
+            ResponseType::Text,
+            None,
+            Some(json!("hello")),
+            &BTreeMap::new(),
+            &input,
+        )
+        .unwrap();
+        assert_eq!(file_of(&payload(json!({ "webhook_response": text }))), None);
+    }
+
+    #[test]
+    fn a_stored_file_response_that_names_no_file_is_not_sent() {
+        let read = |response: Value| reply_from(&payload(json!({ "webhook_response": response })));
+        for bad in [
+            json!({"status": 200, "content_type": "file"}),
+            json!({"status": 200, "content_type": "file", "file": "abc"}),
+            json!({"status": 200, "content_type": "file", "file": {}}),
+            json!({"status": 200, "content_type": "file", "file": {"id": 7}}),
+            json!({"status": 200, "content_type": "file", "file": {"id": "../secret"}}),
+            json!({"status": 200, "content_type": "file", "file": {"id": ""}}),
+            json!({"status": 200, "content_type": "file", "file": {"id": "abc", "inline": "yes"}}),
+        ] {
+            assert!(read(bad.clone()).is_none(), "{bad}");
+        }
+        let file = json!({"id": "abc"});
+        let sent = read(json!({"status": 200, "content_type": "file", "file": file})).unwrap();
+        assert_eq!(
+            sent.file,
+            Some(ReplyFile {
+                id: "abc".into(),
+                inline: false
+            })
+        );
+        // A body beside the file is not sent: the file is the answer.
+        let both = read(json!({"status": 200, "content_type": "file", "file": file, "body": "x"}))
+            .unwrap();
+        assert!(both.body.is_empty() && both.file.is_some());
+        // 204 and 304 carry nothing, a file included.
+        for status in [204, 304] {
+            let none =
+                read(json!({"status": status, "content_type": "file", "file": file})).unwrap();
+            assert_eq!((none.file, none.body.len()), (None, 0), "{status}");
+        }
+        // A file named beside another type is not read.
+        let json =
+            read(json!({"status": 200, "content_type": "json", "file": file, "body": 1})).unwrap();
+        assert_eq!((json.file, json.body), (None, b"1".to_vec()));
+    }
+
+    #[test]
+    fn a_file_is_handed_over_as_a_download_unless_it_is_safe_to_show() {
+        let attachment = |name: &str| format!("attachment; filename=\"{name}\"");
+        assert_eq!(
+            file_headers("report.pdf", "application/pdf", false),
+            ("application/pdf".to_owned(), attachment("report.pdf"))
+        );
+        // Asked to be shown in place: the few types a browser may show.
+        for (kind, sent) in [
+            ("image/png", "image/png"),
+            ("IMAGE/JPEG", "image/jpeg"),
+            ("image/gif", "image/gif"),
+            ("image/webp", "image/webp"),
+            ("application/pdf", "application/pdf"),
+            ("text/plain; charset=latin1", "text/plain; charset=utf-8"),
+        ] {
+            let (content_type, disposition) = file_headers("a.bin", kind, true);
+            assert_eq!(content_type, sent, "{kind}");
+            assert_eq!(disposition, "inline; filename=\"a.bin\"", "{kind}");
+        }
+        // Anything a browser would run or lay out as a page is a download, asked or not.
+        for kind in [
+            "text/html",
+            "text/html; charset=utf-8",
+            "image/svg+xml",
+            "application/xhtml+xml",
+            "text/xml",
+            "application/javascript",
+            "text/css",
+            "application/json",
+            "text/csv",
+            "application/zip",
+        ] {
+            let (content_type, disposition) = file_headers("page", kind, true);
+            assert!(
+                disposition.starts_with("attachment; "),
+                "{kind}: {disposition}"
+            );
+            assert_eq!(content_type, kind.split(';').next().unwrap(), "{kind}");
+        }
+        // A stored type that does not read as one is sent as bytes.
+        for kind in [
+            "",
+            "pdf",
+            "text/",
+            "/plain",
+            "text/pl ain",
+            "text/html\r\nX-A: b",
+            "a/b/c d",
+        ] {
+            assert_eq!(
+                file_headers("x", kind, true),
+                ("application/octet-stream".to_owned(), attachment("x")),
+                "{kind:?}"
+            );
+        }
+        // The name: one every client reads, and the name as it is for the rest.
+        assert_eq!(
+            file_headers("relatório \"final\".pdf", "application/pdf", false).1,
+            "attachment; filename=\"relat_rio _final_.pdf\"; filename*=UTF-8''relat%C3%B3rio%20%22final%22.pdf"
+        );
+        assert_eq!(
+            file_headers("a\r\nSet-Cookie: x=1", "text/plain", false).1,
+            "attachment; filename=\"a__Set-Cookie_ x_1\"; filename*=UTF-8''a%0D%0ASet-Cookie%3A%20x%3D1"
+        );
+        assert_eq!(file_headers("", "text/plain", false).1, attachment("file"));
+        assert_eq!(
+            file_headers("   ", "text/plain", false).1,
+            attachment("file")
+        );
+        // Every header written is one a header may hold.
+        for name in ["relatório.pdf", "a\"b", "a\\b", "\u{7f}\u{0}", "名前.png"] {
+            let (kind, disposition) = file_headers(name, "image/png", true);
+            assert!(
+                kind.bytes()
+                    .chain(disposition.bytes())
+                    .all(|byte| (32..127).contains(&byte))
+            );
+        }
+    }
+
+    #[test]
+    fn the_file_type_has_the_name_a_document_uses() {
+        assert_eq!(
+            serde_json::to_value(ResponseType::File).unwrap(),
+            json!("file")
+        );
+        assert_eq!(ResponseType::parse("file"), Some(ResponseType::File));
+        assert_eq!(ResponseType::File.as_str(), "file");
     }
 }

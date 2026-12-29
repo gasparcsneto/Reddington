@@ -24,7 +24,7 @@ use reddington::webhook_files::{
 };
 use reddington::webhook_listen::{Listeners, Listening, Received};
 use reddington::webhook_options::{WebhookAuth, WebhookOptions};
-use reddington::webhook_response::{Reply, ResponseMode, reply_from};
+use reddington::webhook_response::{Reply, ResponseMode, file_headers, reply_from};
 use serde_json::{Value, json};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -1049,14 +1049,18 @@ async fn write_stream(
     }
 }
 
-/// The reply of the first `respond` step that has finished, in document order.
-fn first_reply(run: &reddington::model::RunView, respond_nodes: &[String]) -> Option<Reply> {
+/// The first `respond` step that has finished, in document order, and its reply.
+fn first_reply(
+    run: &reddington::model::RunView,
+    respond_nodes: &[String],
+) -> Option<(String, Reply)> {
     respond_nodes.iter().find_map(|node| {
         run.steps
             .iter()
             .find(|step| &step.node_id == node && step.state == "succeeded")
             .and_then(|step| step.output.as_ref())
             .and_then(reply_from)
+            .map(|reply| (node.clone(), reply))
     })
 }
 
@@ -1076,6 +1080,55 @@ fn reply_response(reply: Reply) -> Response {
     if let Some(kind) = reply.content_type {
         headers.insert(header::CONTENT_TYPE, header::HeaderValue::from_static(kind));
     }
+    response
+}
+
+/// Sends a reply. One that answers with a file reads it now, if the webhook
+/// that was called may still hand it over: see `SqliteStore::reply_file`.
+async fn send_reply(
+    store: Store,
+    called: TriggerRegistration,
+    run_id: i64,
+    node_id: String,
+    mut reply: Reply,
+) -> Response {
+    let Some(file) = reply.file.take() else {
+        return reply_response(reply);
+    };
+    let id = file.id.clone();
+    let read = db(store, move |store| {
+        store.reply_file(&called, run_id, &node_id, &id)
+    })
+    .await;
+    let Ok((stored, bytes)) = read else {
+        // One answer for every reason: a caller does not learn from it
+        // whether a file is there. Nothing of the step's reply is sent.
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({
+                "ok": false,
+                "code": "response_file_unavailable",
+                "message": "The file this workflow answers with cannot be handed over",
+                "run_id": run_id,
+            })),
+        )
+            .into_response();
+    };
+    let (kind, disposition) = file_headers(&stored.filename, &stored.mime_type, file.inline);
+    reply.body = bytes;
+    let mut response = reply_response(reply);
+    let headers = response.headers_mut();
+    // Set last: the step's own headers do not say what the file is or how it is handed over.
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_str(&kind)
+            .unwrap_or(header::HeaderValue::from_static("application/octet-stream")),
+    );
+    headers.insert(
+        header::CONTENT_DISPOSITION,
+        header::HeaderValue::from_str(&disposition)
+            .unwrap_or(header::HeaderValue::from_static("attachment")),
+    );
     response
 }
 
@@ -1099,10 +1152,11 @@ async fn step_answer(store: Store, prepared: PreparedFire, run_id: i64, started:
             Ok(view) => view,
             Err(error) => return error.into_response(),
         };
-        if let Some(reply) = first_reply(&view, &prepared.respond_nodes) {
+        if let Some((node_id, reply)) = first_reply(&view, &prepared.respond_nodes) {
+            let called = prepared.registration.clone();
             // The workflow may go on after it has answered.
-            follow(store, prepared, run_id, started);
-            return reply_response(reply);
+            follow(store.clone(), prepared, run_id, started);
+            return send_reply(store, called, run_id, node_id, reply).await;
         }
         if terminal_state(&view.state) {
             // The run ended and no respond step ran: a summary, or an error without detail.
