@@ -403,6 +403,47 @@ fn env_template(package_name: &str, requirements: &Value) -> String {
     lines.join("\n") + "\n"
 }
 
+// A coincident identifier is not proof of resource compatibility. Unknown
+// requirements may be mapped explicitly, but never selected implicitly.
+fn resource_choices<'a>(
+    id: &str,
+    typed: bool,
+    resources: impl IntoIterator<Item = (&'a str, bool)>,
+) -> (&'static str, Option<&'a str>, Vec<&'a str>) {
+    let mut collision = false;
+    let mut available = None;
+    let mut candidates = Vec::new();
+    for (local_id, compatible) in resources {
+        if local_id == id {
+            collision = true;
+            if typed && compatible {
+                available = Some(local_id);
+                continue;
+            }
+        }
+        if compatible {
+            candidates.push(local_id);
+        }
+    }
+    let status = if available.is_some() {
+        "available"
+    } else if collision {
+        "incompatible"
+    } else if candidates.is_empty() {
+        "missing"
+    } else {
+        "needs_mapping"
+    };
+    let suggested = if available.is_some() {
+        available
+    } else if typed {
+        candidates.first().copied()
+    } else {
+        None
+    };
+    (status, suggested, candidates)
+}
+
 impl SqliteStore {
     /// Builds a package from the chosen workflows, prompts, skills and tables.
     pub fn export_package(&mut self, request: &ExportRequest, now: i64) -> Result<Value> {
@@ -644,18 +685,20 @@ impl SqliteStore {
             .iter()
             .map(|need| {
                 let id = text(need, "id");
-                let available = local_credentials.iter().any(|profile| profile.id == id);
-                let candidates: Vec<&str> = local_credentials
-                    .iter()
-                    .filter(|profile| profile.id != id && profile.kind == text(need, "kind"))
-                    .map(|profile| profile.id.as_str())
-                    .collect();
+                let kind = text(need, "kind");
+                let (status, suggested, candidates) = resource_choices(
+                    id,
+                    !kind.is_empty(),
+                    local_credentials.iter().map(|profile| {
+                        (profile.id.as_str(), kind.is_empty() || profile.kind == kind)
+                    }),
+                );
                 json!({
                     "id": id, "name": text(need, "name"), "kind": need.get("kind"),
                     "env_var_name": need.get("env_var_name"),
                     "env_present": present(text(need, "env_var_name")),
-                    "status": if available { "available" } else if candidates.is_empty() { "missing" } else { "needs_mapping" },
-                    "suggested": if available { Some(id) } else { candidates.first().copied() },
+                    "status": status,
+                    "suggested": suggested,
                     "candidates": candidates,
                 })
             })
@@ -665,17 +708,21 @@ impl SqliteStore {
             .iter()
             .map(|need| {
                 let id = text(need, "id");
-                let available = local_connectors.iter().any(|connector| connector.id == id);
-                let candidates: Vec<&str> = local_connectors
-                    .iter()
-                    .filter(|connector| connector.id != id && serde_json::to_value(connector.transport).ok().as_ref() == need.get("transport"))
-                    .map(|connector| connector.id.as_str())
-                    .collect();
+                let transport = text(need, "transport");
+                let (status, suggested, candidates) = resource_choices(
+                    id,
+                    !transport.is_empty(),
+                    local_connectors.iter().map(|connector| {
+                        let compatible =
+                            transport.is_empty() || connector.transport.as_str() == transport;
+                        (connector.id.as_str(), connector.enabled && compatible)
+                    }),
+                );
                 json!({
                     "id": id, "name": text(need, "name"), "transport": need.get("transport"),
                     "api_key_env": need.get("api_key_env"),
-                    "status": if available { "available" } else if candidates.is_empty() { "missing" } else { "needs_mapping" },
-                    "suggested": if available { Some(id) } else { candidates.first().copied() },
+                    "status": status,
+                    "suggested": suggested,
                     "candidates": candidates,
                 })
             })
@@ -765,18 +812,21 @@ impl SqliteStore {
                     "providers" => need["all_local"]
                         .as_array()
                         .is_some_and(|ids| ids.contains(&json!(to))),
-                    "credentials" => self
-                        .list_credential_profiles(Some(&workspace_id))?
-                        .iter()
-                        .any(|profile| &profile.id == to),
-                    _ => self
-                        .list_mcp_connectors(&Default::default())?
-                        .iter()
-                        .any(|connector| &connector.id == to),
+                    _ => {
+                        (need["status"] == "available" && from == to)
+                            || need["candidates"]
+                                .as_array()
+                                .is_some_and(|ids| ids.contains(&json!(to)))
+                    }
                 };
                 if !known {
+                    let reason = if group == "providers" {
+                        "does not exist here"
+                    } else {
+                        "does not exist here or is incompatible or disabled"
+                    };
                     return Err(Error::Invalid(format!(
-                        "{label} {to} does not exist here (mapping for {from})"
+                        "{label} {to} {reason} (mapping for {from})"
                     )));
                 }
             }
@@ -785,6 +835,10 @@ impl SqliteStore {
                 if need["status"] != "available" && !map.contains_key(id) && group == "providers" {
                     blocking.push(format!(
                         "model provider {id} is not available here: map it to a local provider"
+                    ));
+                } else if need["status"] == "incompatible" && !map.contains_key(id) {
+                    blocking.push(format!(
+                        "{label} {id} has an incompatible or unverified local match: map it explicitly"
                     ));
                 } else if need["status"] != "available" && !map.contains_key(id) {
                     warnings.push(format!("{label} {id} is not available here and was not mapped; nodes that use it will fail until it exists"));
@@ -1084,6 +1138,26 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("missing from requirements")
+        );
+    }
+
+    #[test]
+    fn resource_choices_require_compatible_type_for_automatic_binding() {
+        assert_eq!(
+            resource_choices("same", true, [("same", false), ("other", true)]),
+            ("incompatible", Some("other"), vec!["other"])
+        );
+        assert_eq!(
+            resource_choices("same", true, [("same", true), ("other", true)]),
+            ("available", Some("same"), vec!["other"])
+        );
+        assert_eq!(
+            resource_choices("same", false, [("same", true), ("other", true)]),
+            ("incompatible", None, vec!["same", "other"])
+        );
+        assert_eq!(
+            resource_choices("missing", true, [("other", false)]),
+            ("missing", None, vec![])
         );
     }
 
