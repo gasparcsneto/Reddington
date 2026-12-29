@@ -3482,3 +3482,8 @@ The node input pane adds Sample beside Schema, Table and JSON catalog. Choose th
 ### Phase 221-R — Read-only record sample tables
 
 The opt-in Sample tab can display each nonempty top-level array of objects as a table, using only the response already returned by the structured sample endpoint. JSON remains the default; changing display does not request another payload. Up to 12 distinct keys are shown, with a visible notice when some are omitted. Values retain their JSON representation, and absent fields are distinct from null. Mixed arrays remain in JSON; no editing, mapping from cells, unfiltered raw payload, live item stream or new data access. Source changes reset display to JSON. Rust projection and browser/graph/linked-chat regression registered. No schema, API, dependency or paid service change.
+
+
+### Phase 222-R — Known sensitive variable values in passive catalogs
+
+The passive field catalog now gathers nonempty values of sensitive-name or credential-shaped stored variables from the linked workspace using the same classification as expression previews. It omits payload-derived paths or tokens containing those literal values and masks matching leaf/aggregate previews before clipping, including nested values and keys. A non-sensitive variable preview that contains a known sensitive value is also masked. This addresses legacy values not recognizable by generic credential-shape checks; a short matching value can conservatively hide legitimate data. No global secret detector, historical purge or new data access; workflow/source identifiers are existing metadata, not arbitrary payload paths. Rust and real-server graph/linked-chat smoke register a historical fixture (not an actual credential). No schema, dependency or service change.
