@@ -612,6 +612,31 @@ async fn execute(
             })
             .await
         }
+        "session_message_search" => {
+            if arguments
+                .keys()
+                .any(|key| !matches!(key.as_str(), "query" | "limit"))
+            {
+                return Err(Error::Invalid(
+                    "message search accepts only query and limit".into(),
+                ));
+            }
+            let query = text(arguments, "query")?.to_owned();
+            let limit = match arguments.get("limit") {
+                None => 3,
+                Some(value) => value
+                    .as_u64()
+                    .and_then(|value| usize::try_from(value).ok())
+                    .ok_or_else(|| {
+                        Error::Invalid("message search limit must be an integer".into())
+                    })?,
+            };
+            let run_id = context.run_id;
+            stored(store, move |store| {
+                store.search_chat_messages(run_id, &query, limit)
+            })
+            .await
+        }
         "memory_read" => {
             let key = text(arguments, "key")?.to_owned();
             let found = stored(store, move |store| {
