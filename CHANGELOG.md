@@ -169,6 +169,12 @@ Each phase landed as one pull request with its own smoke test in
 - Changed: an OpenAPI or Postman spec fetched by address that is larger than 1 MiB and served as text used to be read cut off; it is now refused, as one served as JSON already was.
 - No workflow schema or SQLite change.
 
+### An earlier message of a thread, edited (Phase 189)
+
+- **Edit**, on a message of the person that is not the last one, puts it back in the message box and takes it and all that came after it out of the thread, once confirmed.
+- `POST /api/chat/sessions/{id}/undo` takes `through`, the id of the thread's last message as the caller sees it. With it, any message of the user may be named; if the thread has gone on since, nothing is taken out (409).
+- No workflow schema or SQLite change.
+
 ### A persona for new chat threads (Phase 188)
 
 - `GET` and `PUT /api/chat/default-persona`: the persona the new threads of a workspace begin with. **Use for new threads** in the persona dialog sets it to the text shown there, or takes it away when there is none.

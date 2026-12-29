@@ -364,16 +364,35 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   }
 
   // The last message and its answer go; the message is what the server gives back.
-  async function takeBack(thread, messageId) {
-    const { undone } = await request(`/api/chat/sessions/${thread}/undo`, { message_id: messageId })
+  async function takeBack(thread, messageId, through) {
+    const { undone } = await request(`/api/chat/sessions/${thread}/undo`, { message_id: messageId, through })
     await refresh()
     return undone
   }
 
   async function undoLast(messageId) {
+    await backToTheBox(messageId)
+  }
+
+  // An earlier message: what was said after it goes too, so it is asked first.
+  async function editEarlier(messageId) {
+    emptyBox()
+    const messages = state.detail?.messages ?? []
+    const later = messages.length - 1 - messages.findIndex(item => item.id === messageId)
+    if (!window.confirm(`Edit this message? The ${later} messages after it are deleted from the thread. To keep them, fork the thread first.`)) return false
+    await backToTheBox(messageId, messages.at(-1).id)
+    return true
+  }
+
+  function emptyBox() {
     const box = byId('cloudroom-prompt')
     if (box?.value.trim()) throw new Error('Send or clear what is in the message box first.')
-    const undone = await takeBack(state.activeId, messageId)
+    return box
+  }
+
+  async function backToTheBox(messageId, through) {
+    const box = emptyBox()
+    const undone = await takeBack(state.activeId, messageId, through)
     if (box) box.value = undone.content
     message('Message taken back: change it and send it again.')
   }
@@ -391,12 +410,14 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     }
   }
 
-  // On the last message of the person, unless something is still being answered
+  // On the messages of the person, unless something is still being answered
   // or a harness was told it: the server refuses those.
-  function lastTurnButtons(item, buttons) {
-    for (const [label, title, act] of [
+  function takeBackButtons(item, isLast, buttons) {
+    for (const [label, title, act] of isLast ? [
       ['Undo', 'Take this message and its answer out of the thread, and put it back in the box', undoLast],
       ['Ask again', 'Take the answer out of the thread and send this message again (a linked workflow runs again)', askAgain],
+    ] : [
+      ['Edit', 'Put this message back in the box, and take it and all that came after it out of the thread', editEarlier],
     ]) {
       const button = document.createElement('button')
       button.type = 'button'
@@ -404,9 +425,10 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       button.textContent = label
       button.title = title
       button.onclick = () => {
-        for (const other of buttons.querySelectorAll('button')) other.disabled = true
-        act(item.id).catch(error => {
-          for (const other of buttons.querySelectorAll('button')) other.disabled = false
+        const hold = held => { for (const other of buttons.querySelectorAll('button')) other.disabled = held }
+        hold(true)
+        act(item.id).then(done => { if (done === false) hold(false) }, error => {
+          hold(false)
           message(error.message, true)
         })
       }
@@ -838,7 +860,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       fork.textContent = 'Fork from here'
       fork.onclick = () => forkFrom(item.id).catch(error => message(error.message, true))
       article.append(fork)
-      if (canUndo && item === last) lastTurnButtons(item, article)
+      if (canUndo && item.role === 'user') takeBackButtons(item, item === last, article)
       host.append(article)
     }
     // The reply still being streamed into this thread is put back after a redraw.

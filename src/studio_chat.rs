@@ -206,6 +206,10 @@ pub struct DefaultPersonaUpdate {
 #[serde(deny_unknown_fields)]
 pub struct ChatUndoRequest {
     pub message_id: String,
+    /// The thread's last message, as the caller sees it: with it, a message
+    /// that is not the last of the user may be named, and all after it goes.
+    #[serde(default)]
+    pub through: Option<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -1012,15 +1016,33 @@ impl SqliteStore {
 
     /// Takes back a thread's last message of the user and all that came after
     /// it, and answers with that message. A run it started stays recorded.
-    pub fn undo_chat_message(&mut self, session_id: &str, message_id: &str) -> Result<ChatMessage> {
+    /// An earlier one goes only with `through`, the id of the thread's last
+    /// message: nobody takes out what was written since they looked.
+    pub fn undo_chat_message(
+        &mut self,
+        session_id: &str,
+        message_id: &str,
+        through: Option<&str>,
+    ) -> Result<ChatMessage> {
         let session = load_session(self, session_id)?;
         let messages = self.list_chat_messages(session_id)?;
+        if through.is_some_and(|through| messages.last().is_none_or(|last| last.id != through)) {
+            return Err(Error::Conflict(
+                "the thread has gone on since; look at it again".into(),
+            ));
+        }
         let from = messages
             .iter()
-            .rposition(|message| message.role == "user")
+            .rposition(|message| {
+                message.role == "user" && (through.is_none() || message.id == message_id)
+            })
             .filter(|index| messages[*index].id == message_id)
             .ok_or_else(|| {
-                Error::Conflict("only the thread's last message of yours can be taken back".into())
+                Error::Conflict(if through.is_some() {
+                    "that is not a message of yours in this thread".into()
+                } else {
+                    "only the thread's last message of yours can be taken back".into()
+                })
             })?;
         let tx = self.write()?;
         for message in &messages[from..] {

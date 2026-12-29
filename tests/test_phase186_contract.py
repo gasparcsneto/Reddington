@@ -29,13 +29,13 @@ class Phase186ContractTests(unittest.TestCase):
         undo = body_of(read("src/studio_chat_api.rs"), "async fn undo_message(")
         self.assertEqual(undo.count("db("), 1)
         self.assertTrue(undo.index("operator(&access,&identity)?;") < undo.index("chat_turns::answering(&id)")
-                        < undo.index("store.undo_chat_message(&id,&request.message_id)?"))
+                        < undo.index("store.undo_chat_message(&id,&request.message_id,request.through.as_deref())?"))
 
     def test_the_page(self):
         page = read("web/cloudroom-chat.js")
         self.assertIn("state.activeId = forked.id", page)
         self.assertNotIn("forked.session", page)
-        self.assertIn("if (canUndo && item === last) lastTurnButtons(item, article)", page)
+        self.assertIn("if (canUndo && item.role === 'user') takeBackButtons(item, item === last, article)", page)
 
     def test_it_is_written_down_and_run_in_ci(self):
         steps = [line.strip() for line in read(".github/workflows/phase-0.yml").splitlines()]
