@@ -4,15 +4,20 @@ what cannot be a name leaves the old one, and so does a rename made while the
 model was answering."""
 import json
 import os
+import socket
 import sqlite3
 import subprocess
 import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from urllib.error import HTTPError
+from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 
 from server_harness import launch, test_binary
 from studio_phase60_stop_and_respond_smoke import call
@@ -32,6 +37,7 @@ class Model(BaseHTTPRequestHandler):
     status = 200
     asked = []
     gate = None
+    patience = 20
 
     def log_message(self, format, *args):
         return
@@ -41,13 +47,16 @@ class Model(BaseHTTPRequestHandler):
         kind = type(self)
         kind.asked.append(request)
         if kind.gate:
-            kind.gate.wait(20)
+            kind.gate.wait(kind.patience)
         body = json.dumps({"choices": [{"message": {"content": kind.reply}, "finish_reason": "stop"}]}).encode()
         self.send_response(kind.status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
-        self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass  # the caller gave up, as some checks have it do
 
 
 @contextmanager
@@ -117,22 +126,36 @@ def named_by_its_model(base, scripted):
     call(base, link, method="PATCH", payload={"model_id": "thread-model"})
     scripted.reply = "Apple trees"
     check(suggest(base, one)["title"] == "Apple trees" and scripted.asked[-1]["model"] == "thread-model")
+
+
+def talked(base, scripted, content="Which apple trees bear early, p183?", **draft):
+    """A thread with a first exchange, and nothing of it in `asked`."""
+    scripted.reply = "An answer p183."
+    one = thread(base, **draft)
+    call(base, f"/api/chat/sessions/{one}/messages", method="POST", payload={"content": content})
+    scripted.asked.clear()
     return one
 
 
-def kept_when_there_is_no_name(base, scripted, one):
+def kept_when_there_is_no_name(base, scripted):
     key = "sk-" + "a" * 40
+    # A thread each: one asks no more than three times in a minute.
     for reply in ("", "   \n\n", '"""', "<think>still thinking about", f"The key {key}"):
+        one = talked(base, scripted, title="Apple trees")
         scripted.reply = reply
         said = suggest(base, one, 502)
         check(said["error"] == "no_title" and key not in json.dumps(said), (reply, said))
         check(title(base, one) == "Apple trees", (reply, title(base, one)))
     # A long answer is cut at a word; a provider that fails names nothing.
+    one = talked(base, scripted)
     scripted.reply = "words " * 200
     named = suggest(base, one)["title"]
     check(named == " ".join(["words"] * 10), named)
     scripted.reply, scripted.status = "Never used", 500
+    scripted.asked.clear()
     check(suggest(base, one, 502)["error"] == "no_title" and title(base, one) == named)
+    # What failed is not asked again on its own.
+    check(len(scripted.asked) == 1, scripted.asked)
     scripted.status = 200
 
 
@@ -151,7 +174,150 @@ def a_notice_of_the_server_is_no_answer(base, scripted):
     check("Which bees nest" in sent and "did not return a completion" not in sent, sent)
 
 
-def a_rename_meanwhile_wins(base, scripted, one):
+def asked_for(scripted, count=1):
+    deadline = time.time() + 15
+    while len(scripted.asked) < count and time.time() < deadline:
+        time.sleep(0.02)
+    check(len(scripted.asked) == count, scripted.asked)
+
+
+def one_call_at_a_time(base, scripted):
+    """Kept by the server: tabs and scripts that ask at once make one call between them."""
+    one, other = talked(base, scripted), talked(base, scripted)
+    scripted.gate, scripted.reply = threading.Event(), "Early apples"
+    with ThreadPoolExecutor(max_workers=9) as pool:
+        first = pool.submit(suggest, base, one)
+        asked_for(scripted)
+        # While the first waits, the others are refused at once and call nothing.
+        for said in pool.map(lambda _: suggest(base, one, 409), range(6)):
+            check("already asking for a title" in said["message"], said)
+        check(len(scripted.asked) == 1, scripted.asked)
+        # Another thread does not wait for this one.
+        beside = pool.submit(suggest, base, other)
+        asked_for(scripted, 2)
+        scripted.gate.set()
+        check(first.result()["title"] == "Early apples" and beside.result()["title"] == "Early apples")
+    scripted.gate = None
+    # Asked at the same moment, with nobody first.
+    one = talked(base, scripted)
+    scripted.gate = threading.Event()
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        ways = [pool.submit(post_raw, base, one) for _ in range(8)]
+        asked_for(scripted)
+        time.sleep(0.5)
+        check(len(scripted.asked) == 1, scripted.asked)
+        scripted.gate.set()
+        check(sorted(way.result()[0] for way in ways) == [200] + [409] * 7)
+    scripted.gate = None
+
+
+def post_raw(base, thread_id):
+    request = Request(f"{base}/api/chat/sessions/{thread_id}/title/suggest", b"{}", {"Content-Type": "application/json"}, method="POST")
+    try:
+        with urlopen(request, timeout=60) as response:
+            return response.status, json.load(response), response.headers
+    except HTTPError as error:
+        with error:
+            return error.code, json.load(error), error.headers
+
+
+def let_go_of_when_it_ends(base, scripted):
+    """A provider that fails, and a caller that hangs up, leave the thread free to ask again."""
+    one = talked(base, scripted)
+    scripted.status = 500
+    suggest(base, one, 502)
+    scripted.status, scripted.gate = 200, threading.Event()
+    scripted.asked.clear()
+    target = urlparse(base)
+    caller = socket.create_connection((target.hostname, target.port), timeout=10)
+    caller.sendall(f"POST /api/chat/sessions/{one}/title/suggest HTTP/1.1\r\nHost: {target.netloc}\r\n"
+                   "Content-Type: application/json\r\nContent-Length: 2\r\n\r\n{}".encode())
+    asked_for(scripted)
+    check(post_raw(base, one)[0] == 409)
+    caller.close()
+    deadline = time.time() + 10
+    scripted.reply = "After a hang-up"
+    # The first model call is still held back: only the thread was let go of.
+    threading.Timer(1.5, scripted.gate.set).start()
+    answer = post_raw(base, one)
+    while answer[0] == 409 and time.time() < deadline:
+        time.sleep(0.05)
+        answer = post_raw(base, one)
+    check(answer[0] == 200 and answer[1]["title"] == "After a hang-up", answer)
+    # What the first caller asked for was not asked again for them.
+    check(len(scripted.asked) == 2, scripted.asked)
+    scripted.gate = None
+
+
+def three_in_a_minute(base, scripted):
+    one = talked(base, scripted)
+    scripted.reply = "Apples"
+    check([post_raw(base, one)[0] for _ in range(3)] == [200] * 3 and len(scripted.asked) == 3)
+    status, said, headers = post_raw(base, one)
+    check(status == 429 and said["error"] == "too_many_titles" and 1 <= int(headers["Retry-After"]) <= 60, (status, said))
+    check(len(scripted.asked) == 3, scripted.asked)
+    # The thread itself goes on, and another may ask.
+    scripted.reply = "Another answer."
+    call(base, f"/api/chat/sessions/{one}/messages", method="POST", payload={"content": "And late ones?"})
+    # An answer is not held to the length of a name.
+    check("max_tokens" not in scripted.asked[-1], scripted.asked[-1])
+    other = talked(base, scripted)
+    suggest(base, other)
+    check(scripted.asked[-1]["max_tokens"] == 256, scripted.asked[-1])
+
+
+def only_a_local_model(base, scripted, url, path):
+    """Nothing is sent to a provider that is not local, whoever the thread began with.
+
+    The provider is made local, and turned into a cloud one in the database, so that it
+    still leads to the stand-in: a call made in error would be seen there.
+    """
+    provider(base, "p183-cloud", url)
+    began_there = talked(base, scripted, provider_id="p183-cloud")
+    began_here = talked(base, scripted)
+    with sqlite3.connect(path, timeout=20) as db:
+        db.execute("UPDATE model_providers SET locality='cloud' WHERE id='p183-cloud'")
+    call(base, f"/api/chat/sessions/{began_here}", method="PATCH", payload={"provider_id": "p183-cloud"})
+    for one in (began_there, began_here):
+        before = title(base, one)
+        check("only a local model" in suggest(base, one, 409)["message"])
+        check(title(base, one) == before and not scripted.asked, scripted.asked)
+    # Back with a local model, it may.
+    call(base, f"/api/chat/sessions/{began_here}", method="PATCH", payload={"provider_id": "p183"})
+    scripted.reply = "Early apples"
+    check(suggest(base, began_here)["title"] == "Early apples" and len(scripted.asked) == 1)
+
+
+def nothing_that_looks_like_a_secret(base, scripted, path):
+    """A message is refused when it holds one; a row from elsewhere is not sent either."""
+    one = talked(base, scripted)
+    with sqlite3.connect(path, timeout=20) as db:
+        changed = db.execute("UPDATE chat_messages SET content=? WHERE session_id=? AND role='assistant'",
+                             ("The key is sk-" + "a" * 40, one)).rowcount
+    check(changed == 1)
+    said = suggest(base, one, 409)
+    check("look like they hold a secret" in said["message"] and "sk-" not in said["message"], said)
+    check(not scripted.asked, scripted.asked)
+
+
+def a_model_that_never_answers(base, outcome):
+    """Given up on by the server, and the thread may ask again. Takes the 35 seconds a call may take."""
+    with model() as (silent, url):
+        provider(base, "p183-silent", url)
+        one = talked(base, silent, provider_id="p183-silent")
+        silent.gate = threading.Event()
+        silent.patience = 60
+        began = time.time()
+        status, said, _ = post_raw(base, one)
+        took = time.time() - began
+        asked = len(silent.asked)
+        silent.gate.set()
+        silent.gate, silent.reply = None, "In the end"
+        outcome.append((status, said.get("error"), 30 < took < 50, asked, post_raw(base, one)[1].get("title")))
+
+
+def a_rename_meanwhile_wins(base, scripted):
+    one = talked(base, scripted)
     scripted.gate, scripted.reply = threading.Event(), "From the model"
     scripted.asked.clear()
     said = {}
@@ -186,16 +352,20 @@ def refused(base, scripted, url):
     check(not scripted.asked, scripted.asked)
 
 
-def in_the_browser(base, scripted):
+def in_the_browser(base, scripted, url, path):
     """The button on the thread's line. Run with --browser."""
     named, empty = thread(base), thread(base)
     scripted.reply = "An answer p183."
     call(base, f"/api/chat/sessions/{named}/messages", method="POST", payload={"content": "How do I prune an apple tree?"})
+    provider(base, "p183-cloud", url)
+    cloud = thread(base, provider_id="p183-cloud")
+    with sqlite3.connect(path, timeout=20) as db:
+        db.execute("UPDATE model_providers SET locality='cloud' WHERE id='p183-cloud'")
     scripted.reply = "Pruning apple trees"
     subprocess.run(
         ["node", str(Path(__file__).resolve().parent / "e2e" / "phase183_thread_title.cjs")],
         check=True, timeout=90, env={**os.environ, "REDDINGTON_TITLE": json.dumps(
-            {"base": base, "thread": named, "empty": empty, "title": scripted.reply})})
+            {"base": base, "thread": named, "empty": empty, "cloud": cloud, "title": scripted.reply})})
 
 
 def main():
@@ -205,14 +375,24 @@ def main():
         with launch(test_binary(), path) as base:
             provider(base, "p183", url)
             if browser:
-                in_the_browser(base, scripted)
+                in_the_browser(base, scripted, url, path)
                 print(json.dumps({"studio_phase183_thread_title_browser": "passed"}))
                 return
-            one = named_by_its_model(base, scripted)
-            kept_when_there_is_no_name(base, scripted, one)
+            named_by_its_model(base, scripted)
+            gone = []
+            waiting = threading.Thread(target=a_model_that_never_answers, args=(base, gone))
+            waiting.start()
+            kept_when_there_is_no_name(base, scripted)
+            one_call_at_a_time(base, scripted)
+            let_go_of_when_it_ends(base, scripted)
+            three_in_a_minute(base, scripted)
+            only_a_local_model(base, scripted, url, path)
+            nothing_that_looks_like_a_secret(base, scripted, path)
             a_notice_of_the_server_is_no_answer(base, scripted)
-            a_rename_meanwhile_wins(base, scripted, one)
+            a_rename_meanwhile_wins(base, scripted)
             refused(base, scripted, url)
+            waiting.join(90)
+            check(gone == [(502, "no_title", True, 1, "In the end")], gone)
         with sqlite3.connect(path) as db:
             check(db.execute("PRAGMA user_version").fetchone()[0] == 72)
     print(json.dumps({"studio_phase183_thread_title": "passed", "checks": CHECKS}))
