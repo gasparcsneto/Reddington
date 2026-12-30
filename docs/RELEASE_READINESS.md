@@ -351,6 +351,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - Item errors settle at the step level after retries. Continue and Route error reshape that step's inputs into annotated items. An oversized rejected batch retains bounded failure information. These options do not give external effects permission to retry.
 - Errors from placeholder or ambiguous mappings require review. Phase 209 covers bounded, directly mapped Set and Template chains.
 
+### Limits of mapped expression operands (Phase 224)
+
+- Replace, Split and Join accept bounded strings from exact `input.path` references. The existing parser evaluates fixed functions. It leaves expressions requiring JavaScript, Luxon or JMESPath outside this subset.
+- The same path check applies to numeric, text and conditional operands. The runtime reads only the current input and rejects sensitive field names before lookup. Integer division refuses out-of-range integer results without coercing them to floating point.
+- Reused the text operand, signed division and input path safeguards from the preserved candidate chain, with a new combined validation. [Text operands](https://github.com/gasparcsneto/Reddington/commit/058acedc6ab54eafaea8a4a7973cdc111f47c35f) · [Signed division](https://github.com/gasparcsneto/Reddington/commit/db95a86495e22665926e050e0e97593c1ff98a59) · [Path safeguards](https://github.com/gasparcsneto/Reddington/commit/9192d69cfd057540887a2dec01137249498e7a24)
+
 ### Limits of error routing for expanded imports (Phase 209)
 
 - First produced input applies to schema 32 legacy Joins. It selects the first successfully produced payload in declared port order. Synthesized Joins cover enabled Set and Template chains within the existing eight-port and graph limits.

@@ -2,6 +2,12 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 224: use exact text operands in mapped expressions
+
+Use `{{input.text | replace: input.old, input.new}}` to replace text with values from the current input. Split and Join accept mapped separator strings. The preview, Canvas and workflow Chat use the same parser. The runtime reads arguments once and applies the usual input and result limits. A replacement containing braces stays literal.
+
+A field path with a sensitive segment is refused before lookup, across numeric, text and conditional operands. Signed integer division with zero or an out-of-range whole result leaves the token unresolved. A valid fractional division still returns a fraction.
+
 ## Phase 223: reconcile an interrupted HTTP item batch before replay
 
 If a mutating item batch was interrupted, inspect its receipts before replaying. An acknowledged or indeterminate effect on the unfinished source prevents single and bulk replay, and the error lists the operation ID to reconcile. A proven unsent receipt allows replay. The recovery worker keeps the earlier receipts and stops before dispatching any further item.

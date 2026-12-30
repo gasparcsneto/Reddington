@@ -4,6 +4,8 @@
 //! takes the value on its left and, after a colon, fixed arguments:
 //! `{{input.total | times: 1.2 | round: 2}}`. Binary arithmetic also accepts a
 //! numeric input field, e.g. `{{input.price | times: input.quantity}}`.
+//! The conditional accepts scalar input fields. Replace, split and join accept
+//! exact text input fields as arguments.
 //! Everything here is plain deterministic code over supplied JSON values:
 //! no evaluation of user code, no external access, and bounded work/output.
 //!
@@ -37,6 +39,8 @@ pub enum Argument {
     NumericInput(String),
     /// Exact scalar input value, accepted only by the conditional.
     ScalarInput(String),
+    /// Exact bounded string input, accepted by replace, split and join.
+    TextInput(String),
 }
 
 /// What the Studio lists for people to pick from.
@@ -76,7 +80,7 @@ pub const CATALOG: [Described; 35] = [
         name: "replace",
         group: "Text",
         usage: "replace: \"from\", \"to\"",
-        about: "Every `from` becomes `to`",
+        about: "Every `from` becomes `to`. Either may use a text input.path.",
     },
     Described {
         name: "truncate",
@@ -94,7 +98,7 @@ pub const CATALOG: [Described; 35] = [
         name: "split",
         group: "Text",
         usage: "split: \",\"",
-        about: "A text cut into a list",
+        about: "Cut text into a list. The separator may use a text input.path.",
     },
     Described {
         name: "url_encode",
@@ -142,7 +146,7 @@ pub const CATALOG: [Described; 35] = [
         name: "join",
         group: "List",
         usage: "join: \", \"",
-        about: "A list written as one text",
+        about: "Write a list as one text value. The separator may use a text input.path.",
     },
     Described {
         name: "reverse",
@@ -331,8 +335,12 @@ fn binary_arithmetic(name: &str) -> bool {
     matches!(name, "plus" | "minus" | "times" | "divided_by" | "modulo")
 }
 
+fn text_operands(name: &str) -> bool {
+    matches!(name, "replace" | "split" | "join")
+}
+
 fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
-    if (binary_arithmetic(name) || name == "if_equal")
+    if (binary_arithmetic(name) || name == "if_equal" || text_operands(name))
         && let Some(path) = text.trim().strip_prefix("input.")
         && path.len() <= 256
         && path.split('.').all(|part| {
@@ -342,10 +350,12 @@ fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
                     .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
         })
     {
-        return Some(if name == "if_equal" {
+        return Some(if binary_arithmetic(name) {
+            Argument::NumericInput(path.to_owned())
+        } else if name == "if_equal" {
             Argument::ScalarInput(path.to_owned())
         } else {
-            Argument::NumericInput(path.to_owned())
+            Argument::TextInput(path.to_owned())
         });
     }
     argument(text).map(Argument::Literal)
@@ -443,7 +453,7 @@ fn arithmetic(value: &Value, args: &[Value], name: &str) -> Option<Value> {
             "minus" => left.checked_sub(right),
             "times" => left.checked_mul(right),
             "modulo" => left.checked_rem_euclid(right),
-            "divided_by" if right == 0 => None,
+            "divided_by" if left.checked_rem(right).is_none() => None,
             "divided_by" if left.checked_rem(right) == Some(0) => left.checked_div(right),
             "divided_by" => return number(left as f64 / right as f64),
             _ => None,
@@ -706,6 +716,15 @@ pub fn apply_with(
     if calls.len() > MAX_CALLS || holds_secret(&value) {
         return None;
     }
+    let mut lookup_operand = |path: &str| {
+        if path
+            .split('.')
+            .any(crate::workspace_vars::looks_like_secret_key)
+        {
+            return None;
+        }
+        lookup(path)
+    };
     calls.iter().try_fold(value, |value, current| {
         if current.args.len() > MAX_ARGS {
             return None;
@@ -716,21 +735,24 @@ pub fn apply_with(
             .map(|argument| match argument {
                 Argument::Literal(value) => Some(value.clone()),
                 Argument::NumericInput(path) if binary_arithmetic(&current.name) => {
-                    let number = lookup(path)?;
+                    let number = lookup_operand(path)?;
                     float_of(&number)?;
                     Some(number)
                 }
                 Argument::ScalarInput(path) if current.name == "if_equal" => {
-                    if path
-                        .split('.')
-                        .any(crate::workspace_vars::looks_like_secret_key)
-                    {
-                        return None;
-                    }
-                    let value = lookup(path)?;
+                    let value = lookup_operand(path)?;
                     (!value.is_array() && !value.is_object()).then_some(value)
                 }
-                Argument::NumericInput(_) | Argument::ScalarInput(_) => None,
+                Argument::TextInput(path) if text_operands(&current.name) => {
+                    let value = lookup_operand(path)?;
+                    value
+                        .as_str()
+                        .is_some_and(|text| text.len() <= MAX_TEXT)
+                        .then_some(value)
+                }
+                Argument::NumericInput(_) | Argument::ScalarInput(_) | Argument::TextInput(_) => {
+                    None
+                }
             })
             .collect::<Option<Vec<_>>>()?;
         if args.iter().any(holds_secret) {
@@ -897,7 +919,6 @@ mod tests {
             assert!(apply_with(json!(3), &calls, |_| Some(value.clone())).is_none());
         }
         for token in [
-            "input.a | replace: input.b, '-'",
             "input.a | plus: vars.B",
             "input.a | plus: input.x()",
             "input.a | plus: input.",
@@ -909,6 +930,95 @@ mod tests {
         assert!(apply_with(json!(3), &zero, |_| Some(json!(0))).is_none());
         let (_, overflow) = split("input.a | plus: input.b").unwrap().unwrap();
         assert!(apply_with(json!(i64::MAX), &overflow, |_| Some(json!(1))).is_none());
+    }
+
+    #[test]
+    fn mapped_operands_reject_sensitive_paths_before_lookup() {
+        for token in [
+            "input.a | plus: input.auth.password",
+            "input.a | modulo: input.rows.0.API_KEY",
+            "input.a | split: input.auth.password",
+            "input.a | if_equal: input.auth.password, 'yes', 'no'",
+        ] {
+            let (_, calls) = split(token).unwrap().unwrap();
+            assert!(
+                apply_with(json!(7), &calls, |_| panic!(
+                    "must not read protected fields"
+                ))
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn text_operands_are_exact_bounded_strings_and_not_reinterpreted() {
+        let (_, calls) = split("input.a | replace: input.from, input.to")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            calls[0].args,
+            vec![
+                Argument::TextInput("from".into()),
+                Argument::TextInput("to".into()),
+            ]
+        );
+        let lookup = |path: &str| match path {
+            "from" => Some(json!("old")),
+            "to" => Some(json!("{{input.other}}")),
+            _ => None,
+        };
+        assert_eq!(
+            apply_with(json!("old old"), &calls, lookup),
+            Some(json!("{{input.other}} {{input.other}}"))
+        );
+        for invalid in [
+            json!(1),
+            Value::Null,
+            json!(true),
+            json!(["old"]),
+            json!("x".repeat(MAX_TEXT + 1)),
+            json!(format!("sk-{}", "example".repeat(4))),
+        ] {
+            assert!(
+                apply_with(json!("old"), &calls, |path| {
+                    if path == "to" {
+                        Some(invalid.clone())
+                    } else {
+                        lookup(path)
+                    }
+                })
+                .is_none()
+            );
+        }
+        assert!(apply(json!("old"), &calls).is_none());
+        let (_, separators) = split("input.a | split: input.sep | join: input.glue")
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            apply_with(json!("a/b/c"), &separators, |path| match path {
+                "sep" => Some(json!("/")),
+                "glue" => Some(json!(" & ")),
+                _ => None,
+            }),
+            Some(json!("a & b & c"))
+        );
+        let (_, sensitive) = split("input.a | replace: 'old', input.auth.password")
+            .unwrap()
+            .unwrap();
+        let refused = apply_with(json!("old"), &sensitive, |_| panic!("must not read"));
+        assert!(refused.is_none());
+        assert_eq!(
+            run(json!("input.from"), "replace: 'input.from', 'literal'"),
+            Some(json!("literal"))
+        );
+        for token in [
+            "input.a | replace: vars.b, 'x'",
+            "input.a | split: input.b()",
+            "input.a | join: input.b + 1",
+            "input.a | upper: input.b",
+        ] {
+            assert!(split(token).unwrap().is_err(), "{token}");
+        }
     }
 
     #[test]
@@ -1115,6 +1225,10 @@ mod tests {
         assert_eq!(run(json!(i64::MAX), "plus: 1"), None);
         assert_eq!(run(json!(i64::MAX), "times: 2"), None);
         assert_eq!(run(json!(i64::MIN), "abs"), None);
+        assert_eq!(run(json!(i64::MIN), "divided_by: -1"), None);
+        assert_eq!(run(json!(i64::MIN), "divided_by: 1"), Some(json!(i64::MIN)));
+        let (_, division) = split("input.a | divided_by: input.b").unwrap().unwrap();
+        assert!(apply_with(json!(i64::MIN), &division, |_| Some(json!(-1))).is_none());
         assert_eq!(run(json!(1e308), "times: 10"), None);
     }
 
