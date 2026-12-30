@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 232: map input data from the node inspector
+
+Run a saved workflow or pin an upstream output, then open the node that needs the data. Find a field in **Input → Schema** or **Input → Table** and drag its reference into a supported parameter. You can also focus the parameter and click the field. **JSON** shows the available previews. Protected values are masked. References such as `{{$node.source.items.0.sku}}` read the saved workflow's actual node output on each Canvas or workflow Chat run.
+
 ## Phase 230: schedule with compound durations and calendar phrases
 
 Type `every 1h30m` or `every 2 hours` for a repeating interval, `in 90 minutes` for a single occurrence, or `every monday and wednesday at 9am` for a wall-clock recurrence. The schedule can also be an ISO timestamp. The Canvas and workflow routines use the same parser. Wall-clock recurrence uses the existing cron and daylight saving rules in the schedule's chosen zone. Saving an equivalent one-shot alias keeps its existing deadline. A one-shot that already ran stays completed.

@@ -265,33 +265,47 @@ impl SqliteStore {
             .unwrap_or_default();
         let scoped = self.enrich_expression_input(workflow_id, run_id, &input);
         let vars = self.variable_map(&workspace_id)?;
+        let sensitive_values: Vec<&str> = vars
+            .iter()
+            .filter(|(key, value)| {
+                !value.is_empty() && (looks_like_secret_key(key) || looks_like_secret_value(value))
+            })
+            .map(|(_, value)| value.as_str())
+            .collect();
         let upstream_ids = upstream_node_ids(&workflow, node_id);
         let mut upstream_nodes = Vec::new();
         for upstream_id in upstream_ids {
             let Some(node) = workflow.node(&upstream_id) else {
                 continue;
             };
+            if !catalog_segment(&node.id, &sensitive_values) {
+                continue;
+            }
             let (source, payload) = node_payload(self, &workflow, run.as_ref(), &upstream_id);
             upstream_nodes.push(UpstreamNodeFields {
                 id: node.id.clone(),
                 label: node.id.clone(),
                 kind: format!("{:?}", node.kind).to_ascii_lowercase(),
                 source,
-                fields: flatten_fields(&payload, Some(&node.id)),
+                fields: flatten_fields(&payload, &node.id, &sensitive_values),
             });
         }
         let mut workspace_variables = Vec::new();
-        for (key, value) in vars {
-            let secret = looks_like_secret_key(&key) || looks_like_secret_value(&value);
+        for (key, value) in &vars {
+            if !catalog_segment(key, &sensitive_values) {
+                continue;
+            }
+            let secret =
+                looks_like_secret_key(key) || catalog_secret_text(value, &sensitive_values);
             workspace_variables.push(VariableToken {
                 token: format!("{{{{vars.{key}}}}}"),
                 preview: if secret {
                     MASK.into()
                 } else {
-                    clip_preview(&value)
+                    clip_preview(value)
                 },
                 secret,
-                key,
+                key: key.clone(),
             });
         }
         let trigger_source = if input.is_empty() { &scoped } else { &input };
@@ -301,8 +315,8 @@ impl SqliteStore {
             workspace_id,
             upstream_nodes,
             workspace_variables,
-            trigger: flatten_prefixed(trigger_source, "trigger"),
-            input: flatten_prefixed(trigger_source, "input"),
+            trigger: flatten_prefixed(trigger_source, "trigger", &sensitive_values),
+            input: flatten_prefixed(trigger_source, "input", &sensitive_values),
         })
     }
 
@@ -409,7 +423,9 @@ fn upstream_node_ids(workflow: &Workflow, node_id: &str) -> Vec<String> {
     found
 }
 
-fn flatten_prefixed(payload: &Payload, prefix: &str) -> Vec<FieldToken> {
+const MAX_CATALOG_FIELDS: usize = 256;
+
+fn flatten_prefixed(payload: &Payload, prefix: &str, sensitive_values: &[&str]) -> Vec<FieldToken> {
     let mut fields = Vec::new();
     if payload.is_empty() {
         fields.push(FieldToken {
@@ -420,61 +436,143 @@ fn flatten_prefixed(payload: &Payload, prefix: &str) -> Vec<FieldToken> {
         return fields;
     }
     for (key, value) in payload {
-        push_field(&mut fields, &format!("{prefix}.{key}"), value);
+        if fields.len() >= MAX_CATALOG_FIELDS {
+            break;
+        }
+        if catalog_segment(key, sensitive_values) {
+            push_field(
+                &mut fields,
+                &format!("{prefix}.{key}"),
+                value,
+                sensitive_values,
+                0,
+            );
+        }
     }
     fields
 }
 
-fn flatten_fields(payload: &Payload, node_id: Option<&str>) -> Vec<FieldToken> {
-    let mut fields = Vec::new();
-    if let Some(node_id) = node_id {
-        fields.push(FieldToken {
-            path: format!("{node_id}.output"),
-            token: format!("{{{{$node.{node_id}}}}}"),
-            preview: preview_value(&Value::Object(payload.clone())),
-        });
-    }
+fn flatten_fields(payload: &Payload, node_id: &str, sensitive_values: &[&str]) -> Vec<FieldToken> {
+    let mut fields = vec![FieldToken {
+        path: format!("{node_id}.output"),
+        token: format!("{{{{$node.{node_id}}}}}"),
+        preview: preview_value("", &Value::Object(payload.clone()), sensitive_values),
+    }];
     for (key, value) in payload {
-        let path = match node_id {
-            Some(node_id) => format!("{node_id}.{key}"),
-            None => key.clone(),
-        };
-        push_field(&mut fields, &path, value);
-        if node_id.is_some() {
+        if fields.len() >= MAX_CATALOG_FIELDS {
+            break;
+        }
+        if catalog_segment(key, sensitive_values) {
+            let path = format!("{node_id}.{key}");
+            push_field(
+                &mut fields,
+                &format!("$node.{path}"),
+                value,
+                sensitive_values,
+                0,
+            );
+            push_field(&mut fields, &path, value, sensitive_values, 0);
+            if fields.len() >= MAX_CATALOG_FIELDS {
+                break;
+            }
             fields.push(FieldToken {
-                path: format!("$node.{path}"),
-                token: format!("{{{{$node.{path}}}}}"),
-                preview: preview_value(value),
+                path: format!("input.{key}"),
+                token: format!("{{{{input.{key}}}}}"),
+                preview: preview_value(key, value, sensitive_values),
             });
         }
-        fields.push(FieldToken {
-            path: format!("input.{key}"),
-            token: format!("{{{{input.{key}}}}}"),
-            preview: preview_value(value),
-        });
     }
     fields
 }
 
-fn push_field(fields: &mut Vec<FieldToken>, path: &str, value: &Value) {
+fn push_field(
+    fields: &mut Vec<FieldToken>,
+    path: &str,
+    value: &Value,
+    sensitive_values: &[&str],
+    depth: usize,
+) {
+    if fields.len() >= MAX_CATALOG_FIELDS || path.len() > 256 || depth > 6 {
+        return;
+    }
     fields.push(FieldToken {
         path: path.to_owned(),
         token: format!("{{{{{path}}}}}"),
-        preview: preview_value(value),
+        preview: preview_value(path, value, sensitive_values),
     });
-    if let Some(object) = value.as_object() {
-        for (key, child) in object {
-            push_field(fields, &format!("{path}.{key}"), child);
+    match value {
+        Value::Object(object) => {
+            for (key, child) in object {
+                if fields.len() >= MAX_CATALOG_FIELDS {
+                    break;
+                }
+                if catalog_segment(key, sensitive_values) {
+                    push_field(
+                        fields,
+                        &format!("{path}.{key}"),
+                        child,
+                        sensitive_values,
+                        depth + 1,
+                    );
+                }
+            }
         }
+        Value::Array(items) => {
+            for (index, child) in items.iter().take(16).enumerate() {
+                push_field(
+                    fields,
+                    &format!("{path}.{index}"),
+                    child,
+                    sensitive_values,
+                    depth + 1,
+                );
+            }
+        }
+        _ => {}
     }
 }
 
-fn preview_value(value: &Value) -> String {
-    let text = stringify_value(value);
-    if looks_like_secret_value(&text) {
+fn catalog_secret_text(text: &str, sensitive_values: &[&str]) -> bool {
+    looks_like_secret_value(text) || sensitive_values.iter().any(|value| text.contains(*value))
+}
+
+fn catalog_segment(key: &str, sensitive_values: &[&str]) -> bool {
+    !key.is_empty()
+        && key.len() <= 64
+        && key.trim() == key
+        && !key.contains(['.', '{', '}', '|'])
+        && !key.chars().any(char::is_control)
+        && !catalog_secret_text(key, sensitive_values)
+}
+
+fn sensitive_catalog_name(name: &str) -> bool {
+    looks_like_secret_key(name)
+        || name.eq_ignore_ascii_case("credentials")
+        || name.eq_ignore_ascii_case("credential")
+}
+
+fn catalog_has_hidden_data(value: &Value, sensitive_values: &[&str]) -> bool {
+    match value {
+        Value::String(text) => catalog_secret_text(text, sensitive_values),
+        Value::Object(fields) => fields.iter().any(|(key, value)| {
+            sensitive_catalog_name(key)
+                || catalog_secret_text(key, sensitive_values)
+                || catalog_has_hidden_data(value, sensitive_values)
+        }),
+        Value::Array(items) => items
+            .iter()
+            .any(|item| catalog_has_hidden_data(item, sensitive_values)),
+        _ => false,
+    }
+}
+
+fn preview_value(path: &str, value: &Value, sensitive_values: &[&str]) -> String {
+    if path.split('.').any(sensitive_catalog_name)
+        || catalog_has_hidden_data(value, sensitive_values)
+    {
         MASK.into()
     } else {
-        clip_preview(&text)
+        clip_preview(&stringify_value(value))
     }
 }
 
@@ -601,7 +699,7 @@ mod tests {
             ("customer".into(), Value::String("Alice".into())),
             ("credential".into(), Value::String(secret.clone())),
         ]);
-        let fields = flatten_fields(&payload, Some("source"));
+        let fields = flatten_fields(&payload, "source", &[]);
         let preview = |token: &str| {
             fields
                 .iter()
@@ -615,5 +713,38 @@ mod tests {
         assert_eq!(preview("{{input.credential}}"), MASK);
         assert_eq!(preview("{{$node.source.customer}}"), "Alice");
         assert!(fields.iter().all(|field| !field.preview.contains(&secret)));
+    }
+
+    #[test]
+    fn catalog_matches_exact_nested_paths_and_bounds_safe_previews() {
+        let private = "internal value for the catalog test";
+        let payload = serde_json::from_value(serde_json::json!({
+            "items": (0..20).map(|index| serde_json::json!({"sku": index})).collect::<Vec<_>>(),
+            "literal.dot": "must not be offered as a nested field",
+            "nome do cliente": "Ada",
+            "protected": {"password": "ordinary text", "note": private},
+            "large": "é".repeat(300),
+        }))
+        .unwrap();
+        let fields = flatten_fields(&payload, "source", &[private]);
+        let preview = |token: &str| {
+            fields
+                .iter()
+                .find(|field| field.token == token)
+                .map(|field| field.preview.as_str())
+        };
+        assert_eq!(preview("{{$node.source.items.0.sku}}"), Some("0"));
+        assert_eq!(preview("{{$node.source.items.15.sku}}"), Some("15"));
+        assert_eq!(preview("{{$node.source.items.16.sku}}"), None);
+        assert_eq!(preview("{{$node.source.literal.dot}}"), None);
+        assert_eq!(preview("{{$node.source.nome do cliente}}"), Some("Ada"));
+        assert_eq!(preview("{{$node.source.protected}}"), Some(MASK));
+        assert_eq!(preview("{{$node.source.protected.password}}"), Some(MASK));
+        assert_eq!(preview("{{$node.source.protected.note}}"), Some(MASK));
+        assert_eq!(
+            preview("{{$node.source.large}}").unwrap().chars().count(),
+            160
+        );
+        assert!(fields.len() <= MAX_CATALOG_FIELDS);
     }
 }

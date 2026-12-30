@@ -656,12 +656,6 @@ body.logs-open #canvas-logs-panel {
 /* The status line is the one place errors are shown: the node editor leaves it in sight. */
 .inspector.node-editor-modal { padding-bottom: 28px; }
 
-#node-editor-input-fields {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
 .node-editor-backbar {
   grid-column: 1 / -1;
   display: flex;
@@ -716,7 +710,29 @@ body.logs-open #canvas-logs-panel {
   padding: 4px 8px;
   background: #f9fafb;
   font-size: .75rem;
-  cursor: pointer;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+button.expression-pill { cursor: grab; }
+
+.input-catalog-table {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.input-catalog-table :is(th, td) {
+  padding: 5px 3px;
+  border-bottom: 1px solid var(--n8n-border);
+  overflow-wrap: anywhere;
+}
+
+#node-editor-input-fields pre {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 #node-editor-execute-step {

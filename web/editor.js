@@ -478,6 +478,7 @@ generator = workflowGenerate({
 nodePalette()
 n8nShell({
   request,
+  getMapper: () => mapper,
   getWorkflow: () => state.doc,
   getSelected: () => selectedNode(),
   getWorkspaceId: () => live?.currentWorkspace()?.id ?? 'default',
@@ -502,6 +503,8 @@ mapper = expressionPicker({
   getWorkflow: () => state.doc,
   getSelected: () => selectedNode(),
   getWorkspaceId: () => live?.currentWorkspace()?.id ?? 'default',
+  getDataVersion: () => [state.revision, state.run, state.runView?.state,
+    state.runView?.steps?.filter(step => step.state === 'succeeded').length],
   message,
 })
 mapper.attach()
