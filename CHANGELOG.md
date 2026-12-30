@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 236 — One-time local Wait webhook
+
+An authenticated operator can provision a callback for a signal wait in Canvas or workflow Chat. The server stores a credential verifier and consumes the grant in the same transaction that resumes the wait.
+
 ## Unreleased — `consolidate/v0.1-editor`
 
 Workflows use schema-32 (28 Studio node kinds); documents written for an

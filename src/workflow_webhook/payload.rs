@@ -99,14 +99,18 @@ fn value(raw: &str, token: &str, depth: u8) -> Result<Value> {
     }
 }
 
+pub(super) fn event(body: &[u8], token: &str) -> Result<Map<String, Value>> {
+    if body.len() > MAX_BODY_BYTES {
+        return Err(Error::Invalid("webhook body exceeds 60 KiB".into()));
+    }
+    object(std::str::from_utf8(body).map_err(|_| invalid())?, token, 0)
+}
+
 pub(super) fn prepare(endpoint: &str, token: &str, key: &str, body: &[u8]) -> Result<Delivery> {
     if !valid_id(key) || key.contains(token) {
         return Err(Error::Invalid("invalid webhook idempotency key".into()));
     }
-    if body.len() > MAX_BODY_BYTES {
-        return Err(Error::Invalid("webhook body exceeds 60 KiB".into()));
-    }
-    let event = object(std::str::from_utf8(body).map_err(|_| invalid())?, token, 0)?;
+    let event = event(body, token)?;
     let input = [
         (
             "trigger".into(),

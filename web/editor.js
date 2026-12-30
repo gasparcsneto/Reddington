@@ -43,6 +43,7 @@ import { mediaStudio } from './media-studio.js'
 import { workspaceFiles } from './workspace-files.js'
 import { outputSchemaStudio } from './output-schema.js'
 import { triggerRuntime } from './trigger-runtime.js'
+import { waitWebhookButton } from './wait-webhook.js'
 import { notifyStudio } from './notify-studio.js'
 import { notificationsFeed } from './notifications-feed.js'
 import { runDiff } from './run-diff.js'
@@ -3577,6 +3578,12 @@ function renderWaits(steps) {
         }
       })
       item.append(' ', offer)
+      if (step.wake_ms == null) {
+        const workspace = live?.currentWorkspace()?.id ?? live?.workspaceId?.() ?? 'default'
+        item.append(waitWebhookButton({ request, runId: run, workspaceId: workspace, knownNode: step.node_id,
+          isCurrent: () => state.runView?.id === run &&
+            (live?.currentWorkspace()?.id ?? live?.workspaceId?.() ?? 'default') === workspace }))
+      }
     }
     list.append(item)
   }

@@ -1488,6 +1488,15 @@ fn app(
             }),
         )
         .route(
+            "/wait-webhook.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/wait-webhook.js"),
+                )
+            }),
+        )
+        .route(
             "/run-annotations.js",
             get(|| async {
                 (

@@ -95,6 +95,7 @@ jobs:
           node --input-type=module --check < web/chat-kept.js
           node --input-type=module --check < web/chat-persona.js
           node --input-type=module --check < web/run-annotations.js
+          node --input-type=module --check < web/wait-webhook.js
           node --input-type=module --check < web/dispatch-receipts.js
           node --input-type=module --check < web/chat-snippets.js
           node --input-type=module --check < web/credential-profiles.js
@@ -430,6 +431,7 @@ jobs:
           python3 tests/studio_phase233_sql_merge_smoke.py --browser
           python3 tests/studio_phase234_run_metadata_smoke.py --browser
           python3 tests/studio_phase235_calendar_cron_smoke.py --browser
+          python3 tests/studio_phase236_wait_webhook_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
           python3 tests/studio_phase199_workflow_favorites_smoke.py --browser

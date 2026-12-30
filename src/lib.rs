@@ -143,6 +143,7 @@ pub mod workflow_tests;
 pub mod workflow_transform;
 pub mod workflow_versions;
 mod workflow_wait;
+pub mod workflow_wait_webhook;
 pub mod workflow_web_extract;
 pub mod workflow_webhook;
 pub mod workflow_zone;
