@@ -64,6 +64,7 @@ mod workflow_cache_api;
 mod workflow_code_api;
 mod workflow_compare_api;
 mod workflow_data_table_api;
+mod workflow_drafts_api;
 mod workflow_generate_api;
 mod workflow_guardrail_api;
 mod workflow_human_input_api;
@@ -1488,6 +1489,15 @@ fn app(
             }),
         )
         .route(
+            "/workflow-drafts.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/workflow-drafts.js"),
+                )
+            }),
+        )
+        .route(
             "/wait-webhook.js",
             get(|| async {
                 (
@@ -1795,6 +1805,7 @@ fn app(
         .merge(openapi_api::routes())
         .merge(workflow_generate_api::routes())
         .merge(workflow_human_input_api::routes())
+        .merge(workflow_drafts_api::routes())
         .merge(workflow_wait_api::routes())
         .merge(runs_replay_api::routes())
         .merge(workflow_code_api::routes())

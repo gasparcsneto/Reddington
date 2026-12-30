@@ -112,6 +112,7 @@ pub mod workflow_conditions;
 pub mod workflow_crew;
 pub mod workflow_data_table;
 pub mod workflow_disabled;
+pub mod workflow_drafts;
 pub mod workflow_generate;
 pub mod workflow_groups;
 pub mod workflow_guardrail;

@@ -439,6 +439,20 @@ impl Identity {
         })
     }
 
+    pub(crate) fn with_live_editor<T>(
+        &self,
+        access: &Access,
+        operation: impl FnOnce(&str) -> StoreResult<T>,
+    ) -> StoreResult<T> {
+        self.with_live_session(access, |session| {
+            let principal = &session.principal;
+            if !matches!(principal.role, Role::Operator | Role::Editor) {
+                return Err(Error::Forbidden);
+            }
+            operation(&principal.id)
+        })
+    }
+
     pub fn with_live_skill_access<T>(
         &self,
         access: &Access,

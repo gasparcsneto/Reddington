@@ -6,7 +6,7 @@ use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{Extensions, HeaderMap, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post};
+use axum::routing::{delete, get, patch, post};
 use axum::{Extension, Json, Router};
 use reddington::answer_stream::Changed;
 use reddington::model::Error;
@@ -25,6 +25,7 @@ use reddington::webhook_files::{
 use reddington::webhook_listen::{Listeners, Listening, Received};
 use reddington::webhook_options::{WebhookAuth, WebhookOptions};
 use reddington::webhook_response::{Reply, ResponseMode, file_headers, reply_from};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -39,8 +40,16 @@ pub fn management_routes() -> Router<Store> {
     Router::new()
         .route("/api/triggers", get(list_triggers).post(register_or_sync))
         .route(
+            "/api/triggers/tests",
+            post(prepare_paused_trigger).layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
             "/api/triggers/sync",
             post(sync_triggers).layer(DefaultBodyLimit::max(256 * 1024)),
+        )
+        .route(
+            "/api/triggers/publications/{id}",
+            delete(unpublish_triggers).layer(DefaultBodyLimit::max(1024)),
         )
         .route(
             "/api/triggers/tick",
@@ -202,6 +211,7 @@ async fn sync_from_value(
                     workspace_id: None,
                     workflow_id: Some(workflow.id.clone()),
                     workflow: Some(workflow),
+                    publication_revision: None,
                 }
             })
         })
@@ -212,6 +222,18 @@ async fn sync_from_value(
         .or(query_workspace_optional(query.as_deref()).map_err(crate::ApiError::from)?)
         .unwrap_or_else(|| "default".into());
     let items = db(store, move |store| {
+        if let Some(revision) = request.publication_revision {
+            let workflow = request
+                .workflow_id
+                .as_deref()
+                .ok_or_else(|| Error::Invalid("publication requires a workflow id".into()))?;
+            if request.workflow.is_some() {
+                return Err(Error::Invalid(
+                    "publish a saved revision without an inline workflow".into(),
+                ));
+            }
+            return store.publish_trigger_revision(&workspace_id, workflow, revision, now_ms());
+        }
         let workflow = if let Some(workflow) = request.workflow {
             workflow
         } else if let Some(workflow_id) = request.workflow_id {
@@ -225,6 +247,58 @@ async fn sync_from_value(
     })
     .await?;
     Ok(Json(json!({ "triggers": items })))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TestTriggerRegistration {
+    workflow_id: String,
+    node_id: String,
+}
+
+async fn prepare_paused_trigger(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
+    Json(request): Json<TestTriggerRegistration>,
+) -> ApiResult<Json<TriggerRegistration>> {
+    operator(&access, &identity)?;
+    let workspace = crate::studio_live_api::query_workspace(query.as_deref())?;
+    Ok(Json(
+        db(store, move |store| {
+            store.ensure_test_trigger_registration(
+                &workspace,
+                &request.workflow_id,
+                &request.node_id,
+                now_ms(),
+            )
+        })
+        .await?,
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TriggerUnpublish {
+    publication_revision: i64,
+}
+
+async fn unpublish_triggers(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
+    Path(id): Path<String>,
+    Json(request): Json<TriggerUnpublish>,
+) -> ApiResult<StatusCode> {
+    operator(&access, &identity)?;
+    let workspace = crate::studio_live_api::query_workspace(query.as_deref())?;
+    db(store, move |store| {
+        store.unpublish_trigger_revision(&workspace, &id, request.publication_revision, now_ms())
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn patch_trigger(
@@ -1296,10 +1370,15 @@ async fn submit_prepared(
     let source = prepared.registration.trigger_type.clone();
     let live = prepared.live;
     let workflow_id = prepared.workflow_id.clone();
+    let registration = prepared.registration.clone();
     let input = prepared.input.clone();
     let held = prepared.held_files.clone();
     let run_id = db(store, move |store| {
-        let run_id = store.submit_trigger_run(&workflow_id, input, &source, live, started)?;
+        let run_id = if registration.publication_revision.is_some() {
+            store.submit_published_trigger(&registration, input, live, started)?
+        } else {
+            store.submit_trigger_run(&workflow_id, input, &source, live, started)?
+        };
         // The run has the files it was queued with: their receipts go, in
         // the call that queued it. Should that fail, recovery finds the
         // run naming them and lets them be.

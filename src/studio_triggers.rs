@@ -71,6 +71,20 @@ CREATE INDEX IF NOT EXISTS trigger_events_workspace
 PRAGMA user_version=42;
 ";
 
+pub(crate) fn migrate_publication_pins(tx: &rusqlite::Transaction<'_>) -> Result<()> {
+    let exists: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('trigger_registrations') WHERE name='publication_revision')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        tx.execute_batch(
+            "ALTER TABLE trigger_registrations ADD COLUMN publication_revision INTEGER;",
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TriggerRegistration {
     pub id: String,
@@ -90,6 +104,8 @@ pub struct TriggerRegistration {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub last_triggered_at: Option<i64>,
     pub trigger_count: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub publication_revision: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub next_run_at: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -143,6 +159,8 @@ pub struct TriggerSyncRequest {
     pub workflow_id: Option<String>,
     #[serde(default)]
     pub workflow: Option<Workflow>,
+    #[serde(default)]
+    pub publication_revision: Option<i64>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -495,10 +513,11 @@ fn registration_from_row(row: &Row<'_>) -> rusqlite::Result<TriggerRegistration>
         recent_event_count: 0,
         created_at: row.get(15)?,
         updated_at: row.get(16)?,
+        publication_revision: row.get(17)?,
     })
 }
 
-const REGISTRATION_COLUMNS: &str = "id,workspace_id,workflow_id,workflow_name,node_id,trigger_type,webhook_path,http_method,auth_env_var,schedule_expr,enabled,last_triggered_at,trigger_count,workflow_json,next_run_at,created_at,updated_at";
+const REGISTRATION_COLUMNS: &str = "id,workspace_id,workflow_id,workflow_name,node_id,trigger_type,webhook_path,http_method,auth_env_var,schedule_expr,enabled,last_triggered_at,trigger_count,workflow_json,next_run_at,created_at,updated_at,publication_revision";
 
 fn event_from_row(row: &Row<'_>) -> rusqlite::Result<TriggerEvent> {
     Ok(TriggerEvent {
@@ -910,6 +929,161 @@ impl SqliteStore {
         Ok(registered)
     }
 
+    pub fn ensure_test_trigger_registration(
+        &mut self,
+        workspace: &str,
+        workflow_id: &str,
+        node_id: &str,
+        now: i64,
+    ) -> Result<TriggerRegistration> {
+        let workspace = resolve_workspace_id(Some(workspace))?;
+        self.require_workspace(&workspace)?;
+        let tx = self.write()?;
+        if Self::read_workflow_workspace_id(&tx, workflow_id)? != workspace {
+            return Err(Error::NotFound);
+        }
+        let existing: Option<String> = tx.query_row(
+            "SELECT id FROM trigger_registrations WHERE workspace_id=?1 AND workflow_id=?2 AND node_id=?3",
+            params![workspace, workflow_id, node_id],
+            |row| row.get(0),
+        ).optional()?;
+        if let Some(id) = existing {
+            return Self::read_trigger_registration(&tx, &id);
+        }
+        let saved = crate::sqlite::revision(&tx, workflow_id, None)?.workflow;
+        let node = saved
+            .node(node_id)
+            .filter(|node| node.kind == crate::model::NodeKind::Trigger)
+            .ok_or(Error::NotFound)?;
+        let binding = node.trigger.clone().unwrap_or_default();
+        binding.validate()?;
+        let (id, created) = Self::upsert_trigger_in(
+            &tx,
+            &workspace,
+            &saved,
+            node_id,
+            binding.trigger_type.as_str(),
+            binding.path.as_deref(),
+            binding.method.as_deref(),
+            binding.secret_env.as_deref(),
+            binding.schedule.as_deref(),
+            false,
+            &workflow_json(&saved)?,
+            None,
+            now,
+        )?;
+        tx.commit()?;
+        let registration = self.trigger_registration(&id)?;
+        if created {
+            self.audit_trigger_registration(&registration, now);
+        }
+        Ok(registration)
+    }
+
+    pub fn publish_trigger_revision(
+        &mut self,
+        workspace: &str,
+        workflow_id: &str,
+        requested: i64,
+        now: i64,
+    ) -> Result<Vec<TriggerRegistration>> {
+        let workspace = resolve_workspace_id(Some(workspace))?;
+        self.require_workspace(&workspace)?;
+        let tx = self.write()?;
+        let selected = crate::sqlite::revision(&tx, workflow_id, None)?;
+        if selected.revision != requested {
+            return Err(Error::Conflict(
+                "workflow revision changed before publication".into(),
+            ));
+        }
+        if Self::read_workflow_workspace_id(&tx, workflow_id)? != workspace {
+            return Err(Error::NotFound);
+        }
+        let workflow = selected.workflow;
+        workflow.validate_manual()?;
+        if crate::permission::workflow_blocks_execution(&workflow) {
+            return Err(Error::Invalid(
+                "a plan-only workflow cannot publish triggers".into(),
+            ));
+        }
+        let snapshot = workflow_json(&workflow)?;
+        let nodes: Vec<_> = workflow
+            .nodes
+            .iter()
+            .filter(|node| node.kind == crate::model::NodeKind::Trigger)
+            .collect();
+        let ids: Vec<_> = nodes.iter().map(|node| node.id.as_str()).collect();
+        tx.execute(
+            "UPDATE trigger_registrations SET enabled=0,webhook_path=NULL,next_run_at=NULL,updated_at=MAX(updated_at,?3)
+             WHERE workspace_id=?1 AND workflow_id=?2
+               AND node_id NOT IN (SELECT value FROM json_each(?4))",
+            params![workspace, workflow_id, now, crate::sqlite::encode(&ids)?],
+        )?;
+        let mut written = Vec::with_capacity(nodes.len());
+        for node in nodes {
+            let binding = node.trigger.clone().unwrap_or_default();
+            binding.validate()?;
+            let registered = Self::upsert_trigger_in(
+                &tx,
+                &workspace,
+                &workflow,
+                &node.id,
+                binding.trigger_type.as_str(),
+                binding.path.as_deref(),
+                binding.method.as_deref(),
+                binding.secret_env.as_deref(),
+                binding.schedule.as_deref(),
+                true,
+                &snapshot,
+                Some(requested),
+                now,
+            )?;
+            written.push(registered);
+        }
+        tx.commit()?;
+        let mut registrations = Vec::with_capacity(written.len());
+        for (id, created) in written {
+            let registration = self.trigger_registration(&id)?;
+            if created {
+                self.audit_trigger_registration(&registration, now);
+            }
+            registrations.push(registration);
+        }
+        Ok(registrations)
+    }
+
+    pub fn unpublish_trigger_revision(
+        &mut self,
+        workspace: &str,
+        workflow: &str,
+        expected: i64,
+        now: i64,
+    ) -> Result<()> {
+        let workspace = resolve_workspace_id(Some(workspace))?;
+        let tx = self.write()?;
+        if Self::read_workflow_workspace_id(&tx, workflow)? != workspace {
+            return Err(Error::NotFound);
+        }
+        let current: Option<i64> = tx.query_row(
+            "SELECT MAX(publication_revision) FROM trigger_registrations
+             WHERE workspace_id=?1 AND workflow_id=?2 AND enabled=1",
+            params![workspace, workflow],
+            |row| row.get(0),
+        )?;
+        if current != Some(expected) {
+            return Err(Error::Conflict(
+                "trigger publication changed before it was paused".into(),
+            ));
+        }
+        tx.execute(
+            "UPDATE trigger_registrations SET enabled=0,next_run_at=NULL,updated_at=MAX(updated_at,?3)
+             WHERE workspace_id=?1 AND workflow_id=?2 AND publication_revision=?4",
+            params![workspace, workflow, now, expected],
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn register_trigger(
         &mut self,
         request: TriggerRegisterRequest,
@@ -964,6 +1138,75 @@ impl SqliteStore {
         snapshot: &str,
         now: i64,
     ) -> Result<TriggerRegistration> {
+        let tx = self.write()?;
+        let pinned: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM trigger_registrations
+             WHERE workspace_id=?1 AND workflow_id=?2 AND publication_revision IS NOT NULL)",
+            params![workspace_id, workflow.id],
+            |row| row.get(0),
+        )?;
+        if pinned {
+            return Err(Error::Conflict(
+                "publish a saved revision to update these triggers".into(),
+            ));
+        }
+        let (id, created) = Self::upsert_trigger_in(
+            &tx,
+            workspace_id,
+            workflow,
+            node_id,
+            trigger_type,
+            webhook_path,
+            http_method,
+            auth_env_var,
+            schedule_expr,
+            enabled,
+            snapshot,
+            None,
+            now,
+        )?;
+        tx.commit()?;
+        let registration = self.trigger_registration(&id)?;
+        if created {
+            self.audit_trigger_registration(&registration, now);
+        }
+        Ok(registration)
+    }
+
+    fn audit_trigger_registration(&mut self, registration: &TriggerRegistration, now: i64) {
+        self.try_record_audit(
+            crate::studio_audit::AuditDraft {
+                workspace_id: &registration.workspace_id,
+                entity_type: "trigger",
+                entity_id: &registration.id,
+                entity_name: &registration.workflow_name,
+                action: "create",
+                summary: "Registered workflow trigger",
+                metadata: serde_json::json!({
+                    "trigger_type": registration.trigger_type,
+                    "enabled": registration.enabled,
+                }),
+            },
+            now,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn upsert_trigger_in(
+        tx: &rusqlite::Transaction<'_>,
+        workspace_id: &str,
+        workflow: &Workflow,
+        node_id: &str,
+        trigger_type: &str,
+        webhook_path: Option<&str>,
+        http_method: Option<&str>,
+        auth_env_var: Option<&str>,
+        schedule_expr: Option<&str>,
+        enabled: bool,
+        snapshot: &str,
+        publication_revision: Option<i64>,
+        now: i64,
+    ) -> Result<(String, bool)> {
         if !matches!(trigger_type, "webhook" | "schedule" | "manual") {
             return Err(Error::Invalid("invalid trigger type".into()));
         }
@@ -999,9 +1242,7 @@ impl SqliteStore {
             None
         };
         if let Some(path) = &path {
-            let conflict: Option<String> = self
-                .connection
-                .query_row(
+            let conflict: Option<String> = tx.query_row(
                     "SELECT id FROM trigger_registrations
                      WHERE webhook_path=?1 AND NOT (workspace_id=?2 AND workflow_id=?3 AND node_id=?4)",
                     params![path, workspace_id, workflow.id, node_id],
@@ -1012,7 +1253,6 @@ impl SqliteStore {
                 return Err(Error::Conflict("webhook path is already registered".into()));
             }
         }
-        let tx = self.write()?;
         let next_run = match (&schedule, enabled) {
             // A one-shot time that is behind has nothing ahead. If it is
             // still waiting to fire (the server was down at its time), the
@@ -1046,20 +1286,25 @@ impl SqliteStore {
             },
             _ => None,
         };
-        let existing: Option<String> = tx
+        let existing: Option<(String, Option<i64>)> = tx
             .query_row(
-                "SELECT id FROM trigger_registrations
+                "SELECT id,publication_revision FROM trigger_registrations
                  WHERE workspace_id=?1 AND workflow_id=?2 AND node_id=?3",
                 params![workspace_id, workflow.id, node_id],
-                |row| row.get(0),
+                |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()?;
-        if let Some(id) = existing {
+        if let Some((id, pinned)) = existing {
+            if pinned.is_some() && publication_revision.is_none() {
+                return Err(Error::Conflict(
+                    "publish a saved revision to update this trigger".into(),
+                ));
+            }
             tx.execute(
                 "UPDATE trigger_registrations SET
                     workflow_name=?2, trigger_type=?3, webhook_path=?4, http_method=?5,
                     auth_env_var=?6, schedule_expr=?7, enabled=?8, workflow_json=?9,
-                    next_run_at=?10, updated_at=?11
+                    next_run_at=?10, updated_at=?11, publication_revision=?12
                  WHERE id=?1",
                 params![
                     id,
@@ -1072,19 +1317,19 @@ impl SqliteStore {
                     i64::from(enabled),
                     snapshot,
                     next_run,
-                    now
+                    now,
+                    publication_revision
                 ],
             )?;
-            tx.commit()?;
-            return self.trigger_registration(&id);
+            return Ok((id, false));
         }
         let id = new_id("trg", now);
         tx.execute(
             "INSERT INTO trigger_registrations(
                 id,workspace_id,workflow_id,workflow_name,node_id,trigger_type,webhook_path,
                 http_method,auth_env_var,schedule_expr,enabled,last_triggered_at,trigger_count,
-                workflow_json,next_run_at,created_at,updated_at
-             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,NULL,0,?12,?13,?14,?14)",
+                workflow_json,next_run_at,created_at,updated_at,publication_revision
+             ) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,NULL,0,?12,?13,?14,?14,?15)",
             params![
                 id,
                 workspace_id,
@@ -1099,27 +1344,11 @@ impl SqliteStore {
                 i64::from(enabled),
                 snapshot,
                 next_run,
-                now
+                now,
+                publication_revision
             ],
         )?;
-        tx.commit()?;
-        let registration = self.trigger_registration(&id)?;
-        self.try_record_audit(
-            crate::studio_audit::AuditDraft {
-                workspace_id: &registration.workspace_id,
-                entity_type: "trigger",
-                entity_id: &registration.id,
-                entity_name: &registration.workflow_name,
-                action: "create",
-                summary: "Registered workflow trigger",
-                metadata: serde_json::json!({
-                    "trigger_type": registration.trigger_type,
-                    "enabled": registration.enabled,
-                }),
-            },
-            now,
-        );
-        Ok(registration)
+        Ok((id, true))
     }
 
     pub fn patch_trigger(
@@ -1132,6 +1361,16 @@ impl SqliteStore {
         // must be read after acquiring SQLite's write reservation.
         let tx = self.write()?;
         let current = Self::read_trigger_registration(&tx, id)?;
+        if current.publication_revision.is_some()
+            && (patch.webhook_path.is_some()
+                || patch.http_method.is_some()
+                || patch.auth_env_var.is_some()
+                || patch.schedule_expr.is_some())
+        {
+            return Err(Error::Conflict(
+                "publish the edited workflow revision to update this trigger".into(),
+            ));
+        }
         let enabled = patch.enabled.unwrap_or(current.enabled);
         let method = patch
             .http_method
@@ -1310,6 +1549,7 @@ impl SqliteStore {
             && now.trigger_type == admitted.trigger_type
             && now.http_method == admitted.http_method
             && now.auth_env_var == admitted.auth_env_var
+            && now.publication_revision == admitted.publication_revision
             && now.workspace_id == admitted.workspace_id
             && self.webhook_options(&now).map_err(|_| changed())? == *options
             && self
@@ -1350,6 +1590,7 @@ impl SqliteStore {
             && now.webhook_path == called.webhook_path
             && now.http_method == called.http_method
             && now.auth_env_var == called.auth_env_var
+            && now.publication_revision == called.publication_revision
             && now.workspace_id == called.workspace_id;
         if !same {
             return Err(refused("the webhook changed"));
@@ -1491,7 +1732,11 @@ impl SqliteStore {
     /// workflow as it is now. A workflow that cannot be read lets nobody in:
     /// what it asked of its callers is not known.
     pub fn webhook_options(&self, registration: &TriggerRegistration) -> Result<WebhookOptions> {
-        let stored = crate::ports::WorkflowStore::revision(self, &registration.workflow_id, None)?;
+        let stored = WorkflowStore::revision(
+            self,
+            &registration.workflow_id,
+            registration.publication_revision,
+        )?;
         Ok(stored
             .workflow
             .node(&registration.node_id)
@@ -1506,9 +1751,11 @@ impl SqliteStore {
         &self,
         registration: &TriggerRegistration,
     ) -> (crate::webhook_response::ResponseMode, Vec<String>) {
-        let Ok(stored) =
-            crate::ports::WorkflowStore::revision(self, &registration.workflow_id, None)
-        else {
+        let Ok(stored) = WorkflowStore::revision(
+            self,
+            &registration.workflow_id,
+            registration.publication_revision,
+        ) else {
             return Default::default();
         };
         let workflow = stored.workflow;
@@ -1573,6 +1820,57 @@ impl SqliteStore {
         Ok(true)
     }
 
+    pub(crate) fn publication_still_admitted(
+        connection: &Connection,
+        registration: &TriggerRegistration,
+        live: bool,
+    ) -> Result<()> {
+        let changed = || Error::Conflict(WEBHOOK_CHANGED.into());
+        let current =
+            Self::read_trigger_registration(connection, &registration.id).map_err(|_| changed())?;
+        let workspace = Self::read_workflow_workspace_id(connection, &registration.workflow_id)
+            .map_err(|_| changed())?;
+        if current.publication_revision != registration.publication_revision
+            || current.workflow_id != registration.workflow_id
+            || current.node_id != registration.node_id
+            || current.trigger_type != registration.trigger_type
+            || current.webhook_path != registration.webhook_path
+            || current.http_method != registration.http_method
+            || current.auth_env_var != registration.auth_env_var
+            || current.schedule_expr != registration.schedule_expr
+            || current.workspace_id != registration.workspace_id
+            || current.workspace_id != workspace
+            || (live && !current.enabled)
+        {
+            return Err(changed());
+        }
+        Ok(())
+    }
+
+    pub fn submit_published_trigger(
+        &mut self,
+        registration: &TriggerRegistration,
+        input: Payload,
+        live: bool,
+        now: i64,
+    ) -> Result<i64> {
+        validate_trigger_source(&registration.trigger_type)?;
+        let admission = self.submit_registered_trigger(
+            StartRun {
+                stop_after: None,
+                workflow_id: registration.workflow_id.clone(),
+                input,
+                idempotency_key: None,
+                revision: registration.publication_revision,
+            },
+            &registration.trigger_type,
+            live,
+            Some(registration),
+            now,
+        )?;
+        Ok(admission.run_id)
+    }
+
     pub fn submit_trigger_run(
         &mut self,
         workflow_id: &str,
@@ -1595,6 +1893,7 @@ impl SqliteStore {
             },
             source,
             live,
+            None,
             now,
         )?;
         Ok(admission.run_id)
@@ -1813,6 +2112,9 @@ impl SqliteStore {
         let registration = self.trigger_registration(registration_id)?;
         if WorkflowStore::revision(self, &registration.workflow_id, None).is_ok() {
             return Ok(());
+        }
+        if registration.publication_revision.is_some() {
+            return Err(Error::NotFound);
         }
         let snapshot = self.stored_workflow_json(registration_id)?;
         let workflow: Workflow = serde_json::from_str(&snapshot)

@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 237 — Workflow drafts and explicit trigger publication
+
+Open **Drafts** in the workflow library to restore a buffered edit. Drafts are private to an editor in the active workspace. An explicit **Save revision** still creates the editable workflow revision. **Publish triggers** in the trigger panel pins that revision for future trigger runs. **Unpublish triggers** pauses that publication. A test call on a new trigger prepares a paused registration.
+
 ## Phase 236 — One-time local Wait webhook
 
 With operator authentication and local workflow webhooks enabled, open **Wait webhook** for a sleeping signal step in the Canvas run details or its workflow Chat reply. Create a grant and copy the separate authorization header and POST address. Send a JSON object from the same machine. HTTP 204 acknowledges the resumed wait. A grant expires after 15 minutes when created from Studio. An operator can revoke an unused grant.

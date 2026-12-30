@@ -44,6 +44,7 @@ import { workspaceFiles } from './workspace-files.js'
 import { outputSchemaStudio } from './output-schema.js'
 import { triggerRuntime } from './trigger-runtime.js'
 import { waitWebhookButton } from './wait-webhook.js'
+import { workflowDrafts } from './workflow-drafts.js'
 import { notifyStudio } from './notify-studio.js'
 import { notificationsFeed } from './notifications-feed.js'
 import { runDiff } from './run-diff.js'
@@ -84,6 +85,16 @@ const providers = modelProviders(request)
 const agents = agentProfiles(request)
 let live
 const scoped = path => live ? live.withWorkspace(path) : path
+const draftWorkspace = () => live?.workspaceId() ?? 'default'
+const drafts = workflowDrafts({
+  request,
+  read: readWorkflowApi,
+  section: byId('workflow-draft-section'),
+  list: byId('workflow-draft-list'),
+  status: byId('workflow-draft-status'),
+  currentWorkspace: draftWorkspace,
+  restore: restoreWorkflowDraft,
+})
 const nodeAgentTools = agentToolSelection(byId('agent-node-tool-preset'), byId('agent-node-tools'),
   { canInherit: true, request, scoped })
 const favorites = workflowFavorites(() => JSON.stringify([
@@ -675,6 +686,7 @@ live = studioLive({
     await cloudroom?.refresh()
     await renderWorkspacePanels()
     const saved = await listWorkflows()
+    drafts.refresh().catch(() => {})
     if (!saved.some(entry => entry.id === state.doc?.id)) {
       newDocument()
       if (workspaceView?.default_permission_mode) {
@@ -789,6 +801,15 @@ function markDirty() {
   state.dirty = true
   byId('revision-label').textContent = state.revision ? `Revision ${state.revision} · edited` : 'Draft'
   ergonomics?.renderMinimap()
+  if (!state.doc || session?.can?.edit === false || session?.principal?.role === 'viewer') return
+  const snapshot = {
+    ...state.doc,
+    name: byId('workflow-name').value.trim() || state.doc.name,
+    permission_mode: byId('permission-mode').value,
+  }
+  const signature = documentText(snapshot)
+  if (signature === (state.saved ?? state.opened)) return
+  drafts.schedule({ workspace: draftWorkspace(), id: state.doc.id }, state.revision, workflowJson(signature), signature)
 }
 
 function showRevision() {
@@ -2006,6 +2027,23 @@ function newDocument() {
     edges: [{ from: 'trigger', to: 'result' }],
   }, null)
   message('Edit the graph or run it with the sample input.')
+}
+
+function restoreWorkflowDraft(draft) {
+  if (!leaveDocument()) return false
+  if (draft.current_revision !== draft.base_revision) {
+    throw new Error('The saved workflow has a newer revision. The draft is still recorded.')
+  }
+  if (draft.document.schema_version >= 3 && !exactNumbers) {
+    throw new Error('This browser cannot safely restore exact numbers in the draft.')
+  }
+  useDocument(draft.document, draft.base_revision)
+  state.saved = draft.saved_document ? documentText(draft.saved_document) : null
+  state.dirty = true
+  byId('revision-label').textContent = draft.base_revision ? `Revision ${draft.base_revision} · draft` : 'Draft'
+  refreshHistory().catch(error => message(error.message, true))
+  message('Opened workflow draft.')
+  return true
 }
 
 async function openWorkflow(id) {
@@ -3484,6 +3522,7 @@ async function save() {
     return
   }
   const sent = documentText(state.doc)
+  const draftScope = { workspace: draftWorkspace(), id: state.doc.id }
   const saved = await request(scoped('/api/workflows'), { workflow: state.doc, expected_revision: state.revision, ...(versionNote ? { version_note: versionNote } : {}) })
   state.revision = saved.revision
   state.saved = sent
@@ -3495,6 +3534,8 @@ async function save() {
   if (byId('version-note')) byId('version-note').value = ''
   if (!byId('version-history')?.hidden) await history.refresh()
   message(`Saved revision ${state.revision}.`)
+  drafts.saved(draftScope, !state.dirty && draftWorkspace() === draftScope.workspace && state.doc.id === draftScope.id)
+    .catch(error => { byId('workflow-draft-status').textContent = error.message })
 }
 
 function drawRun(run) {
@@ -7347,6 +7388,7 @@ async function startWorkspace() {
     await renderWorkspacePanels()
     await triggerNode?.refresh()
     const saved = await listWorkflows()
+    drafts.refresh().catch(() => {})
     const editable = saved.find(entry => entry.schema_version < 3 || exactNumbers)
     if (editable) await openWorkflow(editable.id)
     else newDocument()
