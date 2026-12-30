@@ -264,6 +264,7 @@ pub(crate) fn cancel_children(tx: &rusqlite::Transaction<'_>, run: i64, now: i64
             )?;
             crate::workflow_wait::cancel_pending(tx, child)?;
             crate::workflow_human_input::cancel_pending(tx, child)?;
+            crate::run_annotations::capture_run_metadata(tx, child)?;
             crate::sqlite::event(tx, child, None, "run.cancelled", now)?;
             pending.push(child);
         }

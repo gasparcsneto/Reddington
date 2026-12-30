@@ -27,9 +27,11 @@ class RunAnnotationContract(unittest.TestCase):
             self.assertIn(step, steps)
         self.assertTrue((ROOT / "tests/e2e/phase192_run_annotations.cjs").is_file())
 
-    def test_matrix_reports_only_partial_coverage(self):
+    def test_matrix_retains_the_original_annotation_evidence(self):
         matrix = read("docs/PARITY_MATRIX.md")
-        self.assertIn("| Custom execution data, execution annotations, time saved | Partial |", matrix)
+        entry = next(line for line in matrix.splitlines()
+                     if line.startswith("| Custom execution data, execution annotations, time saved |"))
+        self.assertIn("Phase 192: add a rating, tags and a note", entry)
         self.assertIn("### Run annotations (Phase 192)", read("CHANGELOG.md"))
         self.assertIn("## Phase 192: annotate an execution", read("docs/CONSOLIDATION_STUDIO_GUIDE.md"))
         self.assertIn("### Limits of run annotations (Phase 192)", read("docs/RELEASE_READINESS.md"))

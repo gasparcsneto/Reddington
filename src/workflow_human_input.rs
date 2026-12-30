@@ -635,6 +635,7 @@ impl SqliteStore {
             )?;
             crate::workflow_wait::cancel_pending(&tx, task.run_id)?;
             cancel_pending(&tx, task.run_id)?;
+            crate::run_annotations::capture_run_metadata(&tx, task.run_id)?;
             event(&tx, task.run_id, None, "run.cancelled", now)?;
             crate::workflow_resilience::refresh_run_telemetry(&tx, task.run_id, now)?;
         } else {

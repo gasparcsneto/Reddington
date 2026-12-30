@@ -631,6 +631,7 @@ pub(crate) fn terminal_failure(
         "UPDATE runs SET state='dead_letter',finished_ms=?2 WHERE id=?1",
         params![run, now],
     )?;
+    crate::run_annotations::capture_run_metadata(tx, run)?;
     event(tx, run, Some(node), "step.dead_letter", now)?;
     event(tx, run, None, "run.dead_letter", now)?;
     crate::workflow_resilience::refresh_run_telemetry(tx, run, now)
@@ -823,6 +824,7 @@ pub(crate) fn seed_run(
     if let Some(node) = &request.stop_after {
         crate::workflow_stop_after::record(tx, run_id, node, now)?;
     }
+    crate::run_annotations::admit_reporting(tx, run_id, &selected.workflow)?;
     Ok(run_id)
 }
 
@@ -1038,6 +1040,7 @@ impl ExecutionQueue for SqliteStore {
         crate::dispatch_receipts::interrupt(&tx, id, None, now)?;
         crate::approvals_inbox::void_gates(&tx, id, now)?;
         crate::workflow_subworkflow::cancel_children(&tx, id, now)?;
+        crate::run_annotations::capture_run_metadata(&tx, id)?;
         event(&tx, id, None, "run.cancelled", now)?;
         tx.commit()?;
         self.run(id)

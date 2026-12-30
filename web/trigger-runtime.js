@@ -1,4 +1,4 @@
-import { runAnnotationButton } from './run-annotations.js'
+import { runAnnotationButton, savedTimeCaption } from './run-annotations.js'
 
 const byId = (id) => document.getElementById(id)
 
@@ -109,6 +109,7 @@ export function triggerRuntime({
     triggers: [], history: [], filter: 'all', selected: null, inspected: null, listening: null,
     // The other filters of the run history, and whether older runs than those shown may exist.
     status: 'all', from: '', to: '', vote: 'all', tag: '', thisWorkflow: false, older: false,
+    metadataKey: '', metadataValue: '',
   }
   let historyVersion = 0
 
@@ -125,6 +126,12 @@ export function triggerRuntime({
     if (state.status !== 'all') query.set('status', state.status)
     if (state.vote !== 'all') query.set('vote', state.vote)
     if (state.tag.trim()) query.set('tag', state.tag.trim())
+    const metadataKey = state.metadataKey.trim()
+    const metadataValue = state.metadataValue.trim()
+    if (metadataKey) {
+      query.set('metadata_key', metadataKey)
+      if (metadataValue) query.set('metadata_value', metadataValue)
+    }
     const from = instant(state.from)
     const to = instant(state.to)
     if (from !== null) query.set('started_after', String(from))
@@ -417,6 +424,8 @@ export function triggerRuntime({
         })
         const annotate = runAnnotationButton(request, item.run_id, item.annotation,
           () => runUi(() => refresh()))
+        const saved = savedTimeCaption(item.annotation)
+        if (saved) meta.textContent = `${meta.textContent} · ${saved}`
         row.append(pick, title, meta, cost, replay, annotate)
         historyList.append(row)
       }
@@ -534,7 +543,8 @@ export function triggerRuntime({
       })
     }
     const fields = { 'history-status': 'status', 'history-from': 'from', 'history-to': 'to',
-      'history-vote': 'vote', 'history-tag': 'tag' }
+      'history-vote': 'vote', 'history-tag': 'tag',
+      'history-metadata-key': 'metadataKey', 'history-metadata-value': 'metadataValue' }
     for (const [id, key] of Object.entries(fields)) {
       byId(id)?.addEventListener('change', event => {
         state[key] = event.target.value
@@ -546,12 +556,15 @@ export function triggerRuntime({
       runUi(() => refresh())
     })
     byId('history-clear')?.addEventListener('click', () => {
-      Object.assign(state, { status: 'all', from: '', to: '', vote: 'all', tag: '', thisWorkflow: false })
+      Object.assign(state, { status: 'all', from: '', to: '', vote: 'all', tag: '',
+        metadataKey: '', metadataValue: '', thisWorkflow: false })
       byId('history-status').value = 'all'
       byId('history-from').value = ''
       byId('history-to').value = ''
       byId('history-vote').value = 'all'
       byId('history-tag').value = ''
+      byId('history-metadata-key').value = ''
+      byId('history-metadata-value').value = ''
       byId('history-this-workflow').checked = false
       runUi(() => refresh())
     })

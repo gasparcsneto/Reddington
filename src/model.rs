@@ -74,6 +74,8 @@ pub struct Workflow {
     /// is less than the instance allows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_keep: Option<crate::workflow_run_keep::RunKeep>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub run_reporting: Option<crate::run_annotations::RunReporting>,
     /// The zone this workflow's clock is read in: its schedules, `$now` and
     /// `$today`, and its date steps, each where it names no zone of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -395,6 +397,14 @@ impl Workflow {
         }
         if let Some(keep) = &self.run_keep {
             keep.validate()?;
+        }
+        if let Some(report) = &self.run_reporting {
+            if self.schema_version < 32 {
+                return Err(Error::Invalid(
+                    "run_reporting requires schema_version 32".into(),
+                ));
+            }
+            report.validate(self)?;
         }
         if let Some(zone) = &self.time_zone {
             crate::workflow_zone::validate(zone)?;

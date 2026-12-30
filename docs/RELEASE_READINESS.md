@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Execution metadata and time estimates
+
+An editor can record up to 12 short text fields for a run. Exact history filters use the existing workspace scope. The manual duration estimate belongs to that execution. Savings use wall-clock time and only appear for a successful run with a valid completion timestamp. The workflow's saved settings capture allowed scalar outputs from completed nodes when the run ends. Annotations stay with the history record when payload retention clears inputs and outputs. Deleting the run removes its annotations.
+
 ## SQL list queries
 
 SQL Merge runs a read-only query against two input lists in a private in-memory database. It supports selected deterministic functions and limits statements, columns, query operations, list sizes and result bytes. It uses SQLite scalar types and JSON text for structured values. Queries cannot access workflow storage, other workspaces or external databases.
