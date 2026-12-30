@@ -128,7 +128,8 @@ class Phase156ContractTests(unittest.TestCase):
         self.assertIn("ifletErr(error)=written{let_=fs::remove_file(&path);returnErr(error);}", vault)
         # The call that queues the run lets its receipts go.
         api = squash(read("src/studio_triggers_api.rs"))
-        self.assertIn("letrun_id=store.submit_trigger_run(&workflow_id,input,&source,started)?;", api)
+        self.assertIn("letlive=prepared.live;", api)
+        self.assertIn("letrun_id=store.submit_trigger_run(&workflow_id,input,&source,live,started)?;", api)
         self.assertIn("let_=store.release_file_receipts(&held);Ok(run_id)", api)
         self.assertIn("prepared.held_files=kept.file_ids.clone();", api)
         # Only a file that still has its receipt is taken back.

@@ -33,7 +33,9 @@ class Phase52ContractTests(unittest.TestCase):
         # The check comes before the step is leased.
         self.assertLess(claim.index("run_limits::stops_claim("), claim.index("UPDATE steps SET state='leased'"))
         self.assertIn("if limits.is_empty()", claim)
-        finish = store[store.index("    fn finish_with_clock("):store.index("    fn fail(")]
+        entry = store[store.index("    fn finish_with_clock("):store.index("    fn fail(")]
+        self.assertIn("self.finish_claim(claim, output, clock, None)", entry)
+        finish = store[store.index("    pub(crate) fn finish_claim("):store.index("    pub fn fail_with_reason(")]
         # `fail` and `fail_with_reason` both settle a step in `fail_as`.
         fail = store[store.index("    fn fail_as("):]
         fail = fail[:fail.index("\n    }\n")]
