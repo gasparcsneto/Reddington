@@ -19,7 +19,7 @@ from studio_phase52_run_ceilings_smoke import call, chain, save
 
 
 @contextmanager
-def lab(*, padding=0, peer_closed=None):
+def lab(*, padding=0, peer_closed=None, response_delay_by_page=None):
     dispatched = {}
     held = threading.Event()
     release = threading.Event()
@@ -53,6 +53,8 @@ def lab(*, padding=0, peer_closed=None):
             elif len(seen) == (2 if url.path in {"/paged", "/get"} else 1) and url.path != "/file":
                 self.connection.shutdown(socket.SHUT_RDWR)
                 return
+            if response_delay_by_page and page in response_delay_by_page:
+                time.sleep(response_delay_by_page[page])
             result = {"data": [{"page": page}]}
             if padding:
                 result["padding"] = "z" * padding

@@ -27,17 +27,20 @@ def submit(base, key, pages):
     })["run_id"]
 
 
-def exercise(base, database, peer, dispatched, held, release):
-    save(base, workflow("http-write-approved", peer, "file", mode="auto"))
-    run = submit(base, "http-write-approved", [4, 9])
+def await_approval(base, run):
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
         view = call(base, f"/api/runs/{run}")
         if step(view, "worker")["state"] == "awaiting_approval":
-            break
+            return
         time.sleep(0.025)
-    else:
-        raise AssertionError("mutating item did not wait for approval")
+    raise AssertionError("mutating item did not wait for approval")
+
+
+def exercise(base, database, peer, dispatched, held, release):
+    save(base, workflow("http-write-approved", peer, "file", mode="auto"))
+    run = submit(base, "http-write-approved", [4, 9])
+    await_approval(base, run)
     assert not dispatched and receipts(database, run) == []
 
     approved = call(base, f"/api/runs/{run}/steps/worker/permission-approval", method="POST", payload={})

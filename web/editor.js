@@ -2230,6 +2230,13 @@ function readJsonField(id, fallback) {
   return JSON.parse(raw)
 }
 
+function showHttpItemLimit() {
+  byId('http-max-mutating-items-row').hidden =
+    !state.doc?.item_mode || byId('http-method').value === 'GET'
+}
+
+byId('http-method')?.addEventListener('change', showHttpItemLimit)
+
 function fillHttpInspector(node) {
   const binding = node.http ?? {}
   curlNode?.reset(node.id)
@@ -2246,6 +2253,8 @@ function fillHttpInspector(node) {
   byId('http-forms').open = form || parts
   byId('http-auth-env').value = binding.auth_env_var ?? ''
   byId('http-timeout').value = binding.timeout_ms ?? 10000
+  byId('http-max-mutating-items').value = binding.max_mutating_items ?? ''
+  showHttpItemLimit()
   byId('http-allow-private').checked = Boolean(binding.allow_private_hosts)
   fillPagination(binding.pagination)
   byId('http-keep-file').checked = Boolean(binding.response_file)
@@ -2262,6 +2271,10 @@ function storeHttp() {
     url: byId('http-url').value.trim(),
     timeout_ms: Number(byId('http-timeout').value || 10000),
     allow_private_hosts: byId('http-allow-private').checked,
+  }
+  const maxMutatingItems = byId('http-max-mutating-items').value
+  if (state.doc?.item_mode && next.method !== 'GET' && maxMutatingItems) {
+    next.max_mutating_items = Number(maxMutatingItems)
   }
   const headers = readJsonField('http-headers', {})
   const query = readJsonField('http-query', {})

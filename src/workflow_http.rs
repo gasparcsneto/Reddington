@@ -206,6 +206,9 @@ pub struct HttpBinding {
     pub timeout_ms: u64,
     #[serde(default)]
     pub allow_private_hosts: bool,
+    /// Explicit request ceiling for a mutating node that processes several items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_mutating_items: Option<u32>,
     /// Ask for page after page and hand on the items of all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pagination: Option<crate::http_pagination::Pagination>,
@@ -221,7 +224,7 @@ pub(crate) fn supports_item_dispatch(node: &Node) -> bool {
             return false;
         }
         if binding.method.mutating() {
-            return node.execute_once;
+            return node.execute_once || binding.max_mutating_items.is_some();
         }
         binding.body_json.is_none()
             && binding.body_text.is_none()
@@ -237,15 +240,12 @@ pub fn claim_item_inputs(claim: &crate::model::Claim) -> Result<(Vec<Payload>, B
         return Err(Error::Invalid("unsupported HTTP item dispatch".into()));
     }
     let (inputs, output) = BoundedItemOutput::start(&claim.input)?;
-    if claim
-        .node
-        .http
-        .as_ref()
-        .is_some_and(|binding| binding.method.mutating())
-        && inputs.len() > 1
+    if let Some(binding) = &claim.node.http
+        && binding.method.mutating()
+        && inputs.len() > binding.max_mutating_items.unwrap_or(1) as usize
     {
         return Err(Error::Invalid(
-            "mutating HTTP can dispatch only the first item".into(),
+            "mutating HTTP item count exceeds the configured request ceiling".into(),
         ));
     }
     Ok((inputs, output))
@@ -353,6 +353,16 @@ impl HttpBinding {
         if !(MIN_TIMEOUT_MS..=MAX_TIMEOUT_MS).contains(&self.timeout_ms) {
             return Err(Error::Invalid(
                 "timeout_ms must be an integer from 100 to 30000".into(),
+            ));
+        }
+        if let Some(limit) = self.max_mutating_items
+            && (!(2..=16).contains(&limit)
+                || !self.method.mutating()
+                || self.pagination.is_some()
+                || self.response_file.is_some())
+        {
+            return Err(Error::Invalid(
+                "max_mutating_items must be 2 to 16 on a mutating HTTP binding without pagination or saved files".into(),
             ));
         }
         if self.headers.len() > MAX_HEADERS || self.query_params.len() > MAX_QUERY {

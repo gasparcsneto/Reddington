@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Bound mutating HTTP batches by item (Phase 219)
+
+- An explicitly configured HTTP item batch sends requests in input order under one timeout budget. Each request goes through authorization, workspace and lease checks and has its own receipt position. A failure after an admitted effect stops for reconciliation before another attempt.
+
 ### Deactivate actions in item workflows (Phase 218)
 
 - A deactivated item action passes on every input and its origin link. The runtime handles deactivation before approving or dispatching an action, so a disabled HTTP step creates no request or receipt.

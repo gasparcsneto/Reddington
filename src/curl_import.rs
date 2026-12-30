@@ -1086,6 +1086,7 @@ pub fn import(command: &str) -> Result<Value> {
         credential_profile_id: None,
         timeout_ms,
         allow_private_hosts: false,
+        max_mutating_items: None,
         pagination: None,
         response_file: None,
     };
