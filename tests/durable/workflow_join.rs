@@ -23,6 +23,297 @@ fn graph() -> Value {
     ]})
 }
 
+fn item_graph() -> Value {
+    let mut document = graph();
+    document["schema_version"] = json!(reddington::model::MAX_SCHEMA);
+    document["item_mode"] = json!(true);
+    document["nodes"][0]["kind"] = json!("trigger");
+    document["nodes"][0]["trigger"] = json!({"trigger_type":"manual"});
+    document
+}
+
+#[test]
+fn item_mode_keeps_order_and_links_through_a_fork_join_and_replay() {
+    let path = Database::new();
+    let mut store = path.open();
+    publish(&mut store, item_graph(), None);
+    let run = queue(
+        &mut store,
+        1,
+        json!({"items":[{"number":7,"paired":[{"node":"spoofed"}]},{"number":9}]}),
+    );
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 2).unwrap());
+    }
+    let view = store.run(run).unwrap();
+    assert_eq!(view.state, "succeeded");
+    let items = view.output["end"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    for (index, (route, number)) in [("right", 7), ("right", 9), ("left", 7), ("left", 9)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(items[index]["json"]["route"], route);
+        assert_eq!(items[index]["json"]["number"], number);
+        assert_eq!(items[index]["json"]["done"], true);
+        assert_eq!(
+            items[index]["paired"],
+            json!([{"node":"join","port":"main","index":index}])
+        );
+    }
+    let step = |node: &str| {
+        view.steps
+            .iter()
+            .find(|step| step.node_id == node)
+            .unwrap()
+            .output
+            .as_ref()
+            .unwrap()
+    };
+    assert_eq!(step("start")["items"][0]["paired"], json!([]));
+    assert_eq!(
+        step("join")["items"][0]["paired"],
+        json!([{"node":"right","port":"main","index":0}])
+    );
+    assert_eq!(
+        step("join")["items"][2]["paired"],
+        json!([{"node":"left","port":"main","index":0}])
+    );
+    assert_eq!(
+        step("left")["items"][0]["paired"],
+        json!([{"node":"start","port":"main","index":0}])
+    );
+
+    let replay = store.replay(run, 3).unwrap().run_id;
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 4).unwrap());
+    }
+    let replay = store.run(replay).unwrap();
+    assert_eq!(replay.replay_of, Some(run));
+    assert_eq!(replay.output, view.output);
+}
+
+#[test]
+fn item_mode_keeps_empty_batches_and_refuses_unadapted_effects() {
+    let path = Database::new();
+    let mut store = path.open();
+    let mut invalid = item_graph();
+    invalid["nodes"][1] = json!({"id":"left","kind":"http","http":{"url":"http://localhost"}});
+    assert!(matches!(
+        store.publish(publication(invalid, None)),
+        Err(Error::Invalid(_))
+    ));
+    publish(&mut store, item_graph(), None);
+    for items in [json!([42]), json!(vec![json!({}); 257])] {
+        let request = StartRun {
+            workflow_id: "joined".into(),
+            input: serde_json::from_value(json!({"items":items})).unwrap(),
+            revision: None,
+            idempotency_key: None,
+            stop_after: None,
+        };
+        assert!(matches!(store.submit(request, 1), Err(Error::Invalid(_))));
+    }
+    assert_eq!(store.stats().unwrap().queued, 0);
+    let run = queue(&mut store, 1, json!({"items":[]}));
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 2).unwrap());
+    }
+    let view = store.run(run).unwrap();
+    assert_eq!(view.state, "succeeded");
+    assert_eq!(view.output["end"]["items"], json!([]));
+}
+
+#[test]
+fn item_conditions_route_each_item_and_keep_port_local_parent_indexes() {
+    let path = Database::new();
+    let mut store = path.open();
+    let mut document = item_graph();
+    document["nodes"].as_array_mut().unwrap().push(json!({
+        "id":"choice","kind":"condition","predicate":{"op":"gt","path":["number"],"value":8}
+    }));
+    let edges = document["edges"].as_array_mut().unwrap();
+    edges[0]["from"] = json!("choice");
+    edges[0]["from_port"] = json!("true");
+    edges[1]["from"] = json!("choice");
+    edges[1]["from_port"] = json!("false");
+    edges.push(json!({"from":"start","from_port":"main","to":"choice","to_port":"main"}));
+    publish(&mut store, document, None);
+    let run = queue(
+        &mut store,
+        1,
+        json!({"items":[{"number":7},{"number":9},{"number":6}]}),
+    );
+    for _ in 0..6 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 2).unwrap());
+    }
+    let mixed = store.run(run).unwrap();
+    assert_eq!(mixed.state, "succeeded");
+    let find = |node: &str| {
+        mixed
+            .steps
+            .iter()
+            .find(|step| step.node_id == node)
+            .unwrap()
+    };
+    assert_eq!(find("choice").chosen_port, None);
+    let right = &find("right").output.as_ref().unwrap()["items"];
+    let left = &find("left").output.as_ref().unwrap()["items"];
+    assert_eq!(
+        right[0]["paired"],
+        json!([{"node":"choice","port":"false","index":0}])
+    );
+    assert_eq!(
+        right[1]["paired"],
+        json!([{"node":"choice","port":"false","index":1}])
+    );
+    assert_eq!(
+        left[0]["paired"],
+        json!([{"node":"choice","port":"true","index":0}])
+    );
+    let items = mixed.output["end"]["items"].as_array().unwrap();
+    assert_eq!(
+        items
+            .iter()
+            .map(|item| item["json"]["number"].as_i64().unwrap())
+            .collect::<Vec<_>>(),
+        [7, 6, 9]
+    );
+
+    let run = queue(&mut store, 3, json!({"items":[{"number":12}]}));
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 4).unwrap());
+    }
+    let one_branch = store.run(run).unwrap();
+    assert_eq!(one_branch.state, "succeeded");
+    assert_eq!(
+        one_branch
+            .steps
+            .iter()
+            .find(|step| step.node_id == "right")
+            .unwrap()
+            .state,
+        "skipped"
+    );
+    assert_eq!(one_branch.output["end"]["items"][0]["json"]["number"], 12);
+}
+
+#[test]
+fn item_batch_recovers_between_slices_with_the_original_links() {
+    let path = Database::new();
+    let workflow = json!({
+        "schema_version":reddington::model::MAX_SCHEMA, "id":"joined", "name":"Item batches", "item_mode":true,
+        "nodes":[{"id":"start","kind":"trigger","trigger":{"trigger_type":"manual"}},
+            {"id":"batch","kind":"batch","item_path":["items"],"batch_size":2},
+            {"id":"end","kind":"set","fields":{"done":true}}],
+        "edges":[{"from":"start","from_port":"main","to":"batch","to_port":"main"},
+            {"from":"batch","from_port":"main","to":"end","to_port":"main"}]
+    });
+    let run = {
+        let mut store = path.open();
+        publish(&mut store, workflow, None);
+        let run = queue(&mut store, 1, json!({"items":[{"n":1},{"n":2},{"n":3}]}));
+        assert!(tick(&mut store, &PureExecutor, "before", || 2).unwrap());
+        assert!(tick(&mut store, &PureExecutor, "before", || 3).unwrap());
+        assert_eq!(
+            store
+                .run(run)
+                .unwrap()
+                .steps
+                .iter()
+                .find(|step| step.node_id == "batch")
+                .unwrap()
+                .batch
+                .as_ref()
+                .unwrap()
+                .cursor,
+            2
+        );
+        run
+    };
+    let mut store = path.open();
+    assert!(tick(&mut store, &PureExecutor, "after", || 4).unwrap());
+    assert!(tick(&mut store, &PureExecutor, "after", || 5).unwrap());
+    let view = store.run(run).unwrap();
+    assert_eq!(view.state, "succeeded");
+    let batch = view
+        .steps
+        .iter()
+        .find(|step| step.node_id == "batch")
+        .unwrap();
+    let batch_output = &batch.output.as_ref().unwrap()["items"];
+    for index in 0..3 {
+        assert_eq!(
+            batch_output[index]["paired"],
+            json!([{"node":"start","port":"main","index":index}])
+        );
+        assert_eq!(
+            view.output["end"]["items"][index]["paired"],
+            json!([{"node":"batch","port":"main","index":index}])
+        );
+    }
+}
+
+#[test]
+fn item_join_by_position_preserves_both_parents() {
+    let path = Database::new();
+    let mut store = path.open();
+    let mut document = item_graph();
+    document["nodes"][3]["item_merge_by_index"] = json!(true);
+    publish(&mut store, document, None);
+    let run = queue(&mut store, 1, json!({"items":[{"n":1},{"n":2}]}));
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 2).unwrap());
+    }
+    let view = store.run(run).unwrap();
+    let items = view
+        .steps
+        .iter()
+        .find(|step| step.node_id == "join")
+        .unwrap()
+        .output
+        .as_ref()
+        .unwrap()["items"]
+        .as_array()
+        .unwrap();
+    assert_eq!(items.len(), 2);
+    for (index, item) in items.iter().enumerate() {
+        assert_eq!(item["json"]["n"], index + 1);
+        assert_eq!(item["json"]["route"], "left");
+        assert_eq!(
+            item["paired"],
+            json!([
+                {"node":"right","port":"main","index":index},
+                {"node":"left","port":"main","index":index}
+            ])
+        );
+    }
+}
+
+#[test]
+fn legacy_graphs_keep_items_as_an_ordinary_payload_field() {
+    let path = Database::new();
+    let mut store = path.open();
+    publish(&mut store, graph(), None);
+    let run = queue(&mut store, 1, json!({"items":[{"n":7},{"n":9}]}));
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 2).unwrap());
+    }
+    let view = store.run(run).unwrap();
+    assert_eq!(
+        view.output["end"]["inputs"][0]["value"]["items"],
+        json!([{"n":7},{"n":9}])
+    );
+    let replay = serde_json::to_value(store.run_timeline(run).unwrap()).unwrap();
+    assert!(
+        replay["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|step| step.get("item_lineage").is_none())
+    );
+}
+
 fn publication(document: Value, expected_revision: Option<i64>) -> Publication {
     Publication {
         workflow: serde_json::from_value(document).unwrap(),

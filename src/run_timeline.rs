@@ -31,6 +31,8 @@ pub struct TimelineStep {
     pub retries: u32,
     pub input_preview: Value,
     pub output_preview: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_lineage: Option<crate::workflow_items::LineagePreview>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -170,6 +172,13 @@ impl SqliteStore {
                     .as_ref()
                     .map(preview_payload)
                     .unwrap_or(Value::Null),
+                item_lineage: if workflow.item_mode {
+                    step.output
+                        .as_ref()
+                        .and_then(crate::workflow_items::lineage_preview)
+                } else {
+                    None
+                },
                 error,
                 started_at,
                 completed_at,

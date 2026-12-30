@@ -116,6 +116,7 @@ pub mod workflow_groups;
 pub mod workflow_guardrail;
 pub mod workflow_http;
 pub mod workflow_human_input;
+mod workflow_items;
 mod workflow_join;
 pub mod workflow_knowledge;
 pub mod workflow_loop;

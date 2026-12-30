@@ -1803,6 +1803,8 @@ function renderJoin(node) {
   const list = byId('join-inputs')
   list.replaceChildren()
   if (!node) return
+  byId('join-item-merge-field').hidden = !state.doc?.item_mode
+  byId('join-item-merge').value = node.item_merge_by_index ? 'position' : 'append'
   byId('join-add-input').disabled = node.inputs.length >= 8
   const sources = availableSources(node)
   node.inputs.forEach((port, index) => {
@@ -1910,6 +1912,7 @@ function applyGeneratedWorkflow(workflow) {
   state.doc = next
   selectOnlyId(next.nodes[0]?.id ?? null)
   byId('workflow-name').value = next.name
+  byId('workflow-item-mode').checked = !!next.item_mode
   byId('permission-mode').value = next.permission_mode ?? 'auto'
   markDirty()
   draw()
@@ -1963,6 +1966,7 @@ function useDocument(doc, revision) {
   selectOnlyId(doc.nodes[0]?.id ?? null)
   state.dirty = false
   byId('workflow-name').value = doc.name
+  byId('workflow-item-mode').checked = !!doc.item_mode
   byId('permission-mode').value = doc.permission_mode ?? 'auto'
   dlq?.fillErrorWorkflowSelect()
   limits?.fill()
@@ -3240,6 +3244,14 @@ function storeBatch() {
 function storeJoinNames() {
   const node = selectedNode()
   if (node?.kind !== 'join') return
+  if (state.doc.item_mode) {
+    const byPosition = byId('join-item-merge').value === 'position'
+    if (byPosition !== !!node.item_merge_by_index) {
+      if (byPosition) node.item_merge_by_index = true
+      else delete node.item_merge_by_index
+      markDirty()
+    }
+  }
   const ports = Array.from(byId('join-inputs').querySelectorAll('[data-join-name]'), input => input.value)
   if (ports.some(port => !/^[A-Za-z0-9_-]{1,64}$/.test(port)) || new Set(ports).size !== ports.length) {
     throw new Error('Use distinct port names with 1–64 letters, digits, hyphens or underscores.')
@@ -4097,6 +4109,7 @@ ergonomics = canvasErgonomics({
   getDoc: () => state.doc,
   restoreDoc: (doc) => {
     state.doc = doc
+    byId('workflow-item-mode').checked = !!doc.item_mode
     const ids = new Set(doc.nodes.map(node => node.id))
     if (!ids.has(state.selected)) selectOnlyId(doc.nodes[0]?.id ?? null)
     else state.selection = new Set([...state.selection].filter(id => ids.has(id)))
@@ -5332,7 +5345,9 @@ async function importWorkflowJson() {
   byId('workflow-io-dialog').close()
   message(`Imported workflow ${imported.workflow.id}.`)
 }
-byId('run-input-open').onclick = () => openWorkflowIo('Execute workflow sends this object to the trigger.', 'input')
+byId('run-input-open').onclick = () => openWorkflowIo(state.doc?.item_mode
+  ? 'Send an object for one item, or an object with an items array for multiple items.'
+  : 'Execute workflow sends this object to the trigger.', 'input')
 byId('workflow-io-close').onclick = () => byId('workflow-io-dialog').close()
 byId('workflow-io-fetch').onclick = async () => {
   const status = byId('workflow-io-status')
@@ -5417,6 +5432,19 @@ byId('permission-mode').onchange = action(() => {
   syncRunLabel()
   draw()
 })
+byId('workflow-item-mode').onchange = action(() => {
+  if (!state.doc) return
+  ergonomics?.record()
+  if (byId('workflow-item-mode').checked) {
+    bumpSchema(32)
+    state.doc.item_mode = true
+  } else {
+    delete state.doc.item_mode
+  }
+  markDirty()
+  renderInspector()
+})
+byId('join-item-merge').onchange = action(storeJoinNames)
 byId('node-permission-mode').onchange = action(() => {
   storeInspector()
   draw()
@@ -7136,6 +7164,8 @@ async function startWorkspace() {
     document.body.dataset.role = access.role
     if (session) byId('sign-out').textContent = `Sign out · ${access.actor} (${access.role})`
     if (!access.can.edit) {
+      byId('workflow-item-mode').disabled = true
+      byId('join-item-merge').disabled = true
       for (const id of ['save', 'run']) byId(id).title = 'Your role is viewer: read-only'
     }
     if (session?.principal.role === 'operator') {

@@ -57,6 +57,8 @@ pub struct Workflow {
     pub name: String,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub item_mode: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<crate::permission::PermissionMode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -93,6 +95,8 @@ pub struct Node {
     pub wait_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<String>>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub item_merge_by_index: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_path: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -357,6 +361,7 @@ impl Workflow {
                 "workflows require 1 to 100 nodes and at most 99 edges".into(),
             ));
         }
+        crate::workflow_items::validate_workflow(self)?;
 
         let mut nodes = BTreeMap::new();
         let mut root = None;
@@ -364,6 +369,11 @@ impl Workflow {
         for node in &self.nodes {
             if !valid_id(&node.id) || nodes.insert(node.id.as_str(), node).is_some() {
                 return Err(Error::Invalid("invalid or duplicate node id".into()));
+            }
+            if node.item_merge_by_index && node.kind != NodeKind::Join {
+                return Err(Error::Invalid(
+                    "item merge by position requires a join node".into(),
+                ));
             }
             if node.kind != NodeKind::Batch
                 && (node.item_path.is_some() || node.batch_size.is_some())
@@ -1026,6 +1036,7 @@ pub struct Claim {
     pub run_id: i64,
     pub node: Node,
     pub input: Payload,
+    pub item_mode: bool,
     pub worker: String,
     pub epoch: i64,
     pub attempt: u32,

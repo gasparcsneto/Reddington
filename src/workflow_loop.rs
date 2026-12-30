@@ -320,6 +320,7 @@ impl SqliteStore {
             vars,
             scoped,
             dry_run,
+            item_mode: claim.item_mode,
         })
     }
 
@@ -346,7 +347,16 @@ impl SqliteStore {
         output: &Payload,
         now: i64,
     ) -> Result<()> {
-        let processed = output.get("processed").and_then(Value::as_u64).unwrap_or(0);
+        let processed = output
+            .get("processed")
+            .and_then(Value::as_u64)
+            .or_else(|| {
+                output
+                    .get("items")
+                    .and_then(Value::as_array)
+                    .map(|items| items.len() as u64)
+            })
+            .unwrap_or(0);
         let preview = format!("loop processed {processed}");
         self.connection.execute(
             "INSERT INTO events(run_id,node_id,kind,time_ms,decision)
@@ -363,11 +373,38 @@ pub struct LoopJob {
     vars: BTreeMap<String, String>,
     scoped: Payload,
     dry_run: bool,
+    item_mode: bool,
 }
 
 impl LoopJob {
     /// `base` is what the step was given; the result is written onto it.
     pub fn run(&self, base: &Payload) -> Result<Payload> {
+        if self.item_mode {
+            let batch = crate::workflow_items::local_action_input(base)?;
+            let mut scoped = self.scoped.clone();
+            scoped.extend(batch);
+            let mut outcome =
+                apply_scoped_loop(&self.binding, &self.vars, &Payload::new(), &scoped, false)?;
+            let results = serde_json::from_value::<Vec<LoopItemResult>>(
+                outcome.remove("results").unwrap_or(Value::Null),
+            )
+            .map_err(|_| Error::Invalid("loop returned invalid item results".into()))?;
+            let results = results
+                .into_iter()
+                .map(|result| {
+                    let json = match (result.output, result.error) {
+                        (_, Some(error)) => Payload::from_iter([("error".into(), json!(error))]),
+                        (Value::Object(object), None) => object,
+                        (value, None) => Payload::from_iter([("value".into(), value)]),
+                    };
+                    crate::workflow_items::LocalResult {
+                        json,
+                        sources: Some(vec![result.index]),
+                    }
+                })
+                .collect();
+            return crate::workflow_items::finish_local_action(base, results);
+        }
         apply_scoped_loop(&self.binding, &self.vars, base, &self.scoped, self.dry_run)
     }
 }

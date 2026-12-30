@@ -228,6 +228,7 @@ impl SqliteStore {
             vars,
             dry_run,
             static_data,
+            item_mode: claim.item_mode,
         })
     }
 
@@ -267,6 +268,7 @@ pub struct CodeJob {
     vars: BTreeMap<String, String>,
     dry_run: bool,
     static_data: Option<Snapshot>,
+    item_mode: bool,
 }
 
 pub struct CodeOutput {
@@ -276,6 +278,17 @@ pub struct CodeOutput {
 
 impl CodeJob {
     pub fn run(self, input: &Payload) -> Result<CodeOutput> {
+        if self.item_mode {
+            self.binding.validate()?;
+            let batch = crate::workflow_items::local_action_input(input)?;
+            let (reply, _) = execute_script(&self.binding, &self.vars, &batch, None)?;
+            let items = serde_json::from_value(reply.result.unwrap_or(Value::Null))
+                .map_err(|_| Error::Invalid("item code must return a list of objects with json and optional source indexes".into()))?;
+            return Ok(CodeOutput {
+                payload: crate::workflow_items::finish_local_action(input, items)?,
+                static_data: None,
+            });
+        }
         let scratch = self.binding.static_data.then(Data::default);
         let initial = self
             .static_data
@@ -317,19 +330,7 @@ fn run_code(
         write_plan(&mut output, binding, "code")?;
         return Ok((output, None));
     }
-    let (response, updated) = run_or_error(binding, vars, input, static_data);
-    if !response.ok {
-        return Err(Error::Invalid(
-            response
-                .error
-                .unwrap_or_else(|| "code execution failed".into()),
-        ));
-    }
-    if let Some(updated) = &updated {
-        updated.validate()?;
-    } else if static_data.is_some() {
-        return Err(Error::Invalid("code sandbox omitted static data".into()));
-    }
+    let (response, updated) = execute_script(binding, vars, input, static_data)?;
     let mut output = input.clone();
     output.insert("kind".into(), json!("code"));
     output.insert(
@@ -353,6 +354,28 @@ fn run_code(
     }
     crate::model::validate_payload(&output)?;
     Ok((output, updated))
+}
+
+fn execute_script(
+    binding: &CodeBinding,
+    vars: &BTreeMap<String, String>,
+    input: &Payload,
+    static_data: Option<&Data>,
+) -> Result<(CodeTestResponse, Option<Data>)> {
+    let (response, updated) = run_or_error(binding, vars, input, static_data);
+    if !response.ok {
+        return Err(Error::Invalid(
+            response
+                .error
+                .unwrap_or_else(|| "code execution failed".into()),
+        ));
+    }
+    if let Some(updated) = &updated {
+        updated.validate()?;
+    } else if static_data.is_some() {
+        return Err(Error::Invalid("code sandbox omitted static data".into()));
+    }
+    Ok((response, updated))
 }
 
 fn write_plan(output: &mut Payload, binding: &CodeBinding, node_id: &str) -> Result<()> {

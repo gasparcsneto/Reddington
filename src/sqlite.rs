@@ -769,6 +769,9 @@ pub(crate) fn seed_run(
     now: i64,
     replay_of: Option<i64>,
 ) -> Result<i64> {
+    if selected.workflow.item_mode {
+        crate::workflow_items::validate_input(&request.input, request.stop_after.as_deref())?;
+    }
     tx.execute(
         "INSERT INTO runs(workflow_id,revision,idempotency_key,input,state,created_ms,replay_of)
          VALUES (?1,?2,?3,?4,'queued',?5,?6)",
@@ -1257,7 +1260,14 @@ impl ExecutionQueue for SqliteStore {
             cost_usd: spent.map_or(0.0, |spent| spent.cost_usd),
             month_left_usd: month_left,
         };
-        let input: String = if node.kind == NodeKind::Join {
+        let item_input = if workflow.item_mode {
+            Some(crate::workflow_items::claim_input(
+                &tx, run_id, &node, &run_input,
+            )?)
+        } else {
+            None
+        };
+        let input: String = if item_input.is_some() || node.kind == NodeKind::Join {
             "{}".into()
         } else if let Some(parent) = parent {
             tx.query_row(
@@ -1360,7 +1370,11 @@ impl ExecutionQueue for SqliteStore {
         Ok(Some(Claim {
             run_id,
             node,
-            input: decode(&input)?,
+            input: match item_input {
+                Some(items) => items,
+                None => decode(&input)?,
+            },
+            item_mode: workflow.item_mode,
             worker: worker.to_owned(),
             epoch: epoch + 1,
             attempt: attempt + 1,
@@ -1461,6 +1475,21 @@ impl SqliteStore {
         static_data: Option<&crate::workflow_static_data::Change>,
     ) -> Result<()> {
         let mut validated = output.clone();
+        let item_ports = if claim.item_mode {
+            match crate::workflow_items::resolved_ports(&claim.node, output) {
+                Ok(ports) => Some(ports),
+                Err(error) => {
+                    return self.fail_with_reason(
+                        claim,
+                        Failure::InvalidOutput,
+                        &error.to_string(),
+                        clock(),
+                    );
+                }
+            }
+        } else {
+            None
+        };
         let checked = crate::workflow_output_schema::attach(&claim.node, &mut validated)
             .and_then(|()| validate_payload(&validated));
         if let Err(error) = checked {
@@ -1512,7 +1541,14 @@ impl SqliteStore {
                     now,
                 )?;
             } else {
-                finish_step(&tx, claim.run_id, &claim.node.id, output, now)?;
+                finish_step_with_ports(
+                    &tx,
+                    claim.run_id,
+                    &claim.node.id,
+                    output,
+                    item_ports.as_deref(),
+                    now,
+                )?;
             }
         }
         tx.commit()?;
@@ -1741,18 +1777,29 @@ pub(crate) fn finish_step(
     output: &Payload,
     now: i64,
 ) -> Result<()> {
+    finish_step_with_ports(tx, run, node, output, None, now)
+}
+
+fn finish_step_with_ports(
+    tx: &Transaction<'_>,
+    run: i64,
+    node: &str,
+    output: &Payload,
+    item_ports: Option<&[Port]>,
+    now: i64,
+) -> Result<()> {
     let joined_graph = workflow_join::enabled(tx, run)?;
-    let joined = if joined_graph {
+    let joined = if joined_graph && item_ports.is_none() {
         workflow_join::output(tx, run, node)?
     } else {
         None
     };
-    let decision = if joined.is_none() {
+    let decision = if joined.is_none() && item_ports.is_none() {
         Decision::for_step(tx, run, node)?
     } else {
         None
     };
-    let switch = if decision.is_none() {
+    let switch = if decision.is_none() && item_ports.is_none() {
         crate::workflow_switch::SwitchDecision::for_step(tx, run, node)?
     } else {
         None
@@ -1782,7 +1829,17 @@ pub(crate) fn finish_step(
         params![run, node, encode(output)?],
     )?;
     event(tx, run, Some(node), "step.succeeded", now)?;
-    if joined_graph {
+    if let Some(item_ports) = item_ports {
+        if let [only] = item_ports
+            && only != &Port::Main
+        {
+            tx.execute(
+                "UPDATE steps SET chosen_branch=?3 WHERE run_id=?1 AND node_id=?2",
+                params![run, node, only.as_str()],
+            )?;
+        }
+        workflow_join::resolve_ports(tx, run, node, Some(item_ports), now)?;
+    } else if joined_graph {
         if let Some(choice) = &decision {
             choice.record_selection(tx, run, node, now)?;
         }
