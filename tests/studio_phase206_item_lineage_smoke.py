@@ -40,6 +40,40 @@ def check_joined(result, count):
                                   for node in ("left", "right")], item
 
 
+def check_local_actions(base):
+    workflow = {
+        "schema_version": 32, "id": "item-actions", "name": "Item code and loop", "item_mode": True,
+        "nodes": [
+            {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
+            {"id": "combine", "kind": "code", "code": {"script":
+                "numbers = [item['n'] for item in input['items']]\n"
+                "result = [{'json': {'n': sum(numbers)}, 'sources': [0, 1]}]"}},
+            {"id": "loop", "kind": "loop", "loop": {"items_path": "items", "action_kind": "template",
+                                                        "template": '{"seen": {{item.n}}}'}},
+        ],
+        "edges": [
+            {"from": before, "from_port": "main", "to": after, "to_port": "main"}
+            for before, after in (("start", "combine"), ("combine", "loop"))
+        ],
+    }
+    save(base, workflow)
+    run = run_to_end(base, "item-actions", {"items": [{"n": 3}, {"n": 4}]})
+    assert run["state"] == "succeeded", run
+    combined = next(step["output"]["items"] for step in run["steps"] if step["node_id"] == "combine")
+    assert combined == [{"json": {"n": 7}, "paired": [{"node": "start", "port": "main", "index": index}
+                                                      for index in range(2)]}], combined
+    assert run["output"]["loop"]["items"] == [{"json": {"seen": 7}, "paired": [
+        {"node": "combine", "port": "main", "index": 0}]}], run
+
+    workflow["id"] = "item-invalid"
+    workflow["nodes"][1]["code"]["script"] = "result = [{'json': {}, 'sources': [9]}]"
+    save(base, workflow)
+    invalid = run_to_end(base, "item-invalid", {"items": [{"n": 1}]})
+    assert invalid["state"] == "dead_letter", invalid
+    failed = next(step for step in invalid["steps"] if step["node_id"] == "combine")
+    assert "source index is outside" in failed["failure"], failed
+
+
 def main():
     with TemporaryDirectory() as folder, launch(test_binary(), Path(folder) / "items.sqlite") as base:
         browser = "--browser" in sys.argv
@@ -61,6 +95,7 @@ def main():
         reply = call(base, f"/api/chat/sessions/{session}/messages", method="POST",
                      payload={"content": "Run this workflow with the conversation input."})["assistant"]
         check_joined(call(base, f"/api/runs/{reply['run_id']}"), 1)
+        check_local_actions(base)
     print(json.dumps({"studio_phase206_item_lineage": "passed"}))
 
 

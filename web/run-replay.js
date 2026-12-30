@@ -24,7 +24,7 @@ function lineageDetails(lineage, steps, go) {
   for (const item of lineage.items) {
     const row = document.createElement('li')
     row.textContent = `${item.port}[${item.index}]`
-    if (!item.paired.length) row.append(' · root item')
+    if (!item.paired.length) row.append(' · no linked source')
     for (const source of item.paired) {
       const sourceStep = steps.findIndex(candidate => candidate.node_id === source.node)
       const parent = document.createElement('button')
@@ -200,6 +200,7 @@ export function runReplay({
   }
 
   function pinStep() {
+    if (getDoc?.()?.item_mode) throw new Error('Pinning is unavailable in item mode.')
     const step = currentStep()
     if (!step) throw new Error('Scrub to a step before pinning its output.')
     const run = getRun?.()

@@ -6,12 +6,13 @@ use crate::workflow_conditions::Port;
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const MAX_ITEMS: usize = 256;
 const MAX_PREVIEW_ITEMS: usize = 16;
+const ITEM_SCHEMA_VERSION: u32 = 32;
 
-#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Link {
     node: String,
@@ -66,9 +67,9 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
     if !workflow.item_mode {
         return Ok(());
     }
-    if workflow.schema_version != crate::model::MAX_SCHEMA {
+    if workflow.schema_version < ITEM_SCHEMA_VERSION {
         return Err(Error::Invalid(
-            "item mode requires the current workflow schema".into(),
+            "item mode requires workflow schema 32 or later".into(),
         ));
     }
     for node in &workflow.nodes {
@@ -82,6 +83,8 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 | NodeKind::Join
                 | NodeKind::Condition
                 | NodeKind::Batch
+                | NodeKind::Code
+                | NodeKind::Loop
         ) || node.disabled
             || crate::workflow_pin::is_pinned(node)
             || node.output_schema.is_some()
@@ -100,6 +103,27 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 .is_some_and(|path| matches!(path, [only] if only == "items"))
         {
             return Err(Error::Invalid("item mode batch path must be items".into()));
+        }
+        if node
+            .code
+            .as_ref()
+            .is_some_and(|binding| binding.static_data)
+        {
+            return Err(Error::Invalid(
+                "static data is unavailable on code nodes in item mode".into(),
+            ));
+        }
+        if node.loop_node.as_ref().is_some_and(|binding| {
+            !matches!(
+                binding.action_kind,
+                crate::workflow_loop::LoopActionKind::Template
+                    | crate::workflow_loop::LoopActionKind::Code
+            ) || !matches!(binding.items_path.as_str(), "" | "items")
+                || binding.fallback_items.is_some()
+        }) {
+            return Err(Error::Invalid(
+                "item loops require their input items and a template or code action".into(),
+            ));
         }
     }
     Ok(())
@@ -201,7 +225,9 @@ pub(crate) fn claim_input(
                     && let Some(merged) = items.get_mut(index)
                 {
                     merged.json.extend(item.json);
-                    merged.paired.push(link);
+                    if !merged.paired.contains(&link) {
+                        merged.paired.push(link);
+                    }
                 } else {
                     items.push(Item {
                         json: item.json,
@@ -258,4 +284,73 @@ pub(crate) fn resolved_ports(node: &Node, output: &Payload) -> Result<Vec<Port>>
         }
     }
     Ok(ports)
+}
+
+/// Send plain objects to code and local loops; the runtime owns the links.
+pub(crate) fn local_action_input(input: &Payload) -> Result<Payload> {
+    let items = unpack(input.clone())?;
+    Ok(Payload::from_iter([(
+        "items".into(),
+        Value::Array(
+            items
+                .into_iter()
+                .map(|item| Value::Object(item.json))
+                .collect(),
+        ),
+    )]))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct LocalResult {
+    pub json: Payload,
+    #[serde(default)]
+    pub sources: Option<Vec<usize>>,
+}
+
+pub(crate) fn finish_local_action(input: &Payload, results: Vec<LocalResult>) -> Result<Payload> {
+    if results.len() > MAX_ITEMS {
+        return Err(Error::Invalid("item batch exceeds 256 items".into()));
+    }
+    let input = unpack(input.clone())?;
+    let same_count = input.len() == results.len();
+    let items = results
+        .into_iter()
+        .enumerate()
+        .map(|(index, result)| {
+            let sources = match result.sources {
+                Some(sources) => sources,
+                None if same_count => vec![index],
+                None => {
+                    return Err(Error::Invalid(
+                        "item output needs source indexes when its count changes".into(),
+                    ));
+                }
+            };
+            let mut seen = BTreeSet::new();
+            let mut linked = BTreeSet::new();
+            let mut paired = Vec::new();
+            for source in sources {
+                let original = input.get(source).ok_or_else(|| {
+                    Error::Invalid("item source index is outside the input batch".into())
+                })?;
+                if !seen.insert(source) {
+                    return Err(Error::Invalid(
+                        "an item source index can only appear once".into(),
+                    ));
+                }
+                for link in &original.paired {
+                    if linked.insert(link) {
+                        paired.push(link.clone());
+                    }
+                }
+            }
+            Ok(Item {
+                json: result.json,
+                paired,
+                port: None,
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    pack(items)
 }

@@ -104,6 +104,17 @@ fn item_mode_keeps_empty_batches_and_refuses_unadapted_effects() {
         Err(Error::Invalid(_))
     ));
     publish(&mut store, item_graph(), None);
+    for items in [json!([42]), json!(vec![json!({}); 257])] {
+        let request = StartRun {
+            workflow_id: "joined".into(),
+            input: serde_json::from_value(json!({"items":items})).unwrap(),
+            revision: None,
+            idempotency_key: None,
+            stop_after: None,
+        };
+        assert!(matches!(store.submit(request, 1), Err(Error::Invalid(_))));
+    }
+    assert_eq!(store.stats().unwrap().queued, 0);
     let run = queue(&mut store, 1, json!({"items":[]}));
     for _ in 0..5 {
         assert!(tick(&mut store, &PureExecutor, "worker", || 2).unwrap());
@@ -277,6 +288,30 @@ fn item_join_by_position_preserves_both_parents() {
             ])
         );
     }
+}
+
+#[test]
+fn legacy_graphs_keep_items_as_an_ordinary_payload_field() {
+    let path = Database::new();
+    let mut store = path.open();
+    publish(&mut store, graph(), None);
+    let run = queue(&mut store, 1, json!({"items":[{"n":7},{"n":9}]}));
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 2).unwrap());
+    }
+    let view = store.run(run).unwrap();
+    assert_eq!(
+        view.output["end"]["inputs"][0]["value"]["items"],
+        json!([{"n":7},{"n":9}])
+    );
+    let replay = serde_json::to_value(store.run_timeline(run).unwrap()).unwrap();
+    assert!(
+        replay["steps"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|step| step.get("item_lineage").is_none())
+    );
 }
 
 fn publication(document: Value, expected_revision: Option<i64>) -> Publication {

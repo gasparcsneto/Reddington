@@ -2,6 +2,12 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 206: track the sources of workflow items
+
+Enable **Track paired workflow items** in the workflow menu. Run it with `{"items":[{"id":1},{"id":2}]}`. A single ordinary JSON object also works as one item. A condition routes items individually. In the Join editor, append inputs in port order or merge by position. A positional merge preserves each originating link. Later ports supply values for conflicting keys, and unmatched items pass through.
+
+Use `input['items']` in a Python Code node. Return a list of objects with a `json` object and optional `sources` containing zero-based input indexes. For example, `result = [{'json': {'count': len(input['items'])}, 'sources': list(range(len(input['items'])))}]`. Supply sources explicitly when reordering or changing the number of items. Use a Batch node with path `items`, or a local Loop with `items` and a Template or Code action. Canvas and workflow Chat execute the same graph. In **Visual Replay**, expand **Item lineage** and select a linked node and port to inspect its step.
+
 ## Phase 205: keep small state between live workflow runs
 
 In the Canvas Code node, enable **Persist static data for live schedule and webhook runs**. Your Python script can read and edit `static_data['workflow']`, shared by enabled Code nodes in the same workflow, and `static_data['node']`, stored for that Code node. Each object holds at most 4 KiB of JSON. Keep credentials in the designated credential store.

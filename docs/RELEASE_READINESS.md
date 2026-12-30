@@ -349,6 +349,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of item lineage (Phase 206)
+
+- Item mode accepts schema 32 or later, up to 256 JSON objects per batch and the existing 64 KiB payload cap. Use it with triggers, Set, conditions, Join, Batch, sandboxed Code, and local template or Code loops. Versions saved without the option keep their single-payload semantics.
+- Replay rebuilds the item links in the new run. Canvas shows the first 16 items per step, with exact zero-based indexes on each port. The saved run retains the full result under existing retention limits. Code supplies source indexes when it changes item count or order.
+- External and as-yet unadapted nodes, plan and partial execution, pinned output, disabled nodes, output schemas and static data in Code use the legacy mode. The item runtime rejects such combinations during validation.
+
 ### Limits of workflow static data (Phase 205)
 
 - Opt in per graph Code node. The Python sandbox receives at most 4 KiB of JSON per scope. The workflow and node scopes belong to the saved workflow in its workspace. Code previews, manual runs, workflow Chat and replays get scratch objects that are discarded.
