@@ -1272,7 +1272,9 @@ impl ExecutionQueue for SqliteStore {
         } else {
             None
         };
-        let input: String = if item_input.is_some() || node.kind == NodeKind::Join {
+        let input: String = if node.join_first_produced {
+            encode(&workflow_join::first_produced(&tx, run_id, &node_id)?)?
+        } else if item_input.is_some() || node.kind == NodeKind::Join {
             "{}".into()
         } else if let Some(parent) = parent {
             tx.query_row(
@@ -1494,6 +1496,8 @@ impl SqliteStore {
                     );
                 }
             }
+        } else if claim.node.join_first_produced {
+            Some(vec![Port::Main])
         } else {
             None
         };

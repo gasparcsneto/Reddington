@@ -349,11 +349,16 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 - Execute Once selects one incoming item before any action or batch slice. Always Output Data creates an unpaired empty object on the primary output. Both are explicit options for supported item-mode action nodes. Legacy graphs and previously published revisions keep their saved settings.
 - Item errors settle at the step level after retries. Continue and Route error reshape that step's inputs into annotated items. An oversized rejected batch retains bounded failure information. These options do not give external effects permission to retry.
-- Error output from a placeholder, expanded node or ambiguous mapping requires review.
+- Errors from placeholder or ambiguous mappings require review. Phase 209 covers bounded, directly mapped Set and Template chains.
+
+### Limits of error routing for expanded imports (Phase 209)
+
+- First produced input applies to schema 32 legacy Joins. It selects the first successfully produced payload in declared port order. Synthesized Joins cover enabled Set and Template chains within the existing eight-port and graph limits.
+- Unsupported mappings stay visible in the conversion report. An ambiguous external effect continues to stop before normal error routing. Automatic item settings for expanded templates still require an item-mode adapter.
 
 ### Limits of item settings in imported plans (Phase 208)
 
-- Automatic transfer requires directly mapped triggers, Set nodes and conditions. Other imported graphs retain their existing conversion and report the item flags for review. Error output from a single converted action can be wired directly. Expansions still require a manual error mapping.
+- Automatic transfer requires directly mapped triggers, Set nodes and conditions. Other imported graphs retain their existing conversion and report the item flags for review.
 - The imported Plan can be saved and previewed using the static planner. Run admission requires a published revision with an executable policy. Mixed Plan and executable node policies are rejected for item graphs.
 
 ### Limits of item lineage (Phase 206)

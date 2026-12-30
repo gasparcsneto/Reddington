@@ -106,6 +106,18 @@ pub(crate) fn output(tx: &Transaction<'_>, run: i64, node: &str) -> Result<Optio
     Ok((!inputs.is_empty()).then(|| Payload::from_iter([("inputs".to_owned(), json!(inputs))])))
 }
 
+pub(crate) fn first_produced(tx: &Transaction<'_>, run: i64, node: &str) -> Result<Payload> {
+    let output: String = tx.query_row(
+        "SELECT s.output FROM workflow_inputs i JOIN steps s
+           ON s.run_id=i.run_id AND s.node_id=i.source_id
+         WHERE i.run_id=?1 AND i.node_id=?2 AND i.state='produced'
+         ORDER BY i.ordinal LIMIT 1",
+        params![run, node],
+        |row| row.get(0),
+    )?;
+    decode(&output)
+}
+
 pub(crate) fn resolve(
     tx: &Transaction<'_>,
     run: i64,

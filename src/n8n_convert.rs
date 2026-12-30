@@ -6,7 +6,7 @@
 //! and listed in the report.
 use crate::expression_filters;
 use crate::integrations_hub::slug;
-use crate::model::{Error, MAX_SCHEMA, Result, Workflow, valid_id};
+use crate::model::{Error, MAX_NODES, MAX_SCHEMA, Result, Workflow, valid_id};
 use crate::model_providers::contains_secret_material;
 use crate::workflow_conditions::Predicate;
 use crate::workflow_nodes::{parse_schedule, valid_http_method, valid_webhook_path};
@@ -2129,6 +2129,9 @@ fn needed_schema(nodes: &[Value]) -> u32 {
     nodes
         .iter()
         .map(|node| {
+            if node["join_first_produced"] == json!(true) {
+                return MAX_SCHEMA;
+            }
             let tests = node
                 .get("predicate")
                 .and_then(|predicate| serde_json::from_value::<Predicate>(predicate.clone()).ok())
@@ -2280,6 +2283,47 @@ fn settle_joins(
     passed
 }
 
+/// Route errors from an expanded chain into a Join that preserves the first
+/// failed step's payload. The remaining actions are skipped by normal port
+/// resolution. Only bounded Set/template chains use this conversion.
+fn route_expanded_error(
+    stages: &[String],
+    nodes: &mut Vec<Value>,
+    edges: &mut Vec<Value>,
+    taken: &mut BTreeSet<String>,
+) -> bool {
+    if !(2..=MAX_JOIN_INPUTS).contains(&stages.len())
+        || nodes.len() >= MAX_NODES
+        || edges.len() + stages.len() >= MAX_NODES
+    {
+        return false;
+    }
+    let stem: String = stages[0].chars().take(47).collect();
+    let Some(collector) = (1..=MAX_NODES)
+        .map(|index| format!("{stem}-errors-{index}"))
+        .find(|id| taken.insert(id.clone()))
+    else {
+        return false;
+    };
+    for edge in edges.iter_mut().filter(|edge| {
+        edge["from"].as_str() == stages.last().map(String::as_str) && edge["from_port"] == "error"
+    }) {
+        edge["from"] = json!(collector);
+        edge["from_port"] = json!("main");
+    }
+    let ports: Vec<String> = (0..stages.len()).map(join_port).collect();
+    for (id, port) in stages.iter().zip(&ports) {
+        if let Some(node) = nodes.iter_mut().find(|node| node["id"] == *id) {
+            node["on_error"] = json!("route_error");
+        }
+        edges.push(json!({ "from": id, "from_port": "error", "to": collector, "to_port": port }));
+    }
+    nodes.push(json!({
+        "id": collector, "kind": "join", "inputs": ports, "join_first_produced": true
+    }));
+    true
+}
+
 /// Best-effort conversion of an exported n8n workflow. Returns the workflow
 /// document plus a report of mapped nodes and what still needs attention.
 pub fn convert_n8n(source: &Value) -> Result<Value> {
@@ -2374,6 +2418,7 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
             });
         }
         let mut ids = Vec::new();
+        let native_start = converted.len();
         for (step, mut value) in piece.nodes.into_iter().enumerate() {
             let root = matches!(value["kind"].as_str(), Some("manual" | "trigger"));
             if step == 0
@@ -2434,7 +2479,16 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
                 && head.is_some_and(|node| {
                     !matches!(node["kind"].as_str(), Some("manual" | "trigger" | "join"))
                 });
-            error_routes.insert(original, (last.clone(), kind, direct));
+            let expanded = ids.len() > 1
+                && !off
+                && !piece.placeholder
+                && converted[native_start..].iter().all(|node| {
+                    node["kind"] == "set" || node["transform"]["operation"] == "template"
+                });
+            error_routes.insert(
+                original,
+                (last.clone(), kind, direct, expanded.then(|| ids.clone())),
+            );
         }
         mapped.push(entry);
         pieces.insert(original, (first, last, piece.ports));
@@ -2547,7 +2601,7 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
             && known.contains(edge["to"].as_str().unwrap_or(""))
     });
     let mut unresolved_error = false;
-    for (original, (id, kind, direct)) in error_routes {
+    for (original, (id, kind, direct, stages)) in error_routes {
         let wired = edges
             .iter()
             .any(|edge| edge["from"] == id && edge["from_port"] == "error");
@@ -2556,7 +2610,11 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
             && let Some(node) = converted.iter_mut().find(|node| node["id"] == id)
         {
             node["on_error"] = json!("route_error");
-        } else {
+        } else if !(wired
+            && stages.is_some_and(|stages| {
+                route_expanded_error(&stages, &mut converted, &mut edges, &mut taken)
+            }))
+        {
             unresolved_error = true;
             pending.push(json!({ "node": original, "type": kind,
                 "reason": "this node sent its errors to a second output in n8n; it needs a directly mapped node with an error branch (On error: Route error branch)" }));

@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 209: retain error outputs of expanded Set nodes
+
+An n8n Set node can become several Set and Template actions. If its error output is wired, a compatible conversion connects failures from those actions to a Join. The Join uses **First produced input** and passes the failed step's payload to the original recovery branch after retries. Success keeps the ordinary branch. In a legacy Join, use **Include each input** for the existing list of produced and skipped inputs.
+
 ## Phase 208: import item settings safely
 
 Use **Preview conversion** in the Integrations panel to check the n8n export. A directly mapped graph of triggers, Set nodes and conditions carries the item switches into the imported Plan. Review the option in the node editor and use **Preview plan** to inspect the saved graph. Publish an executable revision before starting a run from Canvas or Chat. The conversion report lists flags that need manual review when the graph uses an unadapted node or an ambiguous error branch.
