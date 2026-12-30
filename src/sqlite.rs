@@ -400,6 +400,8 @@ impl SqliteStore {
         crate::workflow_static_data::migrate(&tx)?;
         workflow_wait::migrate_signal_waits(&tx)?;
         crate::workflow_wait_webhook::migrate(&tx)?;
+        crate::workflow_drafts::migrate(&tx)?;
+        crate::studio_triggers::migrate_publication_pins(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -829,6 +831,12 @@ pub(crate) fn seed_run(
     Ok(run_id)
 }
 
+struct TriggerAdmission<'a> {
+    source: &'a str,
+    live: bool,
+    registration: Option<&'a crate::studio_triggers::TriggerRegistration>,
+}
+
 impl SqliteStore {
     fn submit_run(
         &mut self,
@@ -837,7 +845,7 @@ impl SqliteStore {
         replay_of: Option<i64>,
         fixture: Option<&str>,
         domain: Option<&str>,
-        trigger: Option<(&str, bool)>,
+        trigger: Option<TriggerAdmission<'_>>,
     ) -> Result<Admission> {
         validate_payload(&request.input)?;
         // A key is an id, except a publication's, which has a shape no id
@@ -853,6 +861,11 @@ impl SqliteStore {
         }
         let input = encode(&request.input)?;
         let tx = self.write()?;
+        if let Some(admission) = trigger.as_ref()
+            && let Some(registration) = admission.registration
+        {
+            Self::publication_still_admitted(&tx, registration, admission.live)?;
+        }
         if let Some(key) = &request.idempotency_key {
             let prior = tx.query_row(
                 "SELECT id,revision,input,idempotency_domain FROM runs WHERE workflow_id=?1 AND idempotency_key=?2",
@@ -911,7 +924,7 @@ impl SqliteStore {
             return Err(Error::Capacity);
         }
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
-        if let Some((source, live)) = trigger {
+        if let Some(TriggerAdmission { source, live, .. }) = trigger {
             tx.execute(
                 "UPDATE runs SET trigger_source=?2 WHERE id=?1",
                 params![run_id, source],
@@ -944,9 +957,21 @@ impl SqliteStore {
         request: StartRun,
         source: &str,
         live: bool,
+        registration: Option<&crate::studio_triggers::TriggerRegistration>,
         now: i64,
     ) -> Result<Admission> {
-        self.submit_run(request, now, None, None, None, Some((source, live)))
+        self.submit_run(
+            request,
+            now,
+            None,
+            None,
+            None,
+            Some(TriggerAdmission {
+                source,
+                live,
+                registration,
+            }),
+        )
     }
 
     pub fn replay_mcp(&mut self, id: i64, fixture: &str, now: i64) -> Result<Admission> {

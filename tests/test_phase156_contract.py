@@ -129,8 +129,11 @@ class Phase156ContractTests(unittest.TestCase):
         # The call that queues the run lets its receipts go.
         api = squash(read("src/studio_triggers_api.rs"))
         self.assertIn("letlive=prepared.live;", api)
-        self.assertIn("letrun_id=store.submit_trigger_run(&workflow_id,input,&source,live,started)?;", api)
-        self.assertIn("let_=store.release_file_receipts(&held);Ok(run_id)", api)
+        admission = squash(body_of(read("src/studio_triggers_api.rs"), "async fn submit_prepared("))
+        self.assertIn("ifregistration.publication_revision.is_some()", admission)
+        release = admission.index("let_=store.release_file_receipts(&held);Ok(run_id)")
+        self.assertLess(admission.index("store.submit_published_trigger(&registration,input,live,started)?"), release)
+        self.assertLess(admission.index("store.submit_trigger_run(&workflow_id,input,&source,live,started)?"), release)
         self.assertIn("prepared.held_files=kept.file_ids.clone();", api)
         # Only a file that still has its receipt is taken back.
         back = squash(method_of(receipts, "    pub fn take_back_held_files("))

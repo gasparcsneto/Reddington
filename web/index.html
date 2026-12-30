@@ -1067,6 +1067,11 @@
         <button id="new" type="button" aria-label="New workflow">＋</button>
       </div>
       <nav id="workflows" aria-label="Saved workflows"></nav>
+      <section id="workflow-draft-section" hidden>
+        <h2>Drafts</h2>
+        <nav id="workflow-draft-list" aria-label="Workflow drafts"></nav>
+        <p id="workflow-draft-status" role="status"></p>
+      </section>
       <section class="history">
         <h2>Run history</h2>
         <div id="runs"></div>
@@ -2977,7 +2982,8 @@
           <p id="trigger-next-run">Register a schedule to preview the next run.</p>
         </div>
         <div class="chat-actions">
-          <button id="trigger-sync" type="button">Register / Sync Trigger</button>
+          <button id="trigger-sync" type="button">Publish triggers</button>
+          <button id="trigger-unpublish" type="button">Unpublish triggers</button>
           <button id="trigger-test-fire" type="button">Test Fire</button>
         </div>
         <label for="trigger-test-payload">Test payload JSON

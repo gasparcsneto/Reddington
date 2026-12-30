@@ -42,6 +42,7 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/access/members", Owner, Owner),
     // Building and running.
     ("/api/workflows", Viewer, Editor),
+    ("/api/workflow-drafts", Editor, Editor),
     ("/api/workflows/{id}/publish", Viewer, Owner),
     (
         "/api/workflows/{id}/revisions/{revision}/schedule-revocation",

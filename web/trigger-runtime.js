@@ -227,22 +227,56 @@ export function triggerRuntime({
   }
 
   async function syncActiveWorkflow() {
+    const workflowId = getDoc?.()?.id
+    const workspace = scoped('/')
     if (saveWorkflow) await saveWorkflow()
     const doc = getDoc?.()
-    if (!doc) throw new Error('Open a workflow before registering triggers.')
+    if (workflowId !== doc?.id || workspace !== scoped('/')) {
+      throw new Error('The open workflow changed before trigger publication.')
+    }
+    const revision = getRevision?.()
+    if (!doc || !revision) throw new Error('Save a workflow revision before publishing triggers.')
     const result = await request(scoped('/api/triggers/sync'), {
-      workspace_id: undefined,
       workflow_id: doc.id,
-      workflow: doc,
+      publication_revision: revision,
     })
     await refresh()
-    message?.(`Registered ${result.triggers?.length ?? 0} trigger${(result.triggers?.length ?? 0) === 1 ? '' : 's'}.`)
+    message?.(`Published ${result.triggers?.length ?? 0} trigger(s) for revision ${revision}.`)
     return result
   }
 
+  async function unpublishActiveWorkflow() {
+    const doc = getDoc?.()
+    const published = state.triggers.find(trigger => trigger.workflow_id === doc?.id
+      && trigger.enabled && trigger.publication_revision)
+    if (!published) throw new Error('This workflow has no active trigger publication.')
+    await request(scoped(`/api/triggers/publications/${encodeURIComponent(doc.id)}`),
+      { publication_revision: published.publication_revision }, 'DELETE')
+    await refresh()
+    message?.(`Unpublished triggers for revision ${published.publication_revision}.`)
+  }
+
+  async function testRegistration(node) {
+    if (!node || node.kind !== 'trigger') throw new Error('Select a trigger to test.')
+    const existing = registrationFor(node)
+    if (existing) return existing
+    const workflowId = getDoc?.()?.id
+    const workspace = scoped('/')
+    if (saveWorkflow) await saveWorkflow()
+    const doc = getDoc?.()
+    if (!doc || doc.id !== workflowId || workspace !== scoped('/')) {
+      throw new Error('The open workflow changed before preparing the trigger test.')
+    }
+    const registered = await request(scoped('/api/triggers/tests'), {
+      workflow_id: doc.id,
+      node_id: node.id,
+    })
+    await refresh()
+    return registered
+  }
+
   async function testFire(node) {
-    const registration = registrationFor(node) ?? (await syncActiveWorkflow(), registrationFor(node))
-    if (!registration) throw new Error('Register this trigger before test firing.')
+    const registration = await testRegistration(node)
     let payload = {}
     const raw = byId('trigger-test-payload')?.value?.trim()
     if (raw) payload = JSON.parse(raw)
@@ -326,8 +360,7 @@ export function triggerRuntime({
       message?.('Stopped listening.')
       return null
     }
-    const registration = registrationFor(node) ?? (await syncActiveWorkflow(), registrationFor(node))
-    if (!registration) throw new Error('Register this trigger before listening for a test call.')
+    const registration = await testRegistration(node)
     const shown = await request(`/api/triggers/${encodeURIComponent(registration.id)}/listen`, {})
     const listening = { id: registration.id, node: node.id, timer: null, seen: false, watched: false }
     state.listening = listening
@@ -354,7 +387,8 @@ export function triggerRuntime({
         const title = document.createElement('strong')
         title.textContent = `${item.workflow_name} · ${item.node_id}`
         const meta = document.createElement('span')
-        meta.textContent = `${item.trigger_type} · ${item.enabled ? 'Active' : 'Paused'} · fired ${item.trigger_count} · last ${formatTime(item.last_triggered_at)}`
+        const published = item.publication_revision ? ` · revision ${item.publication_revision}` : ''
+        meta.textContent = `${item.trigger_type} · ${item.enabled ? 'Active' : 'Paused'}${published} · fired ${item.trigger_count} · last ${formatTime(item.last_triggered_at)}`
         const url = document.createElement('code')
         url.textContent = item.webhook_url || item.schedule_expr || 'manual'
         const actions = document.createElement('div')
@@ -502,6 +536,7 @@ export function triggerRuntime({
     byId('triggers-history-close')?.addEventListener('click', () => close())
     byId('triggers-history-refresh')?.addEventListener('click', () => runUi(() => refresh()))
     byId('trigger-sync')?.addEventListener('click', () => runUi(() => syncActiveWorkflow()))
+    byId('trigger-unpublish')?.addEventListener('click', () => runUi(() => unpublishActiveWorkflow()))
     byId('trigger-test-fire')?.addEventListener('click', () => runUi(async () => {
       const doc = getDoc?.()
       const node = doc?.nodes?.find(item => item.kind === 'trigger')
