@@ -19,7 +19,7 @@ from studio_phase52_run_ceilings_smoke import call, chain, save
 
 
 @contextmanager
-def lab(*, padding=0, peer_closed=None, response_delay_by_page=None):
+def lab(*, padding=0, peer_closed=None, response_delay_by_page=None, hold_page=None):
     dispatched = {}
     held = threading.Event()
     release = threading.Event()
@@ -34,7 +34,7 @@ def lab(*, padding=0, peer_closed=None, response_delay_by_page=None):
             page = int(parse_qs(url.query).get("page", ["1"])[0])
             seen = dispatched.setdefault(url.path, [])
             seen.append(page)
-            if url.path == "/interrupted":
+            if url.path == "/interrupted" and (hold_page is None or page == hold_page):
                 held.set()
                 if peer_closed is None:
                     release.wait(20)
@@ -50,7 +50,9 @@ def lab(*, padding=0, peer_closed=None, response_delay_by_page=None):
                         if disconnected:
                             peer_closed.set()
                             return
-            elif len(seen) == (2 if url.path in {"/paged", "/get"} else 1) and url.path != "/file":
+            elif url.path not in {"/interrupted", "/file"} and len(seen) == (
+                2 if url.path in {"/paged", "/get"} else 1
+            ):
                 self.connection.shutdown(socket.SHUT_RDWR)
                 return
             if response_delay_by_page and page in response_delay_by_page:

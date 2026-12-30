@@ -11,6 +11,15 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Preserve mutating item batch receipts across recovery (Phase 223)
+
+- Replay of an interrupted HTTP item batch requires reconciliation when the source has a confirmed or indeterminate effect. A batch with only proven unsent operations can replay. The recovery check restarts a worker while a local peer holds its second request.
+
+### Route empty item results in the Switch editor (Phase 222)
+
+- The item editor exposes two Switch output modes. With zero produced items, one empty result can go to the first port with links to the received items. Older revisions keep their saved default-port behavior.
+- A Switch with Route error branch accepts a connection to its error output alongside the named success routes.
+
 ### Retain Execute Once on compatible Switch imports (Phase 220)
 
 - A compatible first-match Switch import retains Execute Once in the saved Plan. The converter keeps emitting review notes for routing options whose behavior cannot be preserved.

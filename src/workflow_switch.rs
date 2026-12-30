@@ -41,6 +41,15 @@ pub struct SwitchBinding {
     pub rules: Vec<SwitchRule>,
     #[serde(default = "default_branch")]
     pub default_branch: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_routing: Option<ItemSwitchRouting>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ItemSwitchRouting {
+    FirstOutput,
+    DiscardUnmatched,
 }
 
 fn default_branch() -> String {
@@ -188,7 +197,9 @@ impl SwitchBinding {
 
     pub fn branches(&self) -> Vec<String> {
         let mut branches: Vec<String> = self.rules.iter().map(|rule| rule.branch.clone()).collect();
-        if !branches.iter().any(|branch| branch == &self.default_branch) {
+        if self.item_routing != Some(ItemSwitchRouting::DiscardUnmatched)
+            && !branches.iter().any(|branch| branch == &self.default_branch)
+        {
             branches.push(self.default_branch.clone());
         }
         branches

@@ -890,6 +890,11 @@ impl SqliteStore {
 
         let selected = revision(&tx, &request.workflow_id, request.revision)?;
         check_admission(&selected, fixture)?;
+        if let Some(source) = replay_of
+            && selected.workflow.item_mode
+        {
+            crate::dispatch_receipts::check_item_batch_replay(&tx, source, &selected.workflow)?;
+        }
         if permission::workflow_blocks_execution(&selected.workflow) {
             return Err(Error::Invalid(
                 "plan mode does not execute workflows".into(),
@@ -1483,8 +1488,12 @@ impl SqliteStore {
     ) -> Result<()> {
         let mut validated = output.clone();
         let item_ports = if claim.item_mode {
-            let ports = crate::workflow_items::ensure_output(&claim.node, &mut validated)
-                .and_then(|()| crate::workflow_items::resolved_ports(&claim.node, &validated));
+            let ports = crate::workflow_items::ensure_output(
+                &claim.node,
+                Some(&claim.input),
+                &mut validated,
+            )
+            .and_then(|()| crate::workflow_items::resolved_ports(&claim.node, &validated));
             match ports {
                 Ok(ports) => Some(ports),
                 Err(error) => {

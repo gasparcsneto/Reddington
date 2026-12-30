@@ -367,12 +367,16 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 ### Limits of item settings on imported Switch nodes (Phase 220)
 
-- Import carries Execute Once for strict, case-sensitive first-match switches with compatible fallback mapping and an otherwise compatible item graph. Ambiguous fallback, multiple matches or imported Always Output Data require manual review. The Plan remains static until it is explicitly published as executable.
+- Import carries Execute Once for strict, case-sensitive first-match switches with compatible fallback mapping and an otherwise compatible item graph. The Plan remains static until it is explicitly published as executable. Always Output Data on the imported Switch still requires review.
+- Phase 222 adds two editable item-routing modes to the Studio Switch. A Switch set to discard unmatched items has no default output. In the first-output mode, a populated default output suppresses synthetic items. When every output is empty and Always Output Data is enabled, the first declared port gets an empty item with input links. Existing revisions keep their saved output rules.
+- An explicitly configured Switch error edge receives a bounded failure result. An empty successful batch uses the normal output policy.
+- The reference for synthetic first-port output and input links is the source behavior in the audited n8n revision. Reddington's runtime and smoke implement and verify the editable rules independently. [Audited n8n source](https://github.com/n8n-io/n8n/blob/e0804bab8702a0a0313b632e4180f3a3cfff4226/packages/core/src/execution-engine/workflow-execute.ts#L2224-L2268)
 
 ### Limits of mutating HTTP item batches (Phase 219)
 
 - The explicit ceiling is 2 to 16 requests. The full input count is checked before a request is sent. The node uses one approved run scope and checks the workspace and worker lease for each dispatch. Execute Once continues to use one item.
 - Requests are sequential. The worker gives each transport call the remaining batch budget. It lets an admitted transport outcome settle its receipt. An input preparation error before the first dispatch can follow the saved retry policy. A confirmed or indeterminate prefix prevents the batch from automatically repeating after failure, including on local output overflow. A new explicit run has its own receipt scope.
+- Phase 223 covers restart after the local peer receives position two. The laboratory advances the dead worker's lease deadline to avoid waiting for expiry. Position one remains acknowledged, position two remains indeterminate, and position three stays unsent. The exact cancellation boundary after acknowledging position one is covered in a deterministic store test, with no live timing assumption. Single and bulk replay of an unfinished batch with a possibly sent effect return a reconciliation error.
 - Pagination and saved responses still use the legacy HTTP contract. The local test exercises controlled HTTP peers and the existing receipt and approval paths.
 
 ### Limits of deactivation in item workflows (Phase 218)

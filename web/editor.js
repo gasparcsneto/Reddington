@@ -1235,7 +1235,7 @@ function draw() {
       const binding = node.switch ?? { rules: [], default_branch: 'default' }
       const switchBadge = document.createElement('span')
       switchBadge.className = 'node-badge'
-      switchBadge.textContent = `${binding.rules?.length ?? 0} rules · ${(binding.rules ?? []).map(rule => rule.branch).concat(binding.default_branch ?? 'default').join(', ')}`
+      switchBadge.textContent = `${binding.rules?.length ?? 0} rules · ${switchOutputBranches(binding).join(', ')}`
       badges.append(switchBadge)
     }
     if (node.kind === 'subworkflow') {
@@ -1402,7 +1402,7 @@ function draw() {
     }
     element.append(badges)
     const switchPorts = node.kind === 'switch'
-      ? ['input', ...((node.switch?.rules ?? []).map(rule => rule.branch)), node.switch?.default_branch ?? 'default']
+      ? ['input', ...switchOutputBranches(node.switch)]
       : null
     const ports = switchPorts ?? { manual: ['output'], trigger: ['output'], condition: ['input', 'true', 'false'], join: ['output'] }[node.kind] ?? ['input', 'output']
     if (node.on_error === 'route_error' && !ports.includes('error')) ports.push('error')
@@ -1686,6 +1686,8 @@ function renderInspector() {
     const binding = selected.switch ?? { rules: [], default_branch: 'default' }
     byId('switch-rules').value = JSON.stringify(binding.rules ?? [], null, 2)
     byId('switch-default').value = binding.default_branch ?? 'default'
+    byId('switch-item-routing-control').hidden = !state.doc.item_mode
+    byId('switch-item-routing').value = binding.item_routing ?? ''
     renderSwitchTrace(selected.id)
   }
   if (selected?.kind === 'subworkflow') {
@@ -1759,7 +1761,7 @@ function renderInspector() {
   const incoming = state.doc.edges.find((edge) => edge.to === selected?.id)
   const sourceNode = incoming ? state.doc.nodes.find(node => node.id === incoming.from) : null
   const switchBranches = sourceNode?.kind === 'switch'
-    ? [...(sourceNode.switch?.rules ?? []).map(rule => rule.branch), sourceNode.switch?.default_branch ?? 'default']
+    ? switchOutputBranches(sourceNode.switch, sourceNode.on_error)
     : []
   const sourcePort = byId('source-port')
   sourcePort.replaceChildren()
@@ -1831,7 +1833,7 @@ function renderJoin(node) {
     const selectSource = document.createElement('select')
     selectSource.add(new Option('Choose a source', ''))
     for (const source of sources) {
-      for (const fromPort of source.kind === 'condition' ? ['true', 'false'] : source.kind === 'switch' ? [...(source.switch?.rules ?? []).map(rule => rule.branch), source.switch?.default_branch ?? 'default'] : ['main']) {
+      for (const fromPort of source.kind === 'condition' ? ['true', 'false'] : source.kind === 'switch' ? switchOutputBranches(source.switch, source.on_error) : ['main']) {
         selectSource.add(new Option(`${source.id} · ${fromPort}`, `${source.id}:${fromPort}`))
       }
     }
@@ -2956,13 +2958,28 @@ function storeCheckpoint() {
   markDirty()
 }
 
+function switchOutputBranches(binding, onError) {
+  const branches = (binding?.rules ?? []).map(rule => rule.branch)
+  if (binding?.item_routing !== 'discard_unmatched') branches.push(binding?.default_branch ?? 'default')
+  if (onError === 'route_error' && !branches.includes('error')) branches.push('error')
+  return branches
+}
+
 function storeSwitch() {
   const node = selectedNode()
   if (node?.kind !== 'switch') return
   const rules = JSON.parse(byId('switch-rules').value || '[]')
   if (!Array.isArray(rules) || !rules.length) throw new Error('Enter at least one switch rule.')
   const defaultBranch = byId('switch-default').value.trim() || 'default'
-  node.switch = { rules, default_branch: defaultBranch }
+  const routing = state.doc.item_mode ? byId('switch-item-routing').value : ''
+  const binding = { rules, default_branch: defaultBranch, ...(routing ? { item_routing: routing } : {}) }
+  if (routing === 'discard_unmatched') {
+    const outputs = new Set(switchOutputBranches(binding))
+    if (state.doc.edges.some(edge => edge.from === node.id && edge.from_port !== 'error' && !outputs.has(edge.from_port))) {
+      throw new Error('Disconnect the default branch before discarding unmatched items.')
+    }
+  }
+  node.switch = binding
   markDirty()
 }
 
