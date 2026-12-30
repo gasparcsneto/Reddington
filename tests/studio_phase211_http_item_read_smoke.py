@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+import time
 
 from server_harness import launch, test_binary
 from studio_phase60_stop_and_respond_smoke import call, chain, run_to_end, save, step
@@ -14,12 +15,22 @@ from studio_phase60_stop_and_respond_smoke import call, chain, run_to_end, save,
 class Site(BaseHTTPRequestHandler):
     def do_GET(self):
         self.server.seen.append(self.path)
-        body = json.dumps({"path": self.path}).encode()
+        delay = getattr(self.server, "delays", {}).get(self.path, 0.0)
+        if delay:
+            time.sleep(delay)
+        payload = {"path": self.path}
+        size = getattr(self.server, "body_sizes", {}).get(self.path, 0)
+        if size:
+            payload["large"] = "v" * size
+        body = json.dumps(payload).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
-        self.wfile.write(body)
+        try:
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
 
     def log_message(self, *_args):
         pass
@@ -62,10 +73,6 @@ def exercise(base, site):
         invalid["id"] = f"item-read-invalid-{index}"
         invalid["nodes"][1]["http"].update(overrides)
         save(base, invalid, status=400)
-    native["id"] = "item-read-without-once"
-    del native["nodes"][1]["execute_once"]
-    save(base, native, status=400)
-
     imported = call(base, "/api/integrations/n8n/convert", method="POST", payload={"workflow": {
         "name": "Item GET import",
         "nodes": [

@@ -358,8 +358,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 ### Limits of HTTP reads on the first item (Phase 211)
 
-- Item-mode HTTP uses the existing network policy, timeout and read dispatch path. It requires Execute Once, GET without a request body, pagination or saving a response to the workspace. A retry follows the saved retry policy. An empty input does not dispatch.
-- Multi-item HTTP, mutating methods and saved response files still require their own item-mode contracts. Legacy HTTP and its existing effect receipts preserve their behavior.
+- Phase 211 introduced GET for the first item. Phase 212 allows a batch of reads and retains the same private-host policy, permissions and empty input behavior.
+
+### Limits of bounded HTTP read batches (Phase 212)
+
+- GET dispatches sequentially under one timeout budget for the node's attempt, with a lease check before each request and the existing cancellation of the worker future. The worker measures each encoded result with its lineage and stops before the next request if the aggregate exceeds 64 KiB. Successful results are committed as a batch. A retry may repeat reads already made by the failed attempt, according to the saved retry policy.
+- Request bodies, pagination, saved response files and mutating methods still use legacy mode and its existing effect receipts.
 
 ### Limits of item settings on expanded templates (Phase 210)
 

@@ -11,9 +11,11 @@ class HttpItemReadContract(unittest.TestCase):
         branch = main.split("claim.node.kind == NodeKind::Http => {", 1)[1].split(
             "claim.node.kind == NodeKind::Memory", 1
         )[0]
-        self.assertLess(branch.index("claim_request_input"), branch.index("prepare_http_for_run"))
+        self.assertIn("settle_http_items(store.clone(), claim)", branch)
         self.assertIn("dispatch_http_page(&store, &claim", branch)
-        self.assertIn("apply_claim_response", branch)
+        items = main.split("async fn settle_http_items(", 1)[1].split("async fn settle_claim(", 1)[0]
+        self.assertLess(items.index("prepare_item_http"), items.index("dispatch_http_page"))
+        self.assertRegex(items, r"outputs\s*\.push\(output\)")
 
     def test_server_check_is_in_ci(self):
         ci = (ROOT / ".github/workflows/phase-0.yml").read_text()

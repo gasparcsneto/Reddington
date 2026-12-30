@@ -2133,6 +2133,63 @@ async fn dispatch_http_page(
     }
 }
 
+async fn settle_http_items(store: Store, claim: model::Claim) -> ApiResult<()> {
+    use reddington::workflow_http;
+
+    let outcome = match workflow_http::claim_read_inputs(&claim) {
+        Ok((inputs, mut outputs)) => {
+            let timeout_ms = claim
+                .node
+                .http
+                .as_ref()
+                .map_or(0, |binding| binding.timeout_ms);
+            let remaining = claim.deadline_ms.saturating_sub(now_ms()).max(0) as u64;
+            let batch = async {
+                for (index, input) in inputs.into_iter().enumerate() {
+                    let request = {
+                        let held = claim.clone();
+                        let input = input.clone();
+                        db(store.clone(), move |s| {
+                            s.prepare_item_http(&held, &input, now_ms())
+                        })
+                        .await
+                        .map_err(|error| {
+                            (
+                                Failure::InvalidOutput,
+                                workflow_http::preparing_reason(&error.0),
+                            )
+                        })?
+                    };
+                    let response =
+                        dispatch_http_page(&store, &claim, &request, None, index as u32 + 1)
+                            .await
+                            .map_err(|(failure, reason)| (failure, reason.map(str::to_owned)))?;
+                    let output = workflow_http::apply_kept_response(input, response, None)
+                        .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))?;
+                    outputs
+                        .push(output)
+                        .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))?;
+                }
+                outputs
+                    .finish()
+                    .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))
+            };
+            tokio::time::timeout(Duration::from_millis(timeout_ms.min(remaining)), batch)
+                .await
+                .unwrap_or_else(|_| {
+                    Err((Failure::Transient, Some("HTTP item batch timeout".into())))
+                })
+        }
+        Err(error) => Err((Failure::InvalidOutput, Some(error.to_string()))),
+    };
+    db(store, move |s| match outcome {
+        Ok(output) => s.finish(&claim, &output, now_ms()),
+        Err((failure, Some(reason))) => s.fail_with_reason(&claim, failure, &reason, now_ms()),
+        Err((failure, None)) => s.fail(&claim, failure, now_ms()),
+    })
+    .await
+}
+
 async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
     match claimed {
         Ok(Some(claim)) if claim.node.kind == NodeKind::Agent => {
@@ -2851,6 +2908,13 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             }
         }
         Ok(Some(claim)) if claim.node.kind == NodeKind::Http => {
+            if claim.item_mode {
+                if settle_http_items(store.clone(), claim).await.is_err() {
+                    eprintln!("worker could not settle an HTTP item batch");
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                }
+                return;
+            }
             let authorized = {
                 let run_id = claim.run_id;
                 let node_id = claim.node.id.clone();
@@ -2867,35 +2931,10 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 .await;
                 return;
             }
-            let input = match reddington::workflow_http::claim_request_input(&claim) {
-                Ok(Some(input)) => input,
-                Ok(None) => {
-                    let finished = db(store.clone(), move |s| {
-                        s.finish(&claim, &claim.input, now_ms())
-                    })
-                    .await;
-                    if finished.is_err() {
-                        eprintln!("worker could not settle an empty HTTP item step");
-                    }
-                    return;
-                }
-                Err(error) => {
-                    let _ = db(store.clone(), move |s| {
-                        s.fail_with_reason(
-                            &claim,
-                            Failure::InvalidOutput,
-                            &error.to_string(),
-                            now_ms(),
-                        )
-                    })
-                    .await;
-                    return;
-                }
-            };
             let prepared = {
                 let run_id = claim.run_id;
                 let node = claim.node.clone();
-                let input = input.clone();
+                let input = claim.input.clone();
                 db(store.clone(), move |s| {
                     let view = s.run(run_id)?;
                     let scope = node
@@ -2983,8 +3022,10 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                                     )),
                                 }
                             }
-                            None => reddington::workflow_http::apply_claim_response(
-                                &claim, input, response,
+                            None => reddington::workflow_http::apply_kept_response(
+                                claim.input.clone(),
+                                response,
+                                None,
                             )
                             .map(Some)
                             .map_err(|error| (Failure::InvalidOutput, Some(error.to_string()))),

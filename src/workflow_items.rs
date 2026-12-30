@@ -1,5 +1,7 @@
 //! Opt-in item envelopes with links to the preceding node and output port.
-use crate::model::{Error, Node, NodeKind, Payload, Result, Workflow, validate_payload};
+use crate::model::{
+    Error, MAX_PAYLOAD_BYTES, Node, NodeKind, Payload, Result, Workflow, validate_payload,
+};
 use crate::ports::{Failure, NodeExecutor};
 use crate::sqlite::decode;
 use crate::workflow_conditions::Port;
@@ -127,7 +129,7 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
         }
         if node.kind == NodeKind::Http && !crate::workflow_http::supports_item_read(node) {
             return Err(Error::Invalid(
-                "item-mode HTTP requires Execute Once with GET, without a body, pagination or a saved file".into(),
+                "item-mode HTTP requires GET without a body, pagination or a saved file".into(),
             ));
         }
         if node.kind == NodeKind::Batch
@@ -306,22 +308,67 @@ pub(crate) fn execute(
     pack(items).map_err(|_| Failure::InvalidOutput)
 }
 
-pub(crate) fn single_input(input: &Payload) -> Result<Option<Payload>> {
-    validate_payload(input)?;
-    let mut items = unpack(input.clone())?;
-    if items.len() > 1 {
-        return Err(Error::Storage("expected one item input at most".into()));
-    }
-    Ok(items.pop().map(|item| item.json))
+/// Builds an item result without holding replies beyond the storage limit.
+pub struct BoundedItemOutput {
+    pending: std::vec::IntoIter<Item>,
+    items: Vec<Item>,
+    encoded_bytes: usize,
+    expected: usize,
 }
 
-pub(crate) fn replace_single(input: &Payload, output: Payload) -> Result<Payload> {
-    let mut items = unpack(input.clone())?;
-    let [item] = items.as_mut_slice() else {
-        return Err(Error::Storage("expected the dispatched item".into()));
-    };
-    item.json = output;
-    pack(items)
+impl BoundedItemOutput {
+    pub(crate) fn start(input: &Payload) -> Result<(Vec<Payload>, Self)> {
+        validate_payload(input)?;
+        let mut items = unpack(input.clone())?;
+        if items.len() > MAX_ITEMS {
+            return Err(Error::Invalid("item batch exceeds 256 items".into()));
+        }
+        let inputs: Vec<Payload> = items
+            .iter_mut()
+            .map(|item| std::mem::take(&mut item.json))
+            .collect();
+        let expected = inputs.len();
+        Ok((
+            inputs,
+            Self {
+                items: Vec::with_capacity(items.len()),
+                pending: items.into_iter(),
+                encoded_bytes: br#"{"items":[]}"#.len(),
+                expected,
+            },
+        ))
+    }
+
+    pub fn push(&mut self, output: Payload) -> Result<()> {
+        let mut item = self
+            .pending
+            .next()
+            .ok_or_else(|| Error::Storage("item output count exceeds dispatched inputs".into()))?;
+        item.json = output;
+        // Count the whole item, including its port and paired links. Compact
+        // JSON inserts only a comma between consecutive items of the array.
+        let length = serde_json::to_vec(&item)
+            .map_err(|_| Error::Invalid("invalid item output".into()))?
+            .len();
+        let total = self.encoded_bytes + length + usize::from(!self.items.is_empty());
+        if total > MAX_PAYLOAD_BYTES {
+            return Err(Error::Invalid(
+                "HTTP item results exceed the 64 KiB batch output limit".into(),
+            ));
+        }
+        self.encoded_bytes = total;
+        self.items.push(item);
+        Ok(())
+    }
+
+    pub fn finish(self) -> Result<Payload> {
+        if self.items.len() != self.expected {
+            return Err(Error::Storage(
+                "item output count differs from dispatched inputs".into(),
+            ));
+        }
+        pack(self.items)
+    }
 }
 
 pub(crate) fn transform(
@@ -484,4 +531,37 @@ pub(crate) fn finish_local_action(input: &Payload, results: Vec<LocalResult>) ->
         })
         .collect::<Result<Vec<_>>>()?;
     pack(items)
+}
+
+#[cfg(test)]
+mod size_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn bounded_output_applies_the_exact_cap_with_lineage() {
+        let input = Payload::from_iter([(
+            "items".into(),
+            json!([{"json": {}, "paired": [{"node": "predecessor", "port": "main", "index": 17}]}]),
+        )]);
+        let response = |size| Payload::from_iter([("data".into(), json!("z".repeat(size)))]);
+        let (_, mut baseline) = BoundedItemOutput::start(&input).unwrap();
+        baseline.push(response(0)).unwrap();
+        let overhead = serde_json::to_vec(&baseline.finish().unwrap())
+            .unwrap()
+            .len();
+
+        let (_, mut exact) = BoundedItemOutput::start(&input).unwrap();
+        exact.push(response(MAX_PAYLOAD_BYTES - overhead)).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&exact.finish().unwrap()).unwrap().len(),
+            MAX_PAYLOAD_BYTES
+        );
+
+        let body = response(MAX_PAYLOAD_BYTES - overhead + 1);
+        assert!(validate_payload(&body).is_ok());
+        let (_, mut oversized) = BoundedItemOutput::start(&input).unwrap();
+        assert!(matches!(oversized.push(body), Err(Error::Invalid(_))));
+        assert!(oversized.finish().is_err());
+    }
 }
