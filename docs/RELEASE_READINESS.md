@@ -349,13 +349,18 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 - Execute Once selects one incoming item before any action or batch slice. Always Output Data creates an unpaired empty object on the primary output. Both are explicit options for supported item-mode action nodes. Legacy graphs and previously published revisions keep their saved settings.
 - Item errors settle at the step level after retries. Continue and Route error reshape that step's inputs into annotated items. An oversized rejected batch retains bounded failure information. These options do not give external effects permission to retry.
-- n8n conversion keeps its plan default. The operator checks item-mode compatibility before applying the two item switches. Error output from a placeholder, fan-out expansion or ambiguous mapping requires review.
+- Error output from a placeholder, expanded node or ambiguous mapping requires review.
+
+### Limits of item settings in imported plans (Phase 208)
+
+- Automatic transfer requires directly mapped triggers, Set nodes and conditions. Other imported graphs retain their existing conversion and report the item flags for review. Error output from a single converted action can be wired directly. Expansions still require a manual error mapping.
+- The imported Plan can be saved and previewed using the static planner. Run admission requires a published revision with an executable policy. Mixed Plan and executable node policies are rejected for item graphs.
 
 ### Limits of item lineage (Phase 206)
 
 - Item mode accepts schema 32 or later, up to 256 JSON objects per batch and the existing 64 KiB payload cap. Use it with triggers, Set, conditions, Join, Batch, sandboxed Code, and local template or Code loops. Versions saved without the option keep their single-payload semantics.
 - Replay rebuilds the item links in the new run. Canvas shows the first 16 items per step, with exact zero-based indexes on each port. The saved run retains the full result under existing retention limits. Code supplies source indexes when it changes item count or order.
-- External and as-yet unadapted nodes, plan and partial execution, pinned output, disabled nodes, output schemas and static data in Code use the legacy mode. The item runtime rejects such combinations during validation.
+- External and as-yet unadapted nodes, partial execution, pinned output, disabled nodes, output schemas and static data in Code rely on legacy mode. An item Plan can be saved and previewed under the Phase 208 admission rules.
 
 ### Limits of workflow static data (Phase 205)
 

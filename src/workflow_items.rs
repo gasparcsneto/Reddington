@@ -81,7 +81,13 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
             "item mode requires workflow schema 32 or later".into(),
         ));
     }
+    let plan = crate::permission::is_plan(crate::permission::workflow_mode(workflow));
     for node in &workflow.nodes {
+        if crate::permission::is_plan(crate::permission::effective_mode(workflow, node)) != plan {
+            return Err(Error::Invalid(
+                "item mode requires a uniformly planned or executable workflow".into(),
+            ));
+        }
         // Until the corresponding adapters exist, another node must not
         // silently consume a batch as one payload or repeat an external effect.
         if !matches!(
@@ -97,7 +103,6 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
         ) || node.disabled
             || crate::workflow_pin::is_pinned(node)
             || node.output_schema.is_some()
-            || crate::permission::is_plan(crate::permission::effective_mode(workflow, node))
         {
             return Err(Error::Invalid(format!(
                 "node {} is not supported in item mode",
