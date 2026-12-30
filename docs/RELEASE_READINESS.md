@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Saved filters and history maintenance
+
+Each editor can save up to 32 filters per workspace. History operations require the owner and freeze up to 1,000 matching run IDs. The owner confirms the snapshot in Studio. Starting an action and advancing its chunks have persistent receipts. At most 12 rows are handled per request. Replay applies to failed runs of supported local workflows and observes the workspace run budget. The global open-run limit pauses further admissions. Replay of workflows with other node classes stays available through their existing individual paths and approvals. Removal clears retained execution payloads and annotations and hides the row in the history list. Operational evidence, including external receipts and the removal event, remains available. Active runs and runs with unresolved effects cannot be removed. Independent records, such as chat messages that mention an execution, follow their own retention.
+
 ## Absolute and bounded signal waits
 
 Wait version 3 supports absolute UTC timestamps and optional relative or absolute signal deadlines in workflow schema 32. Versions 1 and 2 preserve their saved semantics. Both bounded and unbounded signal waits use the same local webhook authorization. A grant expires at the earlier of its requested lifetime and the signal deadline. At or after that instant, a callback cannot resume the run. A timeout marks the step's output with its deadline outcome. An output that exceeds the durable payload limit after adding the marker fails visibly. The timer and outcome are persisted, and the waiting step holds no active worker lease. Absolute wait times must be supplied explicitly in UTC. Form deadlines remain a separate capability.

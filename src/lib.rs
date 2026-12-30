@@ -69,6 +69,7 @@ pub mod run_annotations;
 pub mod run_compare;
 pub mod run_events;
 pub mod run_expiry;
+pub mod run_history_ops;
 pub mod run_limits;
 pub mod run_month;
 pub mod run_profile;

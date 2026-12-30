@@ -23,7 +23,7 @@ pub(crate) const SCHEMA_VERSION: i64 = 42;
 const _: () = assert!(SCHEMA_VERSION > crate::studio_budget::SCHEMA_VERSION);
 
 const MAX_PREVIEW: usize = 480;
-const MAX_HISTORY: u32 = 100;
+pub(crate) const MAX_HISTORY: u32 = 100;
 const DEFAULT_HISTORY: u32 = 40;
 static ID_SEQ: AtomicU64 = AtomicU64::new(1);
 
@@ -228,7 +228,7 @@ pub struct TriggerEventDraft<'a> {
 /// What a list of runs is narrowed by. Every part is applied by the
 /// database, so the newest `limit` runs that match are returned however far
 /// back they are.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HistoryQuery {
     pub workspace_id: Option<String>,
     /// `succeeded`, `failed` (dead letter or cancelled), or a run state.
@@ -1984,6 +1984,13 @@ impl SqliteStore {
     }
 
     pub fn run_history(&self, query: &HistoryQuery) -> Result<Vec<RunHistoryItem>> {
+        Self::read_run_history(&self.connection, query)
+    }
+
+    pub(crate) fn read_run_history(
+        connection: &rusqlite::Connection,
+        query: &HistoryQuery,
+    ) -> Result<Vec<RunHistoryItem>> {
         if query.metadata_key.is_none() && query.metadata_value.is_some() {
             return Err(Error::Invalid(
                 "metadata_value requires metadata_key".into(),
@@ -2027,7 +2034,7 @@ impl SqliteStore {
             Some("failed") => ("r.state IN ('dead_letter','cancelled')", None),
             Some(state) => ("r.state=?8", Some(state.to_owned())),
         };
-        let mut statement = self.connection.prepare(&format!(
+        let mut statement = connection.prepare(&format!(
             "SELECT r.id, r.workflow_id, w.name, COALESCE(r.trigger_source,'manual'), r.state,
                     r.created_ms, r.finished_ms, COALESCE(r.estimated_cost_usd,0),
                     (SELECT COUNT(*) FROM steps s WHERE s.run_id=r.id),
@@ -2041,6 +2048,7 @@ impl SqliteStore {
              LEFT JOIN run_annotations a ON a.run_id=r.id
              LEFT JOIN run_manual_baselines b ON b.run_id=r.id
              WHERE (?1 IS NULL OR COALESCE(w.workspace_id,'default')=?1)
+               AND NOT EXISTS (SELECT 1 FROM run_history_removed h WHERE h.run_id=r.id)
                AND (?2 IS NULL OR r.workflow_id=?2)
                AND (?3 IS NULL OR COALESCE(r.trigger_source,'manual')=?3)
                AND (?4 IS NULL OR r.created_ms>=?4)
@@ -2058,7 +2066,7 @@ impl SqliteStore {
         let rows = statement.query_map(
             params![
                 workspace_id,
-                wanted(&query.workflow_id),
+                query.workflow_id.as_deref().filter(|id| !id.is_empty()),
                 trigger_type,
                 query.started_after,
                 query.started_before,

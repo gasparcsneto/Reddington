@@ -38,6 +38,7 @@ mod run_agent_steps_api;
 mod run_annotations_api;
 mod run_cli;
 mod run_compare_api;
+mod run_history_ops_api;
 mod run_limits_api;
 mod run_profile_api;
 mod run_timeline_api;
@@ -1499,6 +1500,15 @@ fn app(
             }),
         )
         .route(
+            "/run-history-ops.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/run-history-ops.js"),
+                )
+            }),
+        )
+        .route(
             "/workflow-drafts.js",
             get(|| async {
                 (
@@ -1791,6 +1801,7 @@ fn app(
         .merge(model_discovery_api::routes())
         .merge(studio_analytics_api::routes())
         .merge(studio_budget_api::routes())
+        .merge(run_history_ops_api::routes())
         .merge(run_limits_api::routes())
         .merge(sandbox_api::routes())
         .merge(compute_api::routes())

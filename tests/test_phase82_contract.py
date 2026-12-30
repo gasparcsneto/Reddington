@@ -51,7 +51,12 @@ class Phase82ContractTests(unittest.TestCase):
 
     def test_replays_stop_where_the_run_stopped(self):
         store = read("src/sqlite.rs")
-        self.assertIn("let stop_after = crate::workflow_stop_after::target(&self.connection, id)?;", store)
+        admission = store[store.index("pub(crate) fn read_replay_request("):store.index("fn replay_run(")]
+        self.assertIn("let stop_after = crate::workflow_stop_after::target(connection, id)?;", admission)
+        self.assertIn("Ok(StartRun {", admission)
+        self.assertIn("stop_after,", admission)
+        self.assertIn("Self::read_replay_request(&self.connection, id)?", store)
+        self.assertIn("SqliteStore::read_replay_request(tx, run)", read("src/run_history_ops.rs"))
         dlq = read("src/studio_dlq.rs")
         self.assertIn("let stop_after = self.replayed_stop(&entry)?;", dlq)
         self.assertIn("which the workflow no longer has; run the workflow instead", dlq)

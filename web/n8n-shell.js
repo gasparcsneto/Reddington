@@ -459,7 +459,8 @@ export function n8nShell({ request, getMapper, getWorkflow, getSelected, getWork
 
     document.addEventListener('click', (event) => {
       if (!overflow || overflow.dataset.open !== 'true') return
-      if (event.target.closest('#header-overflow-menu, #header-overflow-toggle')) return
+      if (event.target.closest('#header-overflow-toggle')) return
+      if (event.target.closest('#header-overflow-menu') && !event.target.closest('#triggers-history-open')) return
       overflow.dataset.open = 'false'
     })
 
