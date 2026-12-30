@@ -11,6 +11,15 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Recovery checks for a mutating HTTP item (Phase 216)
+
+- Qualified explicit cancellation, restart after a dispatch, an acknowledged response that exceeds the local output limit, and a run deadline shorter than the HTTP request timeout. The local HTTP peer observed one dispatch in each case.
+
+### Local transforms with item settings (Phase 215)
+
+- Pick, Rename, Filter Array, Sort, Limit, Dedupe, Summarize and Split Out now process each workflow item with its origin link and the existing output cap. Execute Once and Always Output Data use the same settings in Canvas and workflow Chat.
+- An empty item batch can reach a mutating HTTP step without asking for approval for a request it cannot send. A single empty object is still an input and requires approval in Auto mode.
+
 ### HTTP receipts for the first item (Phase 214)
 
 - A mutating HTTP node with Execute Once can dispatch the first item using the existing approval and receipt path. The worker settles the transport outcome before deciding the step result. An indeterminate outcome stops for reconciliation, even when a node has an error policy and retries configured.

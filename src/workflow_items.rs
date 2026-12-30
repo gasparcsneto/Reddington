@@ -114,17 +114,13 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
             )));
         }
         if node.kind == NodeKind::Transform
-            && !node.transform.as_ref().is_some_and(|binding| {
-                binding.operation == crate::workflow_transform::TransformOp::Template
-                    && binding
-                        .template
-                        .as_deref()
-                        .is_some_and(|text| !text.contains("$node"))
-            })
+            && !node
+                .transform
+                .as_ref()
+                .is_some_and(crate::workflow_transform::supports_item_transform)
         {
             return Err(Error::Invalid(
-                "item mode supports templates that use their own item and workflow variables"
-                    .into(),
+                "item mode supports local templates and selected item-local transforms".into(),
             ));
         }
         if node.kind == NodeKind::Http && !crate::workflow_http::supports_item_dispatch(node) {
@@ -353,7 +349,7 @@ impl BoundedItemOutput {
         let total = self.encoded_bytes + length + usize::from(!self.items.is_empty());
         if total > MAX_PAYLOAD_BYTES {
             return Err(Error::Invalid(
-                "HTTP item results exceed the 64 KiB batch output limit".into(),
+                "item results exceed the 64 KiB batch output limit".into(),
             ));
         }
         self.encoded_bytes = total;
@@ -375,15 +371,11 @@ pub(crate) fn transform(
     input: &Payload,
     mut apply: impl FnMut(&Payload) -> Result<Payload>,
 ) -> Result<Payload> {
-    validate_payload(input)?;
-    let mut items = unpack(input.clone())?;
-    if items.len() > MAX_ITEMS {
-        return Err(Error::Invalid("item batch exceeds 256 items".into()));
+    let (inputs, mut output) = BoundedItemOutput::start(input)?;
+    for item in &inputs {
+        output.push(apply(item)?)?;
     }
-    for item in &mut items {
-        item.json = apply(&item.json)?;
-    }
-    pack(items)
+    output.finish()
 }
 
 pub(crate) fn ensure_output(node: &Node, output: &mut Payload) -> Result<()> {
@@ -563,5 +555,25 @@ mod size_tests {
         let (_, mut oversized) = BoundedItemOutput::start(&input).unwrap();
         assert!(matches!(oversized.push(body), Err(Error::Invalid(_))));
         assert!(oversized.finish().is_err());
+    }
+
+    #[test]
+    fn transform_stops_after_the_aggregate_output_bound() {
+        let input = Payload::from_iter([(
+            "items".into(),
+            json!([
+                {"json": {}, "paired": []},
+                {"json": {}, "paired": []},
+                {"json": {}, "paired": []}
+            ]),
+        )]);
+        let expansion = Payload::from_iter([("data".into(), json!("a".repeat(40_000)))]);
+        let mut processed = 0;
+        let result = transform(&input, |_| {
+            processed += 1;
+            Ok(expansion.clone())
+        });
+        assert!(matches!(result, Err(Error::Invalid(_))));
+        assert_eq!(processed, 2);
     }
 }

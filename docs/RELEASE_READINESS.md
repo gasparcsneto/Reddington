@@ -365,6 +365,17 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - GET dispatches sequentially under one timeout budget for the node's attempt, with a lease check before each request and the existing cancellation of the worker future. The worker measures each encoded result with its lineage and stops before the next request if the aggregate exceeds 64 KiB. Successful results are committed as a batch. A retry may repeat reads already made by the failed attempt, according to the saved retry policy.
 - GET bodies, pagination and saved response files still use the legacy contract. Phase 214 supports a mutating HTTP request on the first item.
 
+### Recovery qualification for a mutating HTTP item (Phase 216)
+
+- The loopback laboratory observed the request before cancellation and verified that the client closed the socket. After a process restart, both an explicitly cancelled run and a killed worker retained the same operation ID. The crash check advances the persisted lease deadline in the test database to shorten recovery.
+- An acknowledged response that exceeds the 64 KiB local output cap stops for reconciliation when a retry is configured. With zero retries, Continue reports the local failure. The peer saw one request in each case.
+- A three-second run ceiling closes a held request whose transport timeout is fifteen seconds. The indeterminate receipt survives restart. These checks cover Execute Once on a synthetic peer. Several mutating items still require separate qualification.
+
+### Limits of local item transforms (Phase 215)
+
+- The listed transforms keep each value in its original workflow item. Split Out expands the nested list inside that item. The batch, including lineage, is capped at 64 KiB. Other transform operations use the legacy contract unless documented as supported in item mode.
+- Auto mode skips the HTTP permission prompt only for a resolved batch of zero items. A single empty object remains an item. Every actual request still passes the HTTP dispatch authorization and workspace checks.
+
 ### Limits of HTTP receipts for the first item (Phase 214)
 
 - Mutating item-mode nodes require Execute Once. The existing approval and workspace checks apply. The driver persists the receipt at position one and settles it under its own transport timeout. It does not run under the outer timeout for read batches.

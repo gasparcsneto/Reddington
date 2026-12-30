@@ -167,6 +167,24 @@ impl TransformOp {
     }
 }
 
+pub(crate) fn supports_item_transform(binding: &TransformBinding) -> bool {
+    match binding.operation {
+        TransformOp::Template => binding
+            .template
+            .as_deref()
+            .is_some_and(|text| !text.contains("$node")),
+        TransformOp::Pick
+        | TransformOp::Rename
+        | TransformOp::FilterArray
+        | TransformOp::Sort
+        | TransformOp::Limit
+        | TransformOp::Dedupe
+        | TransformOp::Summarize
+        | TransformOp::SplitOut => true,
+        _ => false,
+    }
+}
+
 /// How `merge_lists` puts two lists together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
