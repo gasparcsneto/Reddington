@@ -11,7 +11,8 @@ use crate::studio_workspaces::resolve_workspace_id;
 use crate::webhook_options::{WebhookAuth, WebhookOptions};
 use crate::workflow_nodes::{
     ScheduleSpec, fires_once, jitter_ms, next_due_ms, next_fire_ms, one_shot_due, parse_schedule,
-    same_one_shot_schedule, split_jitter, upcoming_fire_ms, valid_http_method, valid_webhook_path,
+    same_one_shot_schedule, split_jitter, upcoming_due_ms, upcoming_fire_ms, valid_http_method,
+    valid_webhook_path,
 };
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -377,7 +378,7 @@ fn next_trigger_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<i64
 /// any more.
 fn upcoming_trigger_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<Option<i64>> {
     match jitter_ms(expression) {
-        Some(_) => next_due_ms(key, expression, after_ms).map(Some),
+        Some(_) => upcoming_due_ms(key, expression, after_ms),
         None => upcoming_trigger_fire_ms(expression, after_ms),
     }
 }

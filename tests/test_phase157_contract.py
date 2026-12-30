@@ -40,8 +40,8 @@ class Phase157ContractTests(unittest.TestCase):
         self.assertIn("ScheduleSpec::Once(at)ifat>after_ms=>Ok(at),", nodes)
         self.assertIn("ScheduleSpec::Once(_)=>Err(Error::Invalid(ONCE_PASSED.into())),", nodes)
         upcoming = squash(body_of(read("src/workflow_nodes.rs"), "pub fn upcoming_fire_ms("))
-        # Only a one-shot time may have nothing ahead; any other failure is still one.
-        self.assertIn("Err(_)iffires_once(expression)=>Ok(None),Err(error)=>Err(error),", upcoming)
+        self.assertIn("Err(_)iffires_once(expression)=>Ok(None),", upcoming)
+        self.assertIn("Err(error)iffinite_cron_exhausted(expression,&error)=>Ok(None),Err(error)=>Err(error),", upcoming)
 
     def test_a_time_behind_is_not_an_error_and_a_waiting_one_is_kept(self):
         triggers = read("src/studio_triggers.rs")
@@ -50,7 +50,7 @@ class Phase157ContractTests(unittest.TestCase):
         # Through the jitter's reading (Phase 179), which is the same function for a line without one.
         self.assertEqual(squashed.count("matchupcoming_trigger_due_ms("), 2)
         self.assertEqual(squashed.count("expr,now,)?{Some(next)=>Some(next),"), 2)
-        self.assertIn("matchjitter_ms(expression){Some(_)=>next_due_ms(key,expression,after_ms).map(Some),None=>upcoming_trigger_fire_ms(expression,after_ms),}", squashed)
+        self.assertIn("matchjitter_ms(expression){Some(_)=>upcoming_due_ms(key,expression,after_ms),None=>upcoming_trigger_fire_ms(expression,after_ms),}", squashed)
         # Saved again with the same line, a time still waiting to fire stays waiting.
         self.assertIn("ANDenabled=1ANDtrigger_type='schedule'", squashed)
         self.assertIn(".filter(|(line,_)|same_one_shot_schedule(line.as_deref(),expr))", squashed)
@@ -62,8 +62,9 @@ class Phase157ContractTests(unittest.TestCase):
         self.assertIn('format!("{preview}·nofurtherrun")', squashed)
         routines = squash(body_of(read("src/workspace_routines.rs"), "fn next_due("))
         self.assertIn('upcoming_due_ms(&format!("routine\\n{id}"),expression,now)', routines)
-        self.assertIn("matchjitter_ms(expression){Some(_)=>next_due_ms(key,expression,after_ms).map(Some),None=>upcoming_fire_ms(expression,after_ms),}",
-                      squash(body_of(read("src/workflow_nodes.rs"), "pub fn upcoming_due_ms(")))
+        upcoming = squash(body_of(read("src/workflow_nodes.rs"), "pub fn upcoming_due_ms("))
+        self.assertIn("Some(_)=>matchnext_due_ms(key,expression,after_ms){Ok(next)=>Ok(Some(next)),", upcoming)
+        self.assertIn("None=>upcoming_fire_ms(expression,after_ms),", upcoming)
 
     def test_the_editor(self):
         page = read("web/index.html")

@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Schedule moving calendar dates and bounded years (Phase 235)
+
+- Cron supports a seventh field for the year and `L`, `W`, `#` and `?` in the calendar fields. The existing zone rules apply, and the last time of a bounded schedule stays consumed.
+
 ### Record and find execution metadata (Phase 234)
 
 - The shared run annotation editor stores searchable metadata and an optional estimate of manual duration. A successful run shows estimated savings using its measured elapsed time. The baseline remains visible as an estimate.

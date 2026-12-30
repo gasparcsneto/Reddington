@@ -51,7 +51,8 @@ class Phase179ContractTests(unittest.TestCase):
         due = squash(body_of(read("src/workflow_nodes.rs"), "pub fn next_due_ms("))
         self.assertIn("letSome(jitter)=jitterelse{returnnext_fire_ms(line,after_ms);};", due)
         # From one jitter behind to one jitter past the first time ahead, the earliest moved time still ahead.
-        self.assertIn("letlast=next_cron_ms(&spec,after_ms)?.saturating_add(jitter);", due)
+        self.assertIn("letnext=matchnext_cron_ms(&spec,after_ms){Ok(slot)=>slot,Err(_)ifspec.years.is_some()=>after_ms,Err(error)=>returnErr(error),};", due)
+        self.assertIn("letlast=next.saturating_add(jitter);", due)
         self.assertIn("letmutcursor=after_ms.saturating_sub(jitter).saturating_sub(1);", due)
         self.assertIn("ifmoved>after_ms&&due.is_none_or(|found|moved<found){due=Some(moved);}", due)
         self.assertIn("ScheduleSpec::IntervalMs(interval)=>{letslot=after_ms.saturating_add(interval);Ok(slot.saturating_add(jitter_offset_ms(key,slot,jitter)))}", due)

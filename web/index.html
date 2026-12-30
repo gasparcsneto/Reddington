@@ -2872,7 +2872,7 @@
           </select>
         </label>
         <label for="trigger-schedule">Schedule
-          <input id="trigger-schedule" maxlength="150" spellcheck="false" placeholder="@every 15m, @daily, 0 9 * * MON-FRI, at:2027-01-05T09:00 or in:30m" title="A schedule that repeats may end with jitter: and a length up to 1h, such as 0 9 * * * jitter:5m. Each of its times then runs up to that much later, so that schedules written alike do not all start at once. A cron line may begin with a seconds field: 30 0 9 * * * is 09:00:30 every day. You can also use every monday at 9am or in 1h30m.">
+          <input id="trigger-schedule" maxlength="150" spellcheck="false" placeholder="@every 15m, @daily, 0 9 * * MON-FRI, at:2027-01-05T09:00 or in:30m" title="A schedule that repeats may end with jitter: and a length up to 1h, such as 0 9 * * * jitter:5m. Each of its times then runs up to that much later, so that schedules written alike do not all start at once. A cron line may begin with a seconds field: 30 0 9 * * * is 09:00:30 every day. You can also use every monday at 9am or in 1h30m. A seventh cron field can specify the year. Use L or W in day-of-month, or MON#2 in weekday.">
         </label>
         <label id="trigger-timezone-label" for="trigger-timezone" hidden>Time zone of the cron line or the one-shot time
           <input id="trigger-timezone" maxlength="64" spellcheck="false" list="trigger-timezones" placeholder="UTC">
