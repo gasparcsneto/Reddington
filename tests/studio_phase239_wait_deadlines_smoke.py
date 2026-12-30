@@ -56,7 +56,9 @@ def verify_first_run(base, owner):
     receipt = call(base, f"/api/runs/{immediate['id']}/events", token=owner)
     assert [entry["wake_ms"] for entry in receipt if entry["kind"] == "step.wait_elapsed"] == [old]
 
-    saved_wait(base, owner, "signal-wait-with-deadline", wait_node(wait_for_signal=True, wait_ms=60000))
+    inferred = wait_node(wait_for_signal=True, wait_ms=60000)
+    del inferred["node_version"]
+    saved_wait(base, owner, "signal-wait-with-deadline", inferred)
     chat = call(base, "/api/chat/sessions", token=owner, method="POST", status=201,
                 payload={"title": "Deadline", "mode": "workflow",
                          "workflow_id": "signal-wait-with-deadline"})
