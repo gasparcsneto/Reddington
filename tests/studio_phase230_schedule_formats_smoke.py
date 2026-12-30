@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 from zoneinfo import ZoneInfo
 
 from server_harness import launch, test_binary
@@ -66,6 +67,39 @@ def check_zones_and_routines(base):
     assert same["next_ms"] == routine["next_ms"], (same, routine)
 
 
+def check_consumed_routine(binary, database):
+    path = "/api/routines/alias-routine-once"
+    with launch(binary, database) as base:
+        document = workflow("@every 1h", "alias-routine-once-workflow")
+        call(base, "/api/workflows", method="POST", status=201, payload={"workflow": document})
+        update = {"name": "One routine slot", "workflow_id": document["id"],
+                  "permission_mode": "full_access", "input": {},
+                  "trigger": {"trigger_type": "schedule", "schedule": "in 2s"}}
+        routine = call(base, "/api/routines", method="POST", status=201,
+                       payload={**update, "id": "alias-routine-once", "enabled": True})
+        assert routine["next_ms"] is not None, routine
+        deadline = time.monotonic() + 15
+        while True:
+            current = call(base, path)
+            history = call(base, path + "/runs")
+            if current["next_ms"] is None and history:
+                break
+            assert time.monotonic() < deadline, (current, history)
+            time.sleep(0.1)
+        assert len(history) == 1 and history[0]["trigger_source"] == "schedule", history
+        update["trigger"]["schedule"] = "in:2s"
+        assert call(base, path, method="PUT", payload=update)["next_ms"] is None
+
+    with launch(binary, database) as base:
+        # Observe at least one old interval and two supervisor ticks after restart.
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            assert call(base, path)["next_ms"] is None
+            seen = call(base, path + "/runs")
+            assert [entry["id"] for entry in seen] == [history[0]["id"]], seen
+            time.sleep(0.1)
+
+
 def check_ambiguous_phrases(base):
     for phrase in ("monday morning", "every day at 9-ish", "every weekday at 13am", "in 2m1h",
                    "in 30m jitter:5m", "TZ=UTC every 30m", "in 365d1s"):
@@ -98,6 +132,7 @@ def main():
             check_retained_receipt(base)
             check_zones_and_routines(base)
             check_ambiguous_phrases(base)
+        check_consumed_routine(test_binary(), root / "routine.sqlite")
     print(json.dumps({"studio_phase230_schedule_formats": "passed", "browser": args.browser}))
 
 

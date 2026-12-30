@@ -4,6 +4,8 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+Schedule edits read the deadline under SQLite's write reservation. A routine reserves its due slot before dispatch, and an equivalent edit preserves the consumed state across restart. There is still a failure window between reserving a slot and recording a run in the queue.
+
 ## What is checked on every pull request
 
 `.github/workflows/phase-0.yml` runs, in order:

@@ -11,7 +11,7 @@ use crate::workflow_nodes::{
     ScheduleSpec, fires_once, jitter_ms, next_due_ms, next_fire_ms, one_shot_due, parse_schedule,
     same_one_shot_schedule, split_jitter, upcoming_fire_ms, valid_http_method, valid_webhook_path,
 };
-use rusqlite::{OptionalExtension, Row, Transaction, params};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -814,11 +814,14 @@ impl SqliteStore {
     }
 
     pub fn trigger_registration(&self, id: &str) -> Result<TriggerRegistration> {
+        Self::read_trigger_registration(&self.connection, id)
+    }
+
+    fn read_trigger_registration(connection: &Connection, id: &str) -> Result<TriggerRegistration> {
         if !valid_id(id) {
             return Err(Error::Invalid("invalid trigger id".into()));
         }
-        let mut item = self
-            .connection
+        let mut item = connection
             .query_row(
                 &format!("SELECT {REGISTRATION_COLUMNS} FROM trigger_registrations WHERE id=?1"),
                 [id],
@@ -826,7 +829,7 @@ impl SqliteStore {
             )
             .optional()?
             .ok_or(Error::NotFound)?;
-        item.recent_event_count = self.connection.query_row(
+        item.recent_event_count = connection.query_row(
             "SELECT COUNT(*) FROM trigger_events WHERE registration_id=?1",
             [id],
             |row| row.get(0),
@@ -849,7 +852,11 @@ impl SqliteStore {
     }
 
     fn stored_workflow_json(&self, id: &str) -> Result<String> {
-        self.connection
+        Self::read_stored_workflow_json(&self.connection, id)
+    }
+
+    fn read_stored_workflow_json(connection: &Connection, id: &str) -> Result<String> {
+        connection
             .query_row(
                 "SELECT workflow_json FROM trigger_registrations WHERE id=?1",
                 [id],
@@ -1116,7 +1123,10 @@ impl SqliteStore {
         patch: TriggerPatch,
         now: i64,
     ) -> Result<TriggerRegistration> {
-        let current = self.trigger_registration(id)?;
+        // The scheduler can use a different connection. A consumed deadline
+        // must be read after acquiring SQLite's write reservation.
+        let tx = self.write()?;
+        let current = Self::read_trigger_registration(&tx, id)?;
         let enabled = patch.enabled.unwrap_or(current.enabled);
         let method = patch
             .http_method
@@ -1153,7 +1163,7 @@ impl SqliteStore {
                 .or(current.schedule_expr.as_deref())
                 .ok_or_else(|| Error::Invalid("schedule triggers require an expression".into()))?;
             // A new line follows the zone the workflow had when it was registered.
-            let zone = crate::workflow_zone::named(&self.stored_workflow_json(id)?);
+            let zone = crate::workflow_zone::named(&Self::read_stored_workflow_json(&tx, id)?);
             let expr = crate::workflow_zone::scheduled(expr.trim(), zone.as_deref());
             parse_trigger_schedule(&expr)?;
             Some(expr.into_owned())
@@ -1161,8 +1171,7 @@ impl SqliteStore {
             None
         };
         if let Some(path) = &path {
-            let conflict: Option<String> = self
-                .connection
+            let conflict: Option<String> = tx
                 .query_row(
                     "SELECT id FROM trigger_registrations WHERE webhook_path=?1 AND id<>?2",
                     params![path, id],
@@ -1195,7 +1204,6 @@ impl SqliteStore {
             },
             _ => None,
         };
-        let tx = self.write()?;
         tx.execute(
             "UPDATE trigger_registrations SET
                 webhook_path=?2, http_method=?3, auth_env_var=?4, schedule_expr=?5,

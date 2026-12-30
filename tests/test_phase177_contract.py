@@ -66,7 +66,7 @@ class Phase177ContractTests(unittest.TestCase):
         self.assertIn("letkept=current.enabled.then_some(current.next_ms);letnext_ms=next_due(id,&current.trigger,enabled,kept,now)?;", squashed)
         # Its own fire uses the time up; any other run leaves it.
         self.assertIn("next_due(id,&routine.trigger,routine.enabled,Some(None),now).unwrap_or(None)", squashed)
-        self.assertIn('letkept=ifsource=="schedule"{None}else{routine.next_ms};', squashed)
+        self.assertIn('letnext=ifsource=="schedule"{current.next_ms}else{next_due(id,&current.trigger,current.enabled,Some(current.next_ms),now,)?};', squashed)
         self.assertEqual(source.count("next_due("), 6)
 
     def test_the_editor(self):

@@ -8,7 +8,7 @@ use crate::workflow_nodes::{
     TriggerBinding, TriggerType, one_shot_due, relative_ms, same_one_shot_schedule,
     upcoming_due_ms, valid_http_method, valid_webhook_path,
 };
-use rusqlite::{OptionalExtension, Row, params};
+use rusqlite::{Connection, OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -226,7 +226,11 @@ fn read_history(row: &Row<'_>) -> rusqlite::Result<RoutineRunView> {
 
 impl SqliteStore {
     fn routine_workspace_id(&self, id: &str) -> Result<String> {
-        self.connection
+        Self::read_routine_workspace_id(&self.connection, id)
+    }
+
+    fn read_routine_workspace_id(connection: &Connection, id: &str) -> Result<String> {
+        connection
             .query_row(
                 "SELECT COALESCE(workspace_id, 'default') FROM workspace_routines WHERE id=?1",
                 [id],
@@ -241,7 +245,15 @@ impl SqliteStore {
         workflow_id: &str,
         workspace_id: &str,
     ) -> Result<()> {
-        if self.workflow_workspace_id(workflow_id)? != workspace_id {
+        Self::require_routine_workflow_scope(&self.connection, workflow_id, workspace_id)
+    }
+
+    fn require_routine_workflow_scope(
+        connection: &Connection,
+        workflow_id: &str,
+        workspace_id: &str,
+    ) -> Result<()> {
+        if Self::read_workflow_workspace_id(connection, workflow_id)? != workspace_id {
             return Err(Error::Invalid(
                 "routine workflow belongs to another workspace".into(),
             ));
@@ -271,10 +283,14 @@ impl SqliteStore {
     }
 
     pub fn workspace_routine(&self, id: &str) -> Result<RoutineView> {
+        Self::read_workspace_routine(&self.connection, id)
+    }
+
+    fn read_workspace_routine(connection: &Connection, id: &str) -> Result<RoutineView> {
         if !valid_id(id) {
             return Err(Error::Invalid("invalid routine id".into()));
         }
-        self.connection
+        connection
             .query_row(
                 &format!("SELECT {ROUTINE_COLUMNS} FROM workspace_routines WHERE id=?1"),
                 [id],
@@ -352,7 +368,8 @@ impl SqliteStore {
         update: RoutineUpdate,
         now: i64,
     ) -> Result<RoutineView> {
-        let current = self.workspace_routine(id)?;
+        let tx = self.write()?;
+        let current = Self::read_workspace_routine(&tx, id)?;
         let draft = RoutineDraft {
             id: id.into(),
             name: update.name,
@@ -364,9 +381,9 @@ impl SqliteStore {
             input: update.input,
         };
         draft.validate()?;
-        let workspace_id = self.routine_workspace_id(id)?;
-        self.require_routine_workflow_workspace(&draft.workflow_id, &workspace_id)?;
-        WorkflowStore::revision(self, &draft.workflow_id, draft.revision)?;
+        let workspace_id = Self::read_routine_workspace_id(&tx, id)?;
+        Self::require_routine_workflow_scope(&tx, &draft.workflow_id, &workspace_id)?;
+        crate::sqlite::revision(&tx, &draft.workflow_id, draft.revision)?;
         // `in:` counts from when its line was set: the same line saved again
         // leaves the time as it stands.
         let same_line = current.enabled
@@ -377,7 +394,7 @@ impl SqliteStore {
         let next_ms = next_due(id, &draft.trigger, current.enabled, kept, now)?;
         let input = serde_json::to_string(&draft.input)
             .map_err(|_| Error::Invalid("invalid routine input".into()))?;
-        self.connection.execute(
+        tx.execute(
             "UPDATE workspace_routines SET
                 name=?2, workflow_id=?3, revision=?4, trigger_type=?5, schedule=?6,
                 webhook_path=?7, webhook_method=?8, secret_env=?9, permission_mode=?10,
@@ -401,6 +418,7 @@ impl SqliteStore {
                 now
             ],
         )?;
+        tx.commit()?;
         self.workspace_routine(id)
     }
 
@@ -421,14 +439,16 @@ impl SqliteStore {
         enabled: bool,
         now: i64,
     ) -> Result<RoutineView> {
-        let current = self.workspace_routine(id)?;
+        let tx = self.write()?;
+        let current = Self::read_workspace_routine(&tx, id)?;
         // Turned on, `in:` counts from now; left on, it stays as it stands.
         let kept = current.enabled.then_some(current.next_ms);
         let next_ms = next_due(id, &current.trigger, enabled, kept, now)?;
-        self.connection.execute(
+        tx.execute(
             "UPDATE workspace_routines SET enabled=?2, next_ms=?3, updated_ms=?4 WHERE id=?1",
             params![id, i64::from(enabled), next_ms, now],
         )?;
+        tx.commit()?;
         self.workspace_routine(id)
     }
 
@@ -471,20 +491,31 @@ impl SqliteStore {
         extra: Payload,
         now: i64,
     ) -> Result<RoutineRunResult> {
-        let routine = self.workspace_routine(id)?;
-        if !routine.enabled && source != "manual" && source != "plan" {
-            return Err(Error::Conflict("routine is disabled".into()));
-        }
-        if source == "schedule" {
-            // The slot is used up before anything can go wrong with it. A
-            // routine in plan mode, or one whose run cannot be queued, would
-            // otherwise stay due and be fired again twice a second for ever.
+        let routine = if source == "schedule" {
+            let tx = self.write()?;
+            let routine = Self::read_workspace_routine(&tx, id)?;
+            if !routine.enabled
+                || routine.trigger.trigger_type != TriggerType::Schedule
+                || routine.next_ms.is_none_or(|due| due > now)
+            {
+                return Err(Error::Conflict(
+                    "routine schedule slot is no longer due".into(),
+                ));
+            }
+            // Reject stale scans from other connections before dispatching.
             let next =
                 next_due(id, &routine.trigger, routine.enabled, Some(None), now).unwrap_or(None);
-            self.connection.execute(
+            tx.execute(
                 "UPDATE workspace_routines SET next_ms=?2 WHERE id=?1",
                 params![id, next],
             )?;
+            tx.commit()?;
+            routine
+        } else {
+            self.workspace_routine(id)?
+        };
+        if !routine.enabled && source != "manual" && source != "plan" {
+            return Err(Error::Conflict("routine is disabled".into()));
         }
         let workspace_id = self.routine_workspace_id(id)?;
         if self.workflow_workspace_id(&routine.workflow_id)? != workspace_id {
@@ -565,20 +596,28 @@ impl SqliteStore {
             },
             now,
         )?;
-        // A run by hand leaves an `in:` time waiting; its own fire uses it up.
-        let kept = if source == "schedule" {
-            None
+        let tx = self.write()?;
+        let current = Self::read_workspace_routine(&tx, id)?;
+        // The slot was already advanced before dispatch. Manual runs use the
+        // current deadline so finishing one cannot restore a consumed slot.
+        let next = if source == "schedule" {
+            current.next_ms
         } else {
-            routine.next_ms
-        };
-        self.connection.execute(
-            "UPDATE workspace_routines SET last_run_ms=?2, next_ms=?3, updated_ms=?2 WHERE id=?1",
-            params![
+            next_due(
                 id,
+                &current.trigger,
+                current.enabled,
+                Some(current.next_ms),
                 now,
-                next_due(id, &routine.trigger, routine.enabled, Some(kept), now)?
-            ],
+            )?
+        };
+        tx.execute(
+            "UPDATE workspace_routines
+             SET last_run_ms=MAX(COALESCE(last_run_ms,?2),?2), next_ms=?3, updated_ms=MAX(updated_ms,?2)
+             WHERE id=?1",
+            params![id, now, next],
         )?;
+        tx.commit()?;
         let history = self.record_routine_run(RoutineRunWrite {
             routine_id: id,
             run_id: Some(admission.run_id),
@@ -890,6 +929,128 @@ fn redact_summary(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn equivalent_edits_read_consumed_slots_after_the_other_writer_commits() {
+        use std::cell::RefCell;
+        use std::sync::mpsc::{Receiver, Sender, channel};
+        use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+        type Signal = (Sender<()>, Receiver<()>);
+        thread_local! {
+            static WRITE_CONFLICT: RefCell<Option<Signal>> = const { RefCell::new(None) };
+        }
+        fn await_commit(_: i32) -> bool {
+            WRITE_CONFLICT.with(|slot| {
+                let Some((blocked, committed)) = slot.borrow_mut().take() else {
+                    return false;
+                };
+                blocked.send(()).is_ok() && committed.recv_timeout(Duration::from_secs(5)).is_ok()
+            })
+        }
+
+        let stamp = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        let folder = std::env::temp_dir().join(format!(
+            "reddington-slot-edit-{}-{stamp}",
+            std::process::id()
+        ));
+        std::fs::create_dir(&folder).unwrap();
+        let path = folder.join("routines.sqlite");
+        let mut scheduler = SqliteStore::open(&path).unwrap();
+        let workflow: Workflow = serde_json::from_value(json!({
+            "id":"scheduled-edit", "name":"Scheduled edit", "schema_version":32,
+            "permission_mode":"full_access",
+            "nodes":[{"id":"start", "kind":"trigger",
+                      "trigger":{"trigger_type":"schedule", "schedule":"in:2m"}},
+                     {"id":"last", "kind":"set", "fields":{"done":true}}],
+            "edges":[{"from":"start", "from_port":"main", "to":"last", "to_port":"main"}]
+        }))
+        .unwrap();
+        scheduler
+            .publish(crate::model::Publication {
+                workflow: workflow.clone(),
+                expected_revision: None,
+                version_note: None,
+            })
+            .unwrap();
+        let trigger = scheduler
+            .sync_workflow_triggers("default", &workflow, 1_000)
+            .unwrap()
+            .remove(0);
+        let routine = scheduler
+            .create_workspace_routine(
+                serde_json::from_value(json!({
+                    "id":"edit-routine", "name":"Routine", "workflow_id":workflow.id,
+                    "permission_mode":"full_access", "enabled":true,
+                    "trigger":{"trigger_type":"schedule", "schedule":"in:2m"}
+                }))
+                .unwrap(),
+                1_000,
+            )
+            .unwrap();
+        assert_eq!(trigger.next_run_at, Some(121_000));
+        assert_eq!(routine.next_ms, Some(121_000));
+
+        // Hold the scheduler's write open until each editor is known to be
+        // waiting for its reservation. A stale read before the reservation
+        // would now restore the old deadline on commit.
+        for (id, statement, is_routine) in [
+            (
+                trigger.id,
+                "UPDATE trigger_registrations SET next_run_at=NULL WHERE id=?1",
+                false,
+            ),
+            (
+                routine.id,
+                "UPDATE workspace_routines SET next_ms=NULL WHERE id=?1",
+                true,
+            ),
+        ] {
+            let mut editor = SqliteStore::open(&path).unwrap();
+            editor.connection.busy_handler(Some(await_commit)).unwrap();
+            let writer = scheduler.write().unwrap();
+            writer.execute(statement, [&id]).unwrap();
+            let (blocked, wait) = channel();
+            let (committed, confirm) = channel();
+            let edit = std::thread::spawn(move || {
+                WRITE_CONFLICT.with(|slot| *slot.borrow_mut() = Some((blocked, confirm)));
+                if is_routine {
+                    let update = serde_json::from_value(json!({
+                        "name":"Edited routine", "workflow_id":"scheduled-edit",
+                        "permission_mode":"full_access",
+                        "trigger":{"trigger_type":"schedule", "schedule":"in 2 minutes"}
+                    }))
+                    .unwrap();
+                    editor
+                        .update_workspace_routine(&id, update, 121_001)
+                        .unwrap()
+                        .next_ms
+                } else {
+                    let patch =
+                        serde_json::from_value(json!({"schedule_expr":"in 2 minutes"})).unwrap();
+                    editor
+                        .patch_trigger(&id, patch, 121_001)
+                        .unwrap()
+                        .next_run_at
+                }
+            });
+            wait.recv_timeout(Duration::from_secs(5)).unwrap();
+            writer.commit().unwrap();
+            committed.send(()).unwrap();
+            assert_eq!(edit.join().unwrap(), None);
+        }
+        assert!(scheduler.due_schedule_triggers(122_000).unwrap().is_empty());
+        assert!(scheduler.due_schedule_routines(122_000).unwrap().is_empty());
+        assert!(matches!(
+            scheduler.run_workspace_routine("edit-routine", "schedule", Payload::new(), 122_000),
+            Err(Error::Conflict(_))
+        ));
+        drop(scheduler);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
 
     #[test]
     fn routine_workspace_mismatch_refuses_schedule_and_advances_slot() {
