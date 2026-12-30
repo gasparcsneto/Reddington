@@ -15,10 +15,12 @@ def graph(item_mode):
     return {
         "schema_version": 32, "id": "item-lineage", "name": "Item lineage", "item_mode": item_mode,
         "nodes": [
-            {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"}},
-            {"id": "left", "kind": "set", "fields": {"left": True}},
-            {"id": "right", "kind": "set", "fields": {"right": True}},
-            {"id": "join", "kind": "join", "inputs": ["a", "b"], "item_merge_by_index": item_mode},
+            {"id": "start", "kind": "trigger", "trigger": {"trigger_type": "manual"},
+             "position": {"x": 90, "y": 200}},
+            {"id": "left", "kind": "set", "fields": {"left": True}, "position": {"x": 310, "y": 90}},
+            {"id": "right", "kind": "set", "fields": {"right": True}, "position": {"x": 310, "y": 310}},
+            {"id": "join", "kind": "join", "inputs": ["a", "b"], "item_merge_by_index": item_mode,
+             "position": {"x": 560, "y": 200}},
         ],
         "edges": [
             {"from": "start", "from_port": "main", "to": branch, "to_port": "main"}
