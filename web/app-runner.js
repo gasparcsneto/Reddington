@@ -52,26 +52,30 @@ async function uploadAttachment(file) {
   renderChips()
 }
 
-function schemaFields() {
+function appSchema() {
   try {
-    const schema = JSON.parse(body.dataset.schema || '{}')
-    if (Array.isArray(schema.fields)) return schema.fields
-    if (Array.isArray(schema)) return schema
-    if (schema.properties && typeof schema.properties === 'object') {
-      // A JSON Schema: `format` and `enum` say more than `type`, and `required` lists what must be filled.
-      const needed = Array.isArray(schema.required) ? schema.required : null
-      return Object.entries(schema.properties).map(([name, spec]) => ({
-        name,
-        label: spec?.title || name,
-        type: Array.isArray(spec?.enum) ? 'select'
-          : ['date', 'email'].includes(spec?.format) ? spec.format
-          : spec?.type || 'string',
-        ...(Array.isArray(spec?.enum) ? { options: spec.enum } : {}),
-        ...(needed ? { required: needed.includes(name) } : {}),
-      }))
-    }
+    return JSON.parse(body.dataset.schema || '{}') || {}
   } catch {
-    /* schema is optional */
+    return {}
+  }
+}
+
+function schemaFields(schema) {
+  if (Array.isArray(schema.fields)) return schema.fields
+  if (Array.isArray(schema)) return schema
+  if (schema.properties && typeof schema.properties === 'object') {
+    // A JSON Schema: `format` and `enum` say more than `type`, and `required` lists what must be filled.
+    const needed = Array.isArray(schema.required) ? schema.required
+      : Array.isArray(schema['x-reddington-pages']) ? [] : null
+    return Object.entries(schema.properties).map(([name, spec]) => ({
+      name,
+      label: spec?.title || name,
+      type: Array.isArray(spec?.enum) ? 'select'
+        : ['date', 'email', 'time'].includes(spec?.format) ? spec.format
+        : spec?.type || 'string',
+      ...(Array.isArray(spec?.enum) ? { options: spec.enum } : {}),
+      ...(needed ? { required: needed.includes(name) } : {}),
+    }))
   }
   return [{ name: 'prompt', label: 'Input', type: 'string' }]
 }
@@ -129,10 +133,11 @@ async function readEvents(response, handle) {
 
 // With `onText`, the answer is asked for as a stream and `onText` is given
 // the text so far each time more of it arrives.
-async function invoke(payload, onText) {
+async function invoke(payload, onText, idempotencyKey) {
   setStatus('Running published workflow…')
   const headers = authHeaders()
   if (onText) headers.Accept = 'text/event-stream'
+  if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey
   const response = await fetch(`/api/run/${encodeURIComponent(slug)}`, {
     method: 'POST',
     headers,
@@ -220,53 +225,124 @@ function setupChat() {
   })
 }
 
+function renderFormField(field, paged) {
+  const label = document.createElement('label')
+  label.textContent = field.label || field.name
+  const kinds = new Map([['boolean', 'checkbox'], ['number', 'number'], ['integer', 'number'], ['date', 'date'], ['email', 'email'], ['time', 'time']])
+  const choices = field.type === 'select' && Array.isArray(field.options) ? field.options : null
+  const input = document.createElement(choices ? 'select' : kinds.has(field.type) ? 'input' : 'textarea')
+  if (input.tagName === 'INPUT') input.type = kinds.get(field.type)
+  if (field.type === 'number') input.step = 'any'
+  if (paged && field.type === 'integer') {
+    input.min = String(Number.MIN_SAFE_INTEGER)
+    input.max = String(Number.MAX_SAFE_INTEGER)
+  }
+  if (field.type === 'time') input.step = '1'
+  if (input.tagName === 'TEXTAREA') input.rows = 3
+  if (choices && field.required === false) input.append(document.createElement('option'))
+  for (const choice of choices ?? []) {
+    const option = document.createElement('option')
+    option.value = String(choice)
+    option.textContent = String(choice)
+    input.append(option)
+  }
+  input.name = field.name
+  input.required = field.required !== false && field.type !== 'boolean'
+  label.append(input)
+  return { label, input }
+}
+
 function setupForm() {
   document.getElementById('runner-form').hidden = false
   const form = document.getElementById('runner-form-fields')
-  for (const field of schemaFields()) {
-    const label = document.createElement('label')
-    label.textContent = field.label || field.name
-    // What the browser has a field of its own for gets it; any other type is a text box.
-    const kinds = new Map([['boolean', 'checkbox'], ['number', 'number'], ['integer', 'number'], ['date', 'date'], ['email', 'email']])
-    const choices = field.type === 'select' && Array.isArray(field.options) ? field.options : null
-    const input = document.createElement(choices ? 'select' : kinds.has(field.type) ? 'input' : 'textarea')
-    if (input.tagName === 'INPUT') input.type = kinds.get(field.type)
-    if (field.type === 'number') input.step = 'any'
-    if (input.tagName === 'TEXTAREA') input.rows = 3
-    if (choices && field.required === false) input.append(document.createElement('option'))
-    for (const choice of choices ?? []) {
-      const option = document.createElement('option')
-      option.value = String(choice)
-      option.textContent = String(choice)
-      input.append(option)
-    }
-    input.name = field.name
-    input.required = field.required !== false && field.type !== 'boolean'
-    label.append(input)
-    form.append(label)
+  const schema = appSchema()
+  const fields = schemaFields(schema)
+  const pages = schema['x-reddington-pages']
+  const paged = Array.isArray(pages) && pages.length > 1
+  const panels = []
+  const layout = document.createDocumentFragment()
+  const inputs = new Map()
+  for (const field of fields) {
+    const rendered = renderFormField(field, paged)
+    if (!inputs.has(field.name)) inputs.set(field.name, rendered)
+    if (!paged) layout.append(rendered.label)
   }
+  const controls = document.createElement('div')
+  controls.className = 'form-page-actions'
+  const previous = document.createElement('button')
+  previous.type = 'button'
+  previous.textContent = 'Previous'
   const submit = document.createElement('button')
   submit.className = 'primary'
   submit.type = 'submit'
-  submit.textContent = 'Run workflow'
-  form.append(submit)
+  const progress = document.createElement('p')
+  progress.setAttribute('role', 'status')
+  let page = 0
+  let dispatch
+
+  if (paged) {
+    layout.append(progress)
+    for (const group of pages) {
+      const panel = document.createElement('fieldset')
+      const legend = document.createElement('legend')
+      legend.textContent = group.title
+      panel.append(legend)
+      for (const key of group.fields) panel.append(inputs.get(key).label)
+      layout.append(panel)
+      panels.push(panel)
+    }
+  }
+  controls.append(previous, submit)
+  layout.append(controls)
+
+  function showPage() {
+    panels.forEach((panel, index) => { panel.disabled = panel.hidden = index !== page })
+    previous.hidden = !paged || page === 0
+    if (paged) progress.textContent = `Page ${page + 1} of ${pages.length}`
+    submit.textContent = paged && page < pages.length - 1 ? 'Next' : 'Run workflow'
+  }
+
+  previous.onclick = () => {
+    page--
+    showPage()
+  }
+  showPage()
   form.addEventListener('submit', async event => {
     event.preventDefault()
-    const payload = {}
-    for (const field of schemaFields()) {
-      const input = form.elements[field.name]
-      // A number left empty is no number, not zero.
+    if (paged && page < pages.length - 1) {
+      page++
+      showPage()
+      panels[page].querySelector('input, select, textarea')?.focus()
+      return
+    }
+    if (submit.disabled) return
+    const payload = Object.create(null)
+    for (const field of fields) {
+      const { input } = inputs.get(field.name)
       payload[field.name] = field.type === 'boolean' ? Boolean(input.checked)
         : field.type === 'number' || field.type === 'integer' ? (input.value === '' ? null : Number(input.value))
         : input.value
     }
-    if (payload.prompt && !payload.input) payload.input = payload.prompt
+    if (!paged && payload.prompt && !payload.input) payload.input = payload.prompt
+    if (paged) {
+      const signature = JSON.stringify(payload)
+      if (dispatch?.signature !== signature) {
+        dispatch = {
+          signature,
+          key: Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join(''),
+        }
+      }
+    }
+    submit.disabled = previous.disabled = true
     try {
-      await invoke(payload)
+      await invoke(payload, undefined, dispatch?.key)
     } catch (error) {
       setStatus(error.message, true)
+    } finally {
+      submit.disabled = previous.disabled = false
     }
   })
+  form.append(layout)
 }
 
 if (authRequired) document.getElementById('runner-token-wrap').hidden = false

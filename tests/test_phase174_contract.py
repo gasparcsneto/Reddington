@@ -18,8 +18,8 @@ class Phase174Contract(unittest.TestCase):
     def test_the_three_types_are_types_of_the_form_and_no_password_is(self):
         form = read("src/workflow_human_input.rs")
         kinds = form[form.index("pub enum FieldType {"):form.index("impl FieldType {")]
-        self.assertEqual(re.findall(r"^    (\w+),$", kinds, re.M), ["Text", "Textarea", "Select", "Boolean", "Number", "Date", "Email"])
-        for name in ("number", "date", "email"):
+        self.assertEqual(re.findall(r"^    (\w+),$", kinds, re.M), ["Text", "Textarea", "Select", "Boolean", "Number", "Date", "Email", "Time"])
+        for name in ("number", "date", "email", "time"):
             self.assertIn(f'=> "{name}",', form)
         self.assertNotIn("Password", kinds)
         self.assertNotIn("File", kinds)
@@ -27,13 +27,14 @@ class Phase174Contract(unittest.TestCase):
     def test_every_answer_of_a_typed_field_goes_through_one_check(self):
         form = read("src/workflow_human_input.rs")
         coerce = form[form.index("fn coerce_value("):form.index("fn parse_decision(")]
-        self.assertIn("FieldType::Number | FieldType::Date | FieldType::Email => {", coerce)
+        self.assertIn("FieldType::Number | FieldType::Date | FieldType::Email | FieldType::Time => {", coerce)
         self.assertIn("matchtyped_value(field,&value)?{", squash(coerce))
         self.assertIn("None if field.required => Err(Error::Invalid(format!(", coerce)
         typed = form[form.index("fn typed_value("):form.index("#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]\n#[serde(rename_all = \"snake_case\")]\npub enum OnReject")]
         self.assertIn("crate::notify_email::valid_address(text.trim())", typed)
         self.assertIn("is_calendar_day(text.trim())", typed)
         self.assertIn("number_of(value)", typed)
+        self.assertIn("valid_time_of_day", typed)
         # A value given beforehand is checked the same way when the workflow is saved.
         validate = form[form.index("impl HumanInputField {"):form.index("fn default_title()")]
         self.assertIn("typed_value(self, default)", validate)
@@ -43,10 +44,10 @@ class Phase174Contract(unittest.TestCase):
 
     def test_the_pages_offer_and_draw_the_types(self):
         studio = read("web/human-input-studio.js")
-        self.assertIn("for (const value of ['text', 'textarea', 'select', 'boolean', 'number', 'date', 'email']) {", studio)
-        self.assertIn("if (['number', 'date', 'email'].includes(field.field_type)) control.type = field.field_type", studio)
+        self.assertIn("for (const value of ['text', 'textarea', 'select', 'boolean', 'number', 'date', 'email', 'time']) {", studio)
+        self.assertIn("if (['number', 'date', 'email', 'time'].includes(field.field_type)) control.type = field.field_type", studio)
         runner = read("web/app-runner.js")
-        self.assertIn("new Map([['boolean', 'checkbox'], ['number', 'number'], ['integer', 'number'], ['date', 'date'], ['email', 'email']])", runner)
+        self.assertIn("new Map([['boolean', 'checkbox'], ['number', 'number'], ['integer', 'number'], ['date', 'date'], ['email', 'email'], ['time', 'time']])", runner)
         self.assertIn("const choices = field.type === 'select' && Array.isArray(field.options) ? field.options : null", runner)
         # A number left empty is not sent as zero.
         self.assertIn("(input.value === '' ? null : Number(input.value))", runner)

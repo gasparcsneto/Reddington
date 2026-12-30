@@ -62,6 +62,7 @@ pub mod profile_routines;
 pub mod profile_scope;
 pub mod prompt_library;
 pub mod published_apps;
+pub mod published_forms;
 pub mod queue_workers;
 pub mod release_gate;
 pub mod run_agent_steps;

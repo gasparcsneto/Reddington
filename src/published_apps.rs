@@ -188,7 +188,7 @@ fn normalize_mode(mode: &str) -> Result<String> {
     }
 }
 
-fn normalize_schema(schema: Option<Value>) -> Result<String> {
+fn normalize_schema(mode: &str, schema: Option<Value>) -> Result<String> {
     let value = schema.unwrap_or_else(|| json!({}));
     if !value.is_object() && !value.is_array() {
         return Err(Error::Invalid(
@@ -200,6 +200,7 @@ fn normalize_schema(schema: Option<Value>) -> Result<String> {
         return Err(Error::Invalid("input_schema is too large".into()));
     }
     reject_secret_text(&encoded, "input_schema")?;
+    crate::published_forms::validate_schema(mode, &value)?;
     Ok(encoded)
 }
 
@@ -221,7 +222,7 @@ fn validate_draft(
     }
     reject_secret_text(&draft.description, "description")?;
     let mode = normalize_mode(&draft.mode)?;
-    let schema = normalize_schema(draft.input_schema.clone())?;
+    let schema = normalize_schema(&mode, draft.input_schema.clone())?;
     let auth = normalize_auth_env(draft.auth_env_var.clone())?;
     Ok((
         slug,
@@ -589,7 +590,10 @@ impl SqliteStore {
         };
         let revision = match earlier {
             Some(revision) => Some(revision),
-            None => self.published_revision(app)?,
+            None => {
+                crate::published_forms::validate_input(&app.mode, &app.input_schema, &input)?;
+                self.published_revision(app)?
+            }
         };
         let request = crate::model::StartRun {
             stop_after: None,

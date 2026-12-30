@@ -81,7 +81,12 @@ class Phase52ContractTests(unittest.TestCase):
         self.assertIn("self.submit_published_request(app, input, now, source, None)", handed[:handed.index("\n    }\n")])
         # The one case in which the gate is not asked: the request names a run that already exists, and gets that run.
         keyed = apps[apps.index("pub fn submit_published_request("):apps.index("pub const IDEMPOTENCY_HEADER")]
-        self.assertIn("let revision = match earlier {\n            Some(revision) => Some(revision),\n            None => self.published_revision(app)?,\n        };", keyed)
+        self.assertRegex(
+            keyed,
+            r"let revision = match earlier \{\s+Some\(revision\) => Some\(revision\),\s+"
+            r"None => \{\s+crate::published_forms::validate_input\(&app\.mode, &app\.input_schema, &input\)\?;\s+"
+            r"self\.published_revision\(app\)\?\s+\}\s+\};",
+        )
         gate = source("release_gate.rs")
         tested = gate[gate.index("fn tested_revision("):gate.index("pub(crate) fn status(")]
         for condition in ("revision IS NOT NULL", "failed=0", "total>0", "created_at>=?3"):
