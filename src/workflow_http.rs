@@ -215,6 +215,45 @@ pub struct HttpBinding {
     pub response_file: Option<ResponseFile>,
 }
 
+pub(crate) fn supports_item_read(node: &Node) -> bool {
+    node.execute_once
+        && node.http.as_ref().is_some_and(|binding| {
+            binding.method == HttpMethod::Get
+                && binding.body_json.is_none()
+                && binding.body_text.is_none()
+                && binding.body_form.is_empty()
+                && binding.body_multipart.is_empty()
+                && binding.pagination.is_none()
+                && binding.response_file.is_none()
+        })
+}
+
+/// The HTTP dispatcher accepts one plain request payload. An empty item
+/// envelope settles through the workflow runtime without preparing a request.
+pub fn claim_request_input(claim: &crate::model::Claim) -> Result<Option<Payload>> {
+    if claim.item_mode {
+        if !supports_item_read(&claim.node) {
+            return Err(Error::Invalid("unsupported HTTP item dispatch".into()));
+        }
+        crate::workflow_items::single_input(&claim.input)
+    } else {
+        Ok(Some(claim.input.clone()))
+    }
+}
+
+pub fn apply_claim_response(
+    claim: &crate::model::Claim,
+    request_input: Payload,
+    response: HttpResponse,
+) -> Result<Payload> {
+    let output = apply_kept_response(request_input, response, None)?;
+    if claim.item_mode {
+        crate::workflow_items::replace_single(&claim.input, output)
+    } else {
+        Ok(output)
+    }
+}
+
 /// How a response is kept as a file.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

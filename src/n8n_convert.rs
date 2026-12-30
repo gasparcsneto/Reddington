@@ -2080,7 +2080,7 @@ fn apply_item_settings(
             nodes.iter().all(|node| {
                 matches!(
                     node["kind"].as_str(),
-                    Some("manual" | "trigger" | "set" | "condition")
+                    Some("manual" | "trigger" | "set" | "condition" | "http")
                 ) || node["transform"]["operation"] == "template"
                     || node["join_first_produced"] == json!(true)
             })
@@ -2414,7 +2414,7 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         let compatible_settings = !piece.placeholder
             && !off
             && piece.nodes.iter().all(|node| {
-                matches!(node["kind"].as_str(), Some("set" | "condition"))
+                matches!(node["kind"].as_str(), Some("set" | "condition" | "http"))
                     || node["transform"]["operation"] == "template"
             });
         let mut ids = Vec::new();

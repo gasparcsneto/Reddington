@@ -70,7 +70,7 @@ def plan_and_run(base, database):
 def incompatible(base):
     export = source("Flags and HTTP")
     export["nodes"][1]["type"] = "n8n-nodes-base.httpRequest"
-    export["nodes"][1]["parameters"] = {"method": "GET", "url": "https://example.invalid/data"}
+    export["nodes"][1]["parameters"] = {"method": "POST", "url": "https://example.invalid/data"}
     result = call(base, "/api/integrations/n8n/convert", method="POST",
                   payload={"workflow": export})
     flow = result["workflow"]

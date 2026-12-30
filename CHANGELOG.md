@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### HTTP reads on the first workflow item (Phase 211)
+
+- A GET node with Execute Once can read the first item and preserve its lineage. An empty batch settles without a network request. The compatible n8n import retains the item switches in Plan.
+
 ### Item settings on expanded templates (Phase 210)
 
 - Template transforms can evaluate the current workflow item and keep its source links. A compatible expanded n8n Set keeps Execute Once on the first action and Always Output Data on the last, including when the converted graph contains an error collector.
