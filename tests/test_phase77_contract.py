@@ -38,7 +38,12 @@ class Phase77ContractTests(unittest.TestCase):
         module = read("src/workflow_disabled.rs")
         step = module[module.index("pub(crate) fn settle_step("):module.index("fn received(")]
         self.assertIn('"step.deactivated"', step)
-        self.assertIn("finish_step(tx, run, node_id, &input, now)", step)
+        compact = "".join(step.split())
+        self.assertIn("letports=[Port::Main];", compact)
+        self.assertIn(
+            "finish_step_with_ports(tx,run,node_id,&input,item_mode.then_some(ports.as_slice()),now,",
+            compact,
+        )
         self.assertNotIn("attach(", step)
 
     def test_what_reads_a_run_knows_the_event(self):

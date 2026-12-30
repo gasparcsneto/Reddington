@@ -579,7 +579,14 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
             // A deactivated node is skipped before anything else is decided
             // about it: it is not planned, approved or handed to a worker.
             if node.disabled && crate::workflow_disabled::can_deactivate(node.kind) {
-                crate::workflow_disabled::settle_step(tx, run, &node_id, parent.as_deref(), now)?;
+                crate::workflow_disabled::settle_step(
+                    tx,
+                    run,
+                    node,
+                    parent.as_deref(),
+                    now,
+                    workflow.item_mode,
+                )?;
                 planned = true;
                 break;
             }
@@ -595,10 +602,11 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                 crate::workflow_disabled::hand_on(
                     tx,
                     run,
-                    &node_id,
+                    node,
                     parent.as_deref(),
                     crate::workflow_stop_after::NOT_RUN,
                     now,
+                    workflow.item_mode,
                 )?;
                 planned = true;
                 break;
