@@ -375,6 +375,13 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The existing 64 KiB step result limit includes the body repeated across items and their lineage. If it is exceeded, the resume is rejected and the wait can accept a smaller body. Legacy workflows still carry a plain payload.
 - The editor-only authorization and existing cancellation rules still apply. An independent resume URL and source response settings remain open.
 
+### Limits of mapped operands and boolean helpers (Phase 228)
+
+- Helpers read supported input paths once per argument. Each receiving helper validates the original JSON type. Results and helper arguments remain bounded.
+- Dynamic Pluck uses one exact field, rejects sensitive field names and limits the input list to 1,000 rows. Mapped field paths with sensitive names are refused before lookup. Invalid operands leave the token unresolved.
+- The combined workflow test resumes a two-item batch, applies the resume body to the expression of each item, and checks its result and lineage at the next node.
+- The Studio expression catalog includes 38 helpers. Arbitrary JavaScript, Luxon, JMESPath and drag from the separate data views remain open in N05.
+
 On the same Codex Cloud instance, a pure debug-build benchmark with Rust 1.92.0 joined 1,200 rows on each side with 150 exact matches. Each run used three warm-ups and 21 timed calls. The baseline is the Phase 224 tree and the candidate is the Phase 225 tree. The serialized outputs matched byte for byte. The process CPU totals include the warm-ups.
 
 | Metric | Phase 224 | Phase 225 |

@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Map exact scalar, date, list and boolean arguments (Phase 228)
+
+- Selected helpers can read their arguments from input fields, including the exact key used by Pluck. Boolean helpers require JSON booleans. Studio preview, workflow Chat and Canvas evaluate the same bounded expressions.
+
 ### Preserve workflow items across a durable wait (Phase 227)
 
 - Timed waits and waits resumed by an editor preserve item lineage and the settings in the running revision across restarts. The editor's resume body is attached to each item. An oversized result leaves the wait pending.

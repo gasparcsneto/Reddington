@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 228: map more expression arguments from input
+
+Use `{{input.title | truncate: input.width}}` to apply the current item's width. `default`, `slice`, `round` and the date helpers also accept applicable input fields. `pluck: input.column` reads an exact field name for each row. Use `bool_and`, `bool_or` and `bool_not` for JSON booleans. The picker documents these helpers and the preview resolves them before you save. Workflow Chat and the Canvas run the saved expression with the same rules.
+
 ## Phase 227: preserve items while a workflow waits
 
 In an item-mode workflow, a Wait node preserves the items and their input links across a restart. **Execute Once** keeps the first incoming item. With **Always Output Data**, an empty input produces one item. The editor's resume body is recorded in each item's `resumed.body`. A timed wait that finishes on its own passes its items through unchanged. Workflow Chat links to the same waiting run.

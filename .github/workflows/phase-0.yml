@@ -423,6 +423,7 @@ jobs:
           python3 tests/studio_phase225_item_merge_smoke.py --browser
           python3 tests/studio_phase226_signal_wait_smoke.py --browser
           python3 tests/studio_phase227_item_wait_smoke.py --browser
+          python3 tests/studio_phase228_mapped_operands_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
           python3 tests/studio_phase199_workflow_favorites_smoke.py --browser

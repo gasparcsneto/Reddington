@@ -4,8 +4,8 @@
 //! takes the value on its left and, after a colon, fixed arguments:
 //! `{{input.total | times: 1.2 | round: 2}}`. Binary arithmetic also accepts a
 //! numeric input field, e.g. `{{input.price | times: input.quantity}}`.
-//! The conditional accepts scalar input fields. Replace, split and join accept
-//! exact text input fields as arguments.
+//! Selected text, list, numeric, date and boolean helpers accept exact input
+//! fields, with the same type and size limits as their literal arguments.
 //! Everything here is plain deterministic code over supplied JSON values:
 //! no evaluation of user code, no external access, and bounded work/output.
 //!
@@ -37,9 +37,9 @@ pub enum Argument {
     Literal(Value),
     /// Path within the current input. Only binary arithmetic accepts it.
     NumericInput(String),
-    /// Exact scalar input value, accepted only by the conditional.
+    /// Exact scalar input value, checked by the receiving helper.
     ScalarInput(String),
-    /// Exact bounded string input, accepted by replace, split and join.
+    /// Exact bounded string input for selected text and list helpers.
     TextInput(String),
 }
 
@@ -51,7 +51,7 @@ pub struct Described {
     pub about: &'static str,
 }
 
-pub const CATALOG: [Described; 35] = [
+pub const CATALOG: [Described; 38] = [
     Described {
         name: "upper",
         group: "Text",
@@ -86,13 +86,13 @@ pub const CATALOG: [Described; 35] = [
         name: "truncate",
         group: "Text",
         usage: "truncate: 80",
-        about: "At most that many characters",
+        about: "At most that many characters; count may be an integer input path",
     },
     Described {
         name: "slice",
         group: "Text",
         usage: "slice: 0, 10",
-        about: "Part of a text or list: start, then how many (a negative start counts from the end)",
+        about: "Part of a text or list; start and count may be integer input paths (negative start counts from the end)",
     },
     Described {
         name: "split",
@@ -116,13 +116,31 @@ pub const CATALOG: [Described; 35] = [
         name: "default",
         group: "Text",
         usage: "default: \"n/a\"",
-        about: "The given value when the field is missing or empty",
+        about: "The given value when missing or empty; a scalar input path is accepted",
     },
     Described {
         name: "if_equal",
         group: "Text",
         usage: "if_equal: \"yes\", \"accepted\", \"other\"",
         about: "Exact scalar JSON equality; operands may be literals or input paths",
+    },
+    Described {
+        name: "bool_and",
+        group: "Logic",
+        usage: "bool_and: true",
+        about: "Both JSON booleans must be true; the argument may be an input path",
+    },
+    Described {
+        name: "bool_or",
+        group: "Logic",
+        usage: "bool_or: false",
+        about: "Either JSON boolean may be true; the argument may be an input path",
+    },
+    Described {
+        name: "bool_not",
+        group: "Logic",
+        usage: "bool_not",
+        about: "Invert a JSON boolean",
     },
     Described {
         name: "json",
@@ -176,7 +194,7 @@ pub const CATALOG: [Described; 35] = [
         name: "pluck",
         group: "List",
         usage: "pluck: \"name\"",
-        about: "One field of every item of a list",
+        about: "One field of every item; the exact field name may come from an input path",
     },
     Described {
         name: "keys",
@@ -224,7 +242,7 @@ pub const CATALOG: [Described; 35] = [
         name: "round",
         group: "Number",
         usage: "round: 2",
-        about: "Rounded to that many decimal places (none: a whole number)",
+        about: "Rounded to that many places (default whole number); count may be an integer input path",
     },
     Described {
         name: "floor",
@@ -248,19 +266,19 @@ pub const CATALOG: [Described; 35] = [
         name: "date",
         group: "Date",
         usage: "date: \"yyyy-MM-dd\"",
-        about: "A date written in that format (none: ISO 8601)",
+        about: "A date in that format (default ISO 8601); format may be an input path",
     },
     Described {
         name: "date_add",
         group: "Date",
         usage: "date_add: 7, \"day\"",
-        about: "A date moved by an amount of second, minute, hour, day, week, month or year; a time zone as a third value keeps the time of day on its clock",
+        about: "Move a date by an amount and unit, with an optional time zone; each may be an input path",
     },
     Described {
         name: "date_in",
         group: "Date",
         usage: "date_in: \"America/Sao_Paulo\"",
-        about: "The same moment on the clock of a time zone or offset; put it before date to format local time",
+        about: "The same moment in a time zone or offset; the zone may come from an input path",
     },
 ];
 
@@ -335,12 +353,28 @@ fn binary_arithmetic(name: &str) -> bool {
     matches!(name, "plus" | "minus" | "times" | "divided_by" | "modulo")
 }
 
+fn scalar_operands(name: &str) -> bool {
+    matches!(
+        name,
+        "if_equal"
+            | "default"
+            | "truncate"
+            | "slice"
+            | "round"
+            | "date"
+            | "date_add"
+            | "date_in"
+            | "bool_and"
+            | "bool_or"
+    )
+}
+
 fn text_operands(name: &str) -> bool {
-    matches!(name, "replace" | "split" | "join")
+    matches!(name, "replace" | "split" | "join" | "pluck")
 }
 
 fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
-    if (binary_arithmetic(name) || name == "if_equal" || text_operands(name))
+    if (binary_arithmetic(name) || scalar_operands(name) || text_operands(name))
         && let Some(path) = text.trim().strip_prefix("input.")
         && path.len() <= 256
         && path.split('.').all(|part| {
@@ -352,7 +386,7 @@ fn parsed_argument(text: &str, name: &str) -> Option<Argument> {
     {
         return Some(if binary_arithmetic(name) {
             Argument::NumericInput(path.to_owned())
-        } else if name == "if_equal" {
+        } else if scalar_operands(name) {
             Argument::ScalarInput(path.to_owned())
         } else {
             Argument::TextInput(path.to_owned())
@@ -591,6 +625,16 @@ fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {
                 _ => Some(chosen.clone()),
             }
         }
+        "bool_and" | "bool_or" if args.len() == 1 => {
+            let left = value.as_bool()?;
+            let right = args[0].as_bool()?;
+            Some(json!(if name == "bool_and" {
+                left && right
+            } else {
+                left || right
+            }))
+        }
+        "bool_not" if none => Some(json!(!value.as_bool()?)),
         "upper" if none => bounded(text_of(&value)?.to_uppercase()),
         "lower" if none => bounded(text_of(&value)?.to_lowercase()),
         "trim" if none => Some(json!(text_of(&value)?.trim())),
@@ -739,16 +783,29 @@ pub fn apply_with(
                     float_of(&number)?;
                     Some(number)
                 }
-                Argument::ScalarInput(path) if current.name == "if_equal" => {
+                Argument::ScalarInput(path) if scalar_operands(&current.name) => {
                     let value = lookup_operand(path)?;
-                    (!value.is_array() && !value.is_object()).then_some(value)
+                    (!value.is_array()
+                        && !value.is_object()
+                        && (current.name == "if_equal"
+                            || value.as_str().is_none_or(|text| text.len() <= MAX_TEXT)))
+                    .then_some(value)
                 }
                 Argument::TextInput(path) if text_operands(&current.name) => {
-                    let value = lookup_operand(path)?;
-                    value
-                        .as_str()
-                        .is_some_and(|text| text.len() <= MAX_TEXT)
-                        .then_some(value)
+                    if current.name == "pluck" && value.as_array()?.len() > MAX_ITEMS {
+                        return None;
+                    }
+                    let selected = lookup_operand(path)?;
+                    let text = selected.as_str()?;
+                    if current.name == "pluck"
+                        && (text.is_empty()
+                            || text.len() > 256
+                            || text.chars().any(char::is_control)
+                            || crate::workspace_vars::looks_like_secret_key(text))
+                    {
+                        return None;
+                    }
+                    (text.len() <= MAX_TEXT).then_some(selected)
                 }
                 Argument::NumericInput(_) | Argument::ScalarInput(_) | Argument::TextInput(_) => {
                     None
@@ -897,6 +954,197 @@ mod tests {
         ] {
             assert!(split(token).unwrap().is_err(), "{token}");
         }
+    }
+
+    #[test]
+    fn scalar_fallback_and_integer_sized_arguments_read_input_once() {
+        fn field(value: Value, functions: &str, argument: Value) -> Option<Value> {
+            let token = format!("input.x | {functions}");
+            let (_, calls) = split(&token)?.ok()?;
+            apply_with(value, &calls, |_| Some(argument.clone()))
+        }
+        assert_eq!(
+            field(json!(""), "default: input.x", json!("{{input.other}}")),
+            Some(json!("{{input.other}}"))
+        );
+        assert_eq!(
+            field(Value::Null, "default: input.x", json!(false)),
+            Some(json!(false))
+        );
+        assert_eq!(
+            field(json!("present"), "default: input.x", json!(2)),
+            Some(json!("present"))
+        );
+        assert_eq!(
+            field(json!("ação"), "truncate: input.x", json!(3)),
+            Some(json!("açã"))
+        );
+        assert_eq!(
+            field(json!([1, 2, 3]), "slice: input.x, 1", json!(-2)),
+            Some(json!([2]))
+        );
+        assert_eq!(
+            field(json!(12.375), "round: input.x", json!(2)),
+            Some(json!(12.38))
+        );
+        for argument in [json!("2"), json!(2.0), json!(false), Value::Null] {
+            assert!(field(json!(12.375), "round: input.x", argument).is_none());
+        }
+        assert!(field(json!("abc"), "truncate: input.x", json!(-1)).is_none());
+        assert!(field(json!(""), "default: input.x", json!([1])).is_none());
+        assert!(
+            field(
+                json!(""),
+                "default: input.x",
+                json!("x".repeat(MAX_TEXT + 1))
+            )
+            .is_none()
+        );
+        let (_, calls) = split("input.x | default: input.auth.password")
+            .unwrap()
+            .unwrap();
+        assert!(apply_with(Value::Null, &calls, |_| panic!("must not read")).is_none());
+        let (_, missing) = split("input.x | default: input.absent").unwrap().unwrap();
+        assert!(apply_with(json!("present"), &missing, |_| None).is_none());
+        assert_eq!(run(json!(""), "default: 'input.x'"), Some(json!("input.x")));
+    }
+
+    #[test]
+    fn date_arguments_read_exact_bounded_input_fields() {
+        let (_, calls) = split(
+            "input.stamp | date_add: input.amount, input.unit, input.zone | date: input.format",
+        )
+        .unwrap()
+        .unwrap();
+        let lookup = |path: &str| match path {
+            "amount" => Some(json!(1)),
+            "unit" => Some(json!("day")),
+            "zone" => Some(json!("-03:00")),
+            "format" => Some(json!("yyyy-MM-dd HH:mm ZZ")),
+            _ => None,
+        };
+        let stamp = json!("2026-03-09T14:05:00Z");
+        assert_eq!(
+            apply_with(stamp.clone(), &calls, lookup),
+            Some(json!("2026-03-10 11:05 -03:00"))
+        );
+        for invalid in [json!("1"), json!(1.0), json!(true), Value::Null] {
+            assert!(
+                apply_with(stamp.clone(), &calls, |path| {
+                    if path == "amount" {
+                        Some(invalid.clone())
+                    } else {
+                        lookup(path)
+                    }
+                })
+                .is_none()
+            );
+        }
+        let (_, zone_calls) = split("input.stamp | date_in: input.zone").unwrap().unwrap();
+        assert_eq!(
+            apply_with(stamp.clone(), &zone_calls, lookup),
+            Some(json!("2026-03-09T11:05:00-03:00"))
+        );
+        for invalid in [
+            json!(1),
+            json!(["-03:00"]),
+            json!("Nowhere/Missing"),
+            json!("x".repeat(65)),
+        ] {
+            assert!(apply_with(stamp.clone(), &zone_calls, |_| Some(invalid.clone())).is_none());
+        }
+        let (_, refused) = split("input.stamp | date: input.auth.password")
+            .unwrap()
+            .unwrap();
+        assert!(apply_with(stamp.clone(), &refused, |_| panic!("must not read")).is_none());
+        let (_, format) = split("input.stamp | date: input.format").unwrap().unwrap();
+        assert!(apply_with(stamp.clone(), &format, |_| None).is_none());
+        assert!(apply_with(stamp.clone(), &format, |_| Some(json!(""))).is_none());
+        assert!(apply_with(stamp.clone(), &format, |_| Some(json!("x".repeat(65)))).is_none());
+        assert_eq!(
+            apply_with(stamp, &format, |_| Some(json!("'{{input.other}}'"))),
+            Some(json!("{{input.other}}"))
+        );
+    }
+
+    #[test]
+    fn pluck_reads_one_safe_exact_field_name_from_input() {
+        let rows = json!([
+            {"sku": "a", "x.y": 4, "password": "ordinary"},
+            {"sku": "b", "x": {"y": 8}, "password": "ordinary"},
+            {"sku": "{{input.other}}"}
+        ]);
+        let (_, calls) = split("input.items | pluck: input.field").unwrap().unwrap();
+        assert_eq!(
+            apply_with(rows.clone(), &calls, |_| Some(json!("sku"))),
+            Some(json!(["a", "b", "{{input.other}}"]))
+        );
+        assert_eq!(
+            apply_with(rows.clone(), &calls, |_| Some(json!("x.y"))),
+            Some(json!([4, null, null]))
+        );
+        for invalid in [
+            Value::Null,
+            json!(1),
+            json!(["sku"]),
+            json!(""),
+            json!("x".repeat(257)),
+            json!("sku\n"),
+            json!("password"),
+            json!("API_KEY"),
+        ] {
+            assert!(apply_with(rows.clone(), &calls, |_| Some(invalid.clone())).is_none());
+        }
+        assert!(apply_with(rows.clone(), &calls, |_| None).is_none());
+        let (_, refused) = split("input.items | pluck: input.auth.password")
+            .unwrap()
+            .unwrap();
+        assert!(apply_with(rows.clone(), &refused, |_| panic!("must not read")).is_none());
+        let crowded = Value::Array(vec![json!({"sku": "a"}); MAX_ITEMS + 1]);
+        assert!(apply_with(crowded, &calls, |_| panic!("must not read")).is_none());
+        assert_eq!(
+            run(rows, "pluck: 'sku'"),
+            Some(json!(["a", "b", "{{input.other}}"]))
+        );
+    }
+
+    #[test]
+    fn boolean_composition_is_exact_and_checks_both_operands() {
+        for (left, right) in [(false, false), (false, true), (true, false), (true, true)] {
+            let (_, and) = split("input.a | bool_and: input.b").unwrap().unwrap();
+            let (_, or) = split("input.a | bool_or: input.b").unwrap().unwrap();
+            assert_eq!(
+                apply_with(json!(left), &and, |_| Some(json!(right))),
+                Some(json!(left && right))
+            );
+            assert_eq!(
+                apply_with(json!(left), &or, |_| Some(json!(right))),
+                Some(json!(left || right))
+            );
+            assert_eq!(run(json!(left), "bool_not"), Some(json!(!left)));
+        }
+        let (_, calls) =
+            split("input.a | if_equal: 'yes', true, false | bool_and: input.b | bool_not")
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            apply_with(json!("yes"), &calls, |_| Some(json!(true))),
+            Some(json!(false))
+        );
+        for invalid in [Value::Null, json!(1), json!("true"), json!([true])] {
+            assert!(run(invalid.clone(), "bool_not").is_none());
+            let (_, and) = split("input.a | bool_and: input.b").unwrap().unwrap();
+            assert!(apply_with(json!(false), &and, |_| Some(invalid.clone())).is_none());
+        }
+        let (_, or) = split("input.a | bool_or: input.b").unwrap().unwrap();
+        assert!(apply_with(json!(true), &or, |_| None).is_none());
+        let (_, refused) = split("input.a | bool_or: input.auth.password")
+            .unwrap()
+            .unwrap();
+        assert!(apply_with(json!(true), &refused, |_| panic!("must not read")).is_none());
+        assert!(run(json!(true), "bool_and: 'false'").is_none());
+        assert!(run(json!(true), "bool_not: false").is_none());
+        assert_eq!(run(json!(true), "bool_and: false"), Some(json!(false)));
     }
 
     #[test]
@@ -1289,6 +1537,7 @@ mod tests {
                 json!("2026-03-09"),
                 json!(7.5),
                 json!(7),
+                json!(true),
                 json!(["a", "b"]),
                 json!([1, 2]),
                 json!({"a": 1}),
