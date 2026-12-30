@@ -216,42 +216,26 @@ pub struct HttpBinding {
 }
 
 pub(crate) fn supports_item_read(node: &Node) -> bool {
-    node.execute_once
-        && node.http.as_ref().is_some_and(|binding| {
-            binding.method == HttpMethod::Get
-                && binding.body_json.is_none()
-                && binding.body_text.is_none()
-                && binding.body_form.is_empty()
-                && binding.body_multipart.is_empty()
-                && binding.pagination.is_none()
-                && binding.response_file.is_none()
-        })
+    node.http.as_ref().is_some_and(|binding| {
+        binding.method == HttpMethod::Get
+            && binding.body_json.is_none()
+            && binding.body_text.is_none()
+            && binding.body_form.is_empty()
+            && binding.body_multipart.is_empty()
+            && binding.pagination.is_none()
+            && binding.response_file.is_none()
+    })
 }
 
-/// The HTTP dispatcher accepts one plain request payload. An empty item
-/// envelope settles through the workflow runtime without preparing a request.
-pub fn claim_request_input(claim: &crate::model::Claim) -> Result<Option<Payload>> {
-    if claim.item_mode {
-        if !supports_item_read(&claim.node) {
-            return Err(Error::Invalid("unsupported HTTP item dispatch".into()));
-        }
-        crate::workflow_items::single_input(&claim.input)
-    } else {
-        Ok(Some(claim.input.clone()))
+pub fn claim_read_inputs(claim: &crate::model::Claim) -> Result<Vec<Payload>> {
+    if !claim.item_mode || !supports_item_read(&claim.node) {
+        return Err(Error::Invalid("unsupported HTTP item dispatch".into()));
     }
+    crate::workflow_items::input_objects(&claim.input)
 }
 
-pub fn apply_claim_response(
-    claim: &crate::model::Claim,
-    request_input: Payload,
-    response: HttpResponse,
-) -> Result<Payload> {
-    let output = apply_kept_response(request_input, response, None)?;
-    if claim.item_mode {
-        crate::workflow_items::replace_single(&claim.input, output)
-    } else {
-        Ok(output)
-    }
+pub fn item_read_output(claim: &crate::model::Claim, outputs: Vec<Payload>) -> Result<Payload> {
+    crate::workflow_items::replace_outputs(&claim.input, outputs)
 }
 
 /// How a response is kept as a file.
@@ -1170,6 +1154,17 @@ impl SqliteStore {
         let view = ExecutionQueue::run(self, run_id)?;
         let scoped = self.scoped_input_for_run(run_id, input);
         self.prepare_http_scoped(&view.workflow_id, node, &scoped)
+    }
+
+    pub fn prepare_item_http(
+        &self,
+        claim: &crate::model::Claim,
+        input: &Payload,
+        now: i64,
+    ) -> Result<PreparedHttp> {
+        crate::sqlite::valid_lease(&self.connection, claim, now)?;
+        self.authorize_llm_dispatch(claim.run_id, &claim.node.id)?;
+        self.prepare_http_for_run(claim.run_id, &claim.node, input)
     }
 
     fn prepare_http_scoped(

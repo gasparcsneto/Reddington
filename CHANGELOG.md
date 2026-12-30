@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Bounded HTTP read batches (Phase 212)
+
+- A GET node can read workflow items in order under one timeout budget. It checks the worker lease before each request, preserves each response's item lineage and reuses the worker's run cancellation. Execute Once still limits the read to the first item.
+
 ### HTTP reads on the first workflow item (Phase 211)
 
 - A GET node with Execute Once can read the first item and preserve its lineage. An empty batch settles without a network request. The compatible n8n import retains the item switches in Plan.
