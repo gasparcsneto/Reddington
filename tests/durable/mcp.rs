@@ -338,6 +338,7 @@ fn completion_is_fenced_and_releases_only_validated_output() {
         run_id: run,
         node: document().nodes[1].clone(),
         input: Default::default(),
+        item_mode: false,
         worker: "w".into(),
         epoch: 1,
         attempt: 1,

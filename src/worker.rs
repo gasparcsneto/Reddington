@@ -59,7 +59,12 @@ pub fn finish_claim(
     claim: &crate::model::Claim,
     clock: impl Fn() -> i64,
 ) -> Result<()> {
-    match executor.execute(&claim.node, claim.input.clone()) {
+    let outcome = if claim.item_mode {
+        crate::workflow_items::execute(executor, &claim.node, claim.input.clone())
+    } else {
+        executor.execute(&claim.node, claim.input.clone())
+    };
+    match outcome {
         Ok(output) => queue.finish_with_clock(claim, &output, &clock)?,
         Err(failure) => queue.fail(claim, failure, clock())?,
     }

@@ -23,6 +23,96 @@ fn graph() -> Value {
     ]})
 }
 
+fn item_graph() -> Value {
+    let mut document = graph();
+    document["schema_version"] = json!(reddington::model::MAX_SCHEMA);
+    document["item_mode"] = json!(true);
+    document["nodes"][0]["kind"] = json!("trigger");
+    document["nodes"][0]["trigger"] = json!({"trigger_type":"manual"});
+    document
+}
+
+#[test]
+fn item_mode_keeps_order_and_links_through_a_fork_join_and_replay() {
+    let path = Database::new();
+    let mut store = path.open();
+    publish(&mut store, item_graph(), None);
+    let run = queue(
+        &mut store,
+        1,
+        json!({"items":[{"number":7,"paired":[{"node":"spoofed"}]},{"number":9}]}),
+    );
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 2).unwrap());
+    }
+    let view = store.run(run).unwrap();
+    assert_eq!(view.state, "succeeded");
+    let items = view.output["end"]["items"].as_array().unwrap();
+    assert_eq!(items.len(), 4);
+    for (index, (route, number)) in [("right", 7), ("right", 9), ("left", 7), ("left", 9)]
+        .into_iter()
+        .enumerate()
+    {
+        assert_eq!(items[index]["json"]["route"], route);
+        assert_eq!(items[index]["json"]["number"], number);
+        assert_eq!(items[index]["json"]["done"], true);
+        assert_eq!(
+            items[index]["paired"],
+            json!([{"node":"join","port":"main","index":index}])
+        );
+    }
+    let step = |node: &str| {
+        view.steps
+            .iter()
+            .find(|step| step.node_id == node)
+            .unwrap()
+            .output
+            .as_ref()
+            .unwrap()
+    };
+    assert_eq!(step("start")["items"][0]["paired"], json!([]));
+    assert_eq!(
+        step("join")["items"][0]["paired"],
+        json!([{"node":"right","port":"main","index":0}])
+    );
+    assert_eq!(
+        step("join")["items"][2]["paired"],
+        json!([{"node":"left","port":"main","index":0}])
+    );
+    assert_eq!(
+        step("left")["items"][0]["paired"],
+        json!([{"node":"start","port":"main","index":0}])
+    );
+
+    let replay = store.replay(run, 3).unwrap().run_id;
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 4).unwrap());
+    }
+    let replay = store.run(replay).unwrap();
+    assert_eq!(replay.replay_of, Some(run));
+    assert_eq!(replay.output, view.output);
+}
+
+#[test]
+fn item_mode_keeps_empty_batches_and_refuses_unadapted_effects() {
+    let path = Database::new();
+    let mut store = path.open();
+    let mut invalid = item_graph();
+    invalid["nodes"][1] = json!({"id":"left","kind":"http","http":{"url":"http://localhost"}});
+    assert!(matches!(
+        store.publish(publication(invalid, None)),
+        Err(Error::Invalid(_))
+    ));
+    publish(&mut store, item_graph(), None);
+    let run = queue(&mut store, 1, json!({"items":[]}));
+    for _ in 0..5 {
+        assert!(tick(&mut store, &PureExecutor, "worker", || 2).unwrap());
+    }
+    let view = store.run(run).unwrap();
+    assert_eq!(view.state, "succeeded");
+    assert_eq!(view.output["end"]["items"], json!([]));
+}
+
 fn publication(document: Value, expected_revision: Option<i64>) -> Publication {
     Publication {
         workflow: serde_json::from_value(document).unwrap(),

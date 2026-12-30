@@ -57,6 +57,8 @@ pub struct Workflow {
     pub name: String,
     pub nodes: Vec<Node>,
     pub edges: Vec<Edge>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub item_mode: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<crate::permission::PermissionMode>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -357,6 +359,7 @@ impl Workflow {
                 "workflows require 1 to 100 nodes and at most 99 edges".into(),
             ));
         }
+        crate::workflow_items::validate_workflow(self)?;
 
         let mut nodes = BTreeMap::new();
         let mut root = None;
@@ -1026,6 +1029,7 @@ pub struct Claim {
     pub run_id: i64,
     pub node: Node,
     pub input: Payload,
+    pub item_mode: bool,
     pub worker: String,
     pub epoch: i64,
     pub attempt: u32,

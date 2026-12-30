@@ -81,6 +81,9 @@ pub(crate) fn output(tx: &Transaction<'_>, run: i64, node: &str) -> Result<Optio
          JOIN steps s ON s.run_id=i.run_id AND s.node_id=i.source_id
          WHERE i.run_id=?1 AND i.node_id=?2 AND EXISTS (
              SELECT 1 FROM workflow_inputs WHERE run_id=?1 AND node_id=?2 AND ordinal>0
+         ) AND NOT EXISTS (
+             SELECT 1 FROM runs r JOIN revisions v ON v.workflow_id=r.workflow_id AND v.revision=r.revision
+             WHERE r.id=?1 AND json_extract(v.document,'$.item_mode')=1
          ) ORDER BY i.ordinal",
     )?;
     let mut rows = statement.query(params![run, node])?;

@@ -769,6 +769,9 @@ pub(crate) fn seed_run(
     now: i64,
     replay_of: Option<i64>,
 ) -> Result<i64> {
+    if selected.workflow.item_mode {
+        crate::workflow_items::validate_input(&request.input, request.stop_after.as_deref())?;
+    }
     tx.execute(
         "INSERT INTO runs(workflow_id,revision,idempotency_key,input,state,created_ms,replay_of)
          VALUES (?1,?2,?3,?4,'queued',?5,?6)",
@@ -1257,7 +1260,14 @@ impl ExecutionQueue for SqliteStore {
             cost_usd: spent.map_or(0.0, |spent| spent.cost_usd),
             month_left_usd: month_left,
         };
-        let input: String = if node.kind == NodeKind::Join {
+        let item_input = if workflow.item_mode {
+            Some(crate::workflow_items::claim_input(
+                &tx, run_id, &node, &run_input,
+            )?)
+        } else {
+            None
+        };
+        let input: String = if item_input.is_some() || node.kind == NodeKind::Join {
             "{}".into()
         } else if let Some(parent) = parent {
             tx.query_row(
@@ -1360,7 +1370,11 @@ impl ExecutionQueue for SqliteStore {
         Ok(Some(Claim {
             run_id,
             node,
-            input: decode(&input)?,
+            input: match item_input {
+                Some(items) => items,
+                None => decode(&input)?,
+            },
+            item_mode: workflow.item_mode,
             worker: worker.to_owned(),
             epoch: epoch + 1,
             attempt: attempt + 1,
