@@ -365,6 +365,11 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - GET dispatches sequentially under one timeout budget for the node's attempt, with a lease check before each request and the existing cancellation of the worker future. The worker measures each encoded result with its lineage and stops before the next request if the aggregate exceeds 64 KiB. Successful results are committed as a batch. A retry may repeat reads already made by the failed attempt, according to the saved retry policy.
 - GET bodies, pagination and saved response files still use the legacy contract. Phase 214 supports a mutating HTTP request on the first item.
 
+### Limits of named item Switch routes (Phase 217)
+
+- Switch takes one branch per item. The run's item outputs carry the branch and its input links. Legacy Switch execution keeps its existing payload and trace.
+- Item settings for a converted Switch remain subject to import review. The imported Plan stays static until explicit publication.
+
 ### Recovery qualification for a mutating HTTP item (Phase 216)
 
 - The loopback laboratory observed the request before cancellation and verified that the client closed the socket. After a process restart, both an explicitly cancelled run and a killed worker retained the same operation ID. The crash check advances the persisted lease deadline in the test database to shorten recovery.

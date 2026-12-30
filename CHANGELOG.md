@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Named Switch routes for workflow items (Phase 217)
+
+- Switch applies the first matching rule independently to each item and preserves its origin link. Execute Once selects a single input. Always Output Data sends an unpaired empty item to the configured fallback.
+
 ### Recovery checks for a mutating HTTP item (Phase 216)
 
 - Qualified explicit cancellation, restart after a dispatch, an acknowledged response that exceeds the local output limit, and a run deadline shorter than the HTTP request timeout. The local HTTP peer observed one dispatch in each case.

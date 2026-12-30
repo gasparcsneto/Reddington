@@ -237,7 +237,6 @@ jobs:
           python3 tests/studio_phase211_http_item_read_smoke.py
           python3 tests/studio_phase212_http_batch_smoke.py
           python3 tests/studio_phase214_http_item_receipt_smoke.py
-          python3 tests/studio_phase215_item_transforms_smoke.py --browser
           python3 tests/studio_phase216_http_item_recovery_smoke.py
           python3 tests/studio_phase202_http_dispatch_receipts_smoke.py
           python3 tests/studio_phase201_mcp_effect_receipt_smoke.py
@@ -413,6 +412,8 @@ jobs:
           python3 tests/studio_phase207_item_settings_smoke.py --browser
           python3 tests/studio_phase208_item_import_smoke.py --browser
           python3 tests/studio_phase209_expanded_errors_smoke.py --browser
+          python3 tests/studio_phase215_item_transforms_smoke.py --browser
+          python3 tests/studio_phase217_item_switch_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
           python3 tests/studio_phase199_workflow_favorites_smoke.py --browser

@@ -99,6 +99,7 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 | NodeKind::Set
                 | NodeKind::Join
                 | NodeKind::Condition
+                | NodeKind::Switch
                 | NodeKind::Batch
                 | NodeKind::Code
                 | NodeKind::Loop
@@ -292,13 +293,21 @@ pub(crate) fn execute(
     }
     for item in &mut items {
         item.json = executor.execute(node, std::mem::take(&mut item.json))?;
-        if node.kind == NodeKind::Condition {
-            let predicate = node.predicate.as_ref().ok_or(Failure::InvalidOutput)?;
-            item.port = Some(if predicate.holds(&item.json) {
-                Port::True
-            } else {
-                Port::False
-            });
+        match node.kind {
+            NodeKind::Condition => {
+                let predicate = node.predicate.as_ref().ok_or(Failure::InvalidOutput)?;
+                item.port = Some(if predicate.holds(&item.json) {
+                    Port::True
+                } else {
+                    Port::False
+                });
+            }
+            NodeKind::Switch => {
+                let binding = node.switch.as_ref().ok_or(Failure::InvalidOutput)?;
+                let (branch, _) = binding.select(&item.json);
+                item.port = Some(Port::parse(&branch).map_err(|_| Failure::InvalidOutput)?);
+            }
+            _ => {}
         }
     }
     pack(items).map_err(|_| Failure::InvalidOutput)
@@ -388,14 +397,24 @@ pub(crate) fn ensure_output(node: &Node, output: &mut Payload) -> Result<()> {
         *output = pack(vec![Item {
             json: Payload::new(),
             paired: Vec::new(),
-            port: primary_port(node),
+            port: primary_port(node)?,
         }])?;
     }
     Ok(())
 }
 
-fn primary_port(node: &Node) -> Option<Port> {
-    (node.kind == NodeKind::Condition).then_some(Port::True)
+fn primary_port(node: &Node) -> Result<Option<Port>> {
+    match node.kind {
+        NodeKind::Condition => Ok(Some(Port::True)),
+        NodeKind::Switch => {
+            let binding = node
+                .switch
+                .as_ref()
+                .ok_or_else(|| Error::Invalid("switch binding is missing".into()))?;
+            Ok(Some(Port::parse(&binding.default_branch)?))
+        }
+        _ => Ok(None),
+    }
 }
 
 pub(crate) fn continued_output(
@@ -416,7 +435,7 @@ pub(crate) fn continued_output(
         Some(Port::parse("error")?)
     } else {
         details.insert("continued".into(), Value::Bool(true));
-        primary_port(node)
+        primary_port(node)?
     };
     // A rejected batch may itself exceed the storage bound. Preserve its
     // failure without attempting to write the same oversized payload again.
@@ -440,15 +459,30 @@ pub(crate) fn continued_output(
 }
 
 pub(crate) fn resolved_ports(node: &Node, output: &Payload) -> Result<Vec<Port>> {
-    if node.kind != NodeKind::Condition {
-        return Ok(vec![Port::Main]);
-    }
-    let mut ports = Vec::with_capacity(2);
+    let switch = match node.kind {
+        NodeKind::Condition => None,
+        NodeKind::Switch => Some(
+            node.switch
+                .as_ref()
+                .ok_or_else(|| Error::Invalid("switch binding is missing".into()))?,
+        ),
+        _ => return Ok(vec![Port::Main]),
+    };
+    let mut ports = Vec::new();
     for item in unpack(output.clone())? {
         let port = item
             .port
-            .filter(|port| matches!(port, Port::True | Port::False))
-            .ok_or_else(|| Error::Invalid("conditional item has no branch port".into()))?;
+            .filter(|port| match switch {
+                Some(binding) => {
+                    binding.default_branch == port.as_str()
+                        || binding
+                            .rules
+                            .iter()
+                            .any(|rule| rule.branch == port.as_str())
+                }
+                None => matches!(port, Port::True | Port::False),
+            })
+            .ok_or_else(|| Error::Invalid("item has no declared branch port".into()))?;
         if !ports.contains(&port) {
             ports.push(port);
         }
