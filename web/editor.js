@@ -45,6 +45,7 @@ import { outputSchemaStudio } from './output-schema.js'
 import { triggerRuntime } from './trigger-runtime.js'
 import { waitWebhookButton } from './wait-webhook.js'
 import { workflowDrafts } from './workflow-drafts.js'
+import { partialRunButton } from './partial-run.js'
 import { notifyStudio } from './notify-studio.js'
 import { notificationsFeed } from './notifications-feed.js'
 import { runDiff } from './run-diff.js'
@@ -572,6 +573,13 @@ cloudroom = cloudroomChat({
   getProviders: () => providers.providers().filter(item => item.enabled),
   onTraceNode: (nodeId) => focusTraceNode(nodeId),
   onOpenWorkflow: (id) => openWorkflow(id),
+  onOpenRun: async (id, workflow) => {
+    const workspace = draftWorkspace()
+    if (state.doc?.id !== workflow) await openWorkflow(workflow)
+    if (state.doc?.id !== workflow || workspace !== draftWorkspace()) return
+    views.apply('split')
+    await watch(id)
+  },
 })
 credentials.refresh().catch(() => {})
 cloudroom.refresh().catch(() => {})
@@ -626,6 +634,22 @@ replay = runReplay({
 })
 byId('chat-open-replay')?.addEventListener('click', () => replay.open())
 byId('open-visual-replay')?.addEventListener('click', () => replay.open())
+byId('node-editor-expression-preview').before(partialRunButton({
+  request,
+  getContext: () => {
+    const run = state.runView
+    const revision = state.revision
+    const workspace = draftWorkspace()
+    const target = state.selected
+    if (unsavedEdits()) throw new Error('Save the current workflow revision before using saved inputs.')
+    if (!run || state.run !== run.id || !target || !revision || run.workflow_id !== state.doc?.id) return null
+    return { source: run.id, run, revision, workspace, target,
+      isCurrent: () => !unsavedEdits() && state.run === run.id &&
+        state.revision === revision && draftWorkspace() === workspace && state.selected === target }
+  },
+  onStarted: id => watch(id).catch(error => message(error.message, true)),
+  message,
+}))
 triggerNode = triggerRuntime({
   request,
   scoped,
@@ -1593,10 +1617,12 @@ function renderInspector() {
   byId('condition-tests-control').hidden = !grouped
   byId('condition-tests').value = grouped ? JSON.stringify(condition.tests, null, 2) : ''
   byId('wait-control').hidden = selected?.kind !== 'wait'
-  byId('wait-mode').value = selected?.wait_for_signal ? 'signal' : 'duration'
+  byId('wait-mode').value = selected?.wait_for_signal ? 'signal' : selected?.wait_until_ms ? 'date' : 'duration'
+  byId('wait-signal-limit').value = selected?.wait_for_signal && selected.wait_until_ms ? 'date' : selected?.wait_for_signal && selected.wait_ms ? 'duration' : 'none'
   byId('wait-duration').value = selected?.wait_ms ?? 1000
+  byId('wait-until').value = selected?.wait_until_ms ? new Date(selected.wait_until_ms).toISOString().slice(0, -1) : ''
   showNodeVersion(selected)
-  showWaitDuration()
+  showWaitSettings()
   byId('batch-fields').hidden = selected?.kind !== 'batch'
   byId('batch-path').value = selected?.item_path ? JSON.stringify(selected.item_path) : ''
   byId('batch-size').value = selected?.batch_size ?? ''
@@ -3382,13 +3408,19 @@ function storeJoinNames() {
 function showNodeVersion(node) {
   const control = byId('node-version')
   const wait = node?.kind === 'wait'
-  const versionTwo = control.querySelector('option[value="2"]')
+  const deadline = wait && (node.wait_until_ms || (node.wait_for_signal && node.wait_ms))
+  const inferred = deadline ? 3 : wait && node.wait_for_signal ? 2 : 1
   byId('node-version-control').hidden = !node
-  control.options[0].textContent = `From saved settings (version ${wait && node.wait_for_signal ? 2 : 1})`
+  control.options[0].textContent = `From saved settings (version ${inferred})`
   control.value = node?.node_version ?? ''
-  versionTwo.disabled = !wait
-  versionTwo.hidden = !wait
-  byId('wait-mode').querySelector('option[value="signal"]').disabled = wait && node.node_version === 1
+  for (const value of ['2', '3']) {
+    const option = control.querySelector(`option[value="${value}"]`)
+    option.disabled = option.hidden = !wait
+  }
+  const pin = node?.node_version
+  byId('wait-mode').querySelector('option[value="date"]').disabled = wait && pin > 0 && pin < 3
+  byId('wait-mode').querySelector('option[value="signal"]').disabled = wait && pin === 1
+  byId('wait-signal-limit').disabled = wait && pin > 0 && pin < 3
 }
 
 function storeNodeVersion() {
@@ -3397,9 +3429,13 @@ function storeNodeVersion() {
   const selected = byId('node-version').value
   const version = selected ? Number(selected) : undefined
   if (version === node.node_version) return
-  if (version === 1 && node.kind === 'wait' && byId('wait-mode').value === 'signal') {
-    showNodeVersion(node)
-    throw new Error('Choose a timed wait before pinning Version 1.')
+  if (version && node.kind === 'wait') {
+    const mode = byId('wait-mode').value
+    const deadline = mode === 'date' || (mode === 'signal' && byId('wait-signal-limit').value !== 'none')
+    if ((version < 3 && deadline) || (version === 1 && mode === 'signal')) {
+      showNodeVersion(node)
+      throw new Error('Choose a wait mode supported by that version before pinning it.')
+    }
   }
   if (version) {
     node.node_version = version
@@ -3409,36 +3445,47 @@ function storeNodeVersion() {
   markDirty()
 }
 
-function showWaitDuration() {
-  const untilResumed = byId('wait-mode').value === 'signal'
-  byId('wait-duration-control').hidden = untilResumed
-  byId('wait-duration').disabled = untilResumed
+function showWaitSettings() {
+  const mode = byId('wait-mode').value
+  const signal = mode === 'signal'
+  const timing = signal ? byId('wait-signal-limit').value : mode
+  byId('wait-signal-limit-control').hidden = !signal
+  byId('wait-duration-control').hidden = byId('wait-duration').disabled = timing !== 'duration'
+  byId('wait-until-control').hidden = byId('wait-until').disabled = timing !== 'date'
 }
 
-function storeWait() {
+function storeWait(allowIncomplete = false) {
   const node = selectedNode()
   if (node?.kind !== 'wait') return
-  if (byId('wait-mode').value === 'signal') {
-    if (!node.wait_for_signal || node.wait_ms !== undefined) {
-      node.wait_for_signal = true
-      delete node.wait_ms
-      bumpSchema(32)
-      showNodeVersion(node)
-      markDirty()
+  const mode = byId('wait-mode').value
+  const signal = mode === 'signal'
+  const timing = signal ? byId('wait-signal-limit').value : mode
+  let duration, until
+  if (timing === 'duration') {
+    const raw = byId('wait-duration').value
+    duration = Number(raw)
+    if (!/^\d+$/.test(raw) || duration < 1 || duration > maxWaitMs) {
+      throw new Error('Enter a whole wait duration from 1 to 86,400,000 milliseconds.')
     }
-    return
   }
-  const raw = byId('wait-duration').value
-  const duration = Number(raw)
-  if (!/^\d+$/.test(raw) || duration < 1 || duration > maxWaitMs) {
-    throw new Error('Enter a whole wait duration from 1 to 86,400,000 milliseconds.')
+  if (timing === 'date') {
+    const date = byId('wait-until')
+    if (allowIncomplete && !date.value) return
+    until = Date.parse(date.value + 'Z')
+    if (!date.checkValidity() || !Number.isSafeInteger(until) || until < 1 || until > 253402300799999) {
+      throw new Error('Enter a valid UTC date and time for this wait.')
+    }
   }
-  if (node.wait_ms !== duration || node.wait_for_signal) {
-    node.wait_ms = duration
-    delete node.wait_for_signal
-    showNodeVersion(node)
-    markDirty()
-  }
+  if (node.wait_ms === duration && node.wait_until_ms === until && Boolean(node.wait_for_signal) === signal) return
+  if (duration === undefined) delete node.wait_ms
+  else node.wait_ms = duration
+  if (until === undefined) delete node.wait_until_ms
+  else node.wait_until_ms = until
+  if (signal) node.wait_for_signal = true
+  else delete node.wait_for_signal
+  if (signal || until !== undefined) bumpSchema(32)
+  showNodeVersion(node)
+  markDirty()
 }
 
 async function save() {
@@ -3548,8 +3595,8 @@ function drawRun(run) {
   byId('cancel-run').hidden = terminal.has(run.state)
   // A run past its keep time is still shown, without what it carried: there is nothing to replay.
   const expired = Number.isInteger(run.expired_ms)
-  byId('replay-run').hidden = !terminal.has(run.state) || Boolean(run.resume_after) || expired
-  pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}${run.resume_after ? ' · continued' : ''}${expired ? ' · data removed' : ''}`
+  byId('replay-run').hidden = !terminal.has(run.state) || Boolean(run.resume_after) || run.used_saved_inputs || expired
+  pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}${run.resume_after ? ' · continued' : ''}${run.used_saved_inputs ? ' · saved inputs' : ''}${expired ? ' · data removed' : ''}`
   limits?.renderRun(run, pill)
   if (expired) pill.title = `The input and outputs of this run were removed by the run keep time on ${new Date(run.expired_ms).toLocaleString()}.`
   if (run.state === 'succeeded') byId('effect-run').value = run.id
@@ -3596,7 +3643,8 @@ function renderWaits(steps) {
     const item = document.createElement('li')
     const time = document.createElement('time')
     if (displayUtcTime(time, step.wake_ms, true)) {
-      item.append(`${step.node_id} · Eligible at `, time)
+      const label = step.wait_for_signal ? 'Awaiting resume until' : 'Eligible at'
+      item.append(`${step.node_id} · ${label} `, time)
     } else {
       item.append(`${step.node_id} · Awaiting resume`)
     }
@@ -3619,7 +3667,7 @@ function renderWaits(steps) {
         }
       })
       item.append(' ', offer)
-      if (step.wake_ms == null) {
+      if (step.wait_for_signal) {
         const workspace = live?.currentWorkspace()?.id ?? live?.workspaceId?.() ?? 'default'
         item.append(waitWebhookButton({ request, runId: run, workspaceId: workspace, knownNode: step.node_id,
           isCurrent: () => state.runView?.id === run &&
@@ -3888,11 +3936,14 @@ byId('fields').onchange = action(() => storeFields())
 byId('condition-path').onchange = action(storePredicate)
 byId('condition-literal').onchange = action(storePredicate)
 byId('node-version').onchange = action(storeNodeVersion)
-byId('wait-duration').onchange = action(storeWait)
-byId('wait-mode').onchange = action(() => {
-  showWaitDuration()
-  storeWait()
-})
+byId('wait-duration').onchange = action(() => storeWait())
+byId('wait-until').onchange = action(() => storeWait())
+for (const id of ['wait-mode', 'wait-signal-limit']) {
+  byId(id).onchange = action(() => {
+    showWaitSettings()
+    storeWait(true)
+  })
+}
 byId('batch-path').onchange = action(storeBatch)
 byId('batch-size').onchange = action(storeBatch)
 byId('condition-tests').onchange = action(storePredicate)

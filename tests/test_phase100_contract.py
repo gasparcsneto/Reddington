@@ -66,8 +66,11 @@ class Phase100ContractTests(unittest.TestCase):
     def test_the_studio_shows_it(self):
         editor = read("web/editor.js")
         self.assertIn("const expired = Number.isInteger(run.expired_ms)", editor)
-        # A continued run (Phase 86) hides Replay too; the two conditions stand side by side.
-        self.assertIn("byId('replay-run').hidden = !terminal.has(run.state) || Boolean(run.resume_after) || expired", editor)
+        # Continuations and saved-input runs cannot replay from the beginning either.
+        guard = next(line for line in editor.splitlines()
+                     if "byId('replay-run').hidden = !terminal.has(run.state)" in line)
+        for condition in ("Boolean(run.resume_after)", "expired", "run.used_saved_inputs"):
+            self.assertIn(f"|| {condition}", guard)
         self.assertIn("${expired ? ' · data removed' : ''}", editor)
         self.assertIn("Number.isInteger(retention.run_days)", read("web/system-health.js"))
 

@@ -1974,8 +1974,24 @@
           },
           "node_version": {
             "type": "integer",
-            "enum": [1, 2],
-            "description": "Optional version pin in schema 32. Each node kind supports version 1. Wait version 2 permits an indefinite wait for an editor. Omission preserves the version implied by the saved settings."
+            "enum": [1, 2, 3],
+            "description": "Optional version pin. Wait supports versions 1, 2 and 3. Wait deadlines require version 3."
+          },
+          "wait_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 86400000,
+            "description": "A relative wait in milliseconds. With wait_for_signal, this is the maximum time to await the signal."
+          },
+          "wait_until_ms": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 253402300799999,
+            "description": "Absolute UTC wait or signal deadline as Unix milliseconds. Mutually exclusive with wait_ms."
+          },
+          "wait_for_signal": {
+            "type": "boolean",
+            "description": "Await an authenticated resume signal. A configured deadline carries on without the signal after reporting the timeout."
           }
         }
       },

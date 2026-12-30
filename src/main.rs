@@ -70,6 +70,7 @@ mod workflow_guardrail_api;
 mod workflow_human_input_api;
 mod workflow_media_api;
 mod workflow_notify_api;
+mod workflow_partial_run_api;
 mod workflow_preflight_api;
 mod workflow_resilience_api;
 mod workflow_schedule_api;
@@ -1489,6 +1490,15 @@ fn app(
             }),
         )
         .route(
+            "/partial-run.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/partial-run.js"),
+                )
+            }),
+        )
+        .route(
             "/workflow-drafts.js",
             get(|| async {
                 (
@@ -1806,6 +1816,7 @@ fn app(
         .merge(workflow_generate_api::routes())
         .merge(workflow_human_input_api::routes())
         .merge(workflow_drafts_api::routes())
+        .merge(workflow_partial_run_api::routes())
         .merge(workflow_wait_api::routes())
         .merge(runs_replay_api::routes())
         .merge(workflow_code_api::routes())

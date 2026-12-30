@@ -614,6 +614,7 @@ mod tests {
             mcp: None,
             predicate: None,
             wait_ms: None,
+            wait_until_ms: None,
             wait_for_signal: false,
             inputs: None,
             item_merge_by_index: false,

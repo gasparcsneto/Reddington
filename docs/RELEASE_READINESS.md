@@ -4,13 +4,21 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Absolute and bounded signal waits
+
+Wait version 3 supports absolute UTC timestamps and optional relative or absolute signal deadlines in workflow schema 32. Versions 1 and 2 preserve their saved semantics. Both bounded and unbounded signal waits use the same local webhook authorization. A grant expires at the earlier of its requested lifetime and the signal deadline. At or after that instant, a callback cannot resume the run. A timeout marks the step's output with its deadline outcome. An output that exceeds the durable payload limit after adding the marker fails visibly. The timer and outcome are persisted, and the waiting step holds no active worker lease. Absolute wait times must be supplied explicitly in UTC. Form deadlines remain a separate capability.
+
+## Compatible partial workflow runs
+
+Only retained, successful original manual runs with recorded workspace provenance can supply inputs. Older runs still open normally. The new action compares saved revisions, graph bindings and exact input. It can restore scalar Manual, Manual Trigger and literal Set outputs with ordinary input edges. A restored trigger keeps its original event metadata. The selected node uses normal permissions and runs again. An unsupported prerequisite, protected values or missing retained input prevent admission. Item batches, dynamic upstream steps, multi-input nodes and workflows with custom execution ceilings are outside the reuse mode. Ordinary replay of a run that used saved inputs is disabled. The separate **Execute step** action continues to execute the current prerequisites normally.
+
 ## Workflow drafts and trigger publication
 
 Drafts use an optimistic generation check per workspace, editor and workflow. The editor keeps up to 32 drafts per scope, and each document is limited to 256 KiB. A draft with a stale base remains available for manual discard. Saving a draft cannot enqueue a run or change trigger routing. The explicit trigger publication API uses an existing saved revision. The live queue rechecks that publication and its workspace within admission. Unpublishing does not cancel previously admitted runs. Older trigger registrations use their existing behavior until explicitly published. Operator-managed published apps and local workflow webhooks keep their separate publication policies.
 
 ## One-time Wait webhooks
 
-The grant endpoint requires an authenticated operator and `REDDINGTON_WORKFLOW_WEBHOOKS=local`. The delivery route requires a loopback peer and local host. Each waiting step can hold one active grant and at most eight grants over its lifetime. The caller sends a Bearer credential only in the Authorization header. Backup copies omit grants. Cancellation, workspace transfer, expiry and consumption invalidate admission. The response is an empty HTTP 204 receipt. Custom status, headers, workflow response modes and remote ingress remain outside this phase. The audited reference also offers a wait until an absolute time, a deadline on signal and form waits, and webhook method and authentication selection. Those settings need independent qualification. [Reference Wait documentation](https://github.com/n8n-io/n8n-docs/blob/10be55e99d76e03522f83ffc954157ffccc6e935/docs/integrations/builtin/core-nodes/n8n-nodes-base.wait.md)
+The grant endpoint requires an authenticated operator and `REDDINGTON_WORKFLOW_WEBHOOKS=local`. The delivery route requires a loopback peer and local host. Each waiting step can hold one active grant and at most eight grants over its lifetime. The caller sends a Bearer credential only in the Authorization header. Backup copies omit grants. Cancellation, workspace transfer, expiry and consumption invalidate admission. The response is an empty HTTP 204 receipt. Custom status, headers, workflow response modes and remote ingress remain outside this phase. The reference includes form deadlines and additional webhook method, authentication and response choices. [Reference Wait documentation](https://github.com/n8n-io/n8n-docs/blob/10be55e99d76e03522f83ffc954157ffccc6e935/docs/integrations/builtin/core-nodes/n8n-nodes-base.wait.md)
 
 ## Calendar cron fields
 

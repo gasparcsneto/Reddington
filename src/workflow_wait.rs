@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 pub(crate) const SCHEMA_VERSION: i64 = 23;
 pub(crate) const MAX_DURATION_MS: i64 = 86_400_000;
-const MAX_UTC_MS: i64 = 253_402_300_799_999;
+pub(crate) const MAX_UTC_MS: i64 = 253_402_300_799_999;
 const RESUME_BATCH: u32 = 32;
 /// What a call is told when it comes at or after the wait's own time.
 const WAIT_TIME_HAS_COME: &str =
@@ -57,10 +57,27 @@ pub(crate) fn migrate_signal_waits(tx: &Transaction<'_>) -> Result<()> {
     if wake_is_required {
         tx.execute_batch(SIGNAL_SCHEMA)?;
     }
+    let mode_recorded: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('workflow_wait_timers') WHERE name='signal')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !mode_recorded {
+        tx.execute_batch(
+            "ALTER TABLE workflow_wait_timers ADD COLUMN signal INTEGER NOT NULL
+                DEFAULT 0 CHECK(signal IN (0,1));
+             UPDATE workflow_wait_timers SET signal=1 WHERE wake_ms IS NULL;",
+        )?;
+    }
     Ok(())
 }
 
-pub(crate) fn arm_if_wait(tx: &Transaction<'_>, claim: &Claim, now: i64) -> Result<bool> {
+pub(crate) fn arm_if_wait(
+    tx: &Transaction<'_>,
+    claim: &Claim,
+    output: &Payload,
+    now: i64,
+) -> Result<bool> {
     let document: Option<String> = tx
         .query_row(
             "SELECT v.document FROM runs r JOIN revisions v
@@ -77,21 +94,42 @@ pub(crate) fn arm_if_wait(tx: &Transaction<'_>, claim: &Claim, now: i64) -> Resu
     let step = workflow
         .node(&claim.node.id)
         .ok_or_else(|| Error::Storage("node absent from pinned workflow".into()))?;
-    let until = match step.wait_ms {
-        Some(duration) => Some(
+    let until = match (step.wait_ms, step.wait_until_ms) {
+        (Some(duration), _) => Some(
             now.checked_add(duration)
                 .filter(|until| now >= 0 && *until <= MAX_UTC_MS)
                 .ok_or_else(|| {
                     Error::Invalid("wait deadline is outside supported UTC range".into())
                 })?,
         ),
-        None if step.wait_for_signal && step.effective_version() == 2 => None,
-        None => return Ok(false),
+        (_, Some(until)) => Some(until),
+        _ if step.wait_for_signal => None,
+        _ => return Ok(false),
     };
+    if let Some(until) = until.filter(|until| *until <= now) {
+        record_elapsed(tx, claim.run_id, &claim.node.id, until, now)?;
+        finish_wait(
+            tx,
+            claim.run_id,
+            &claim.node.id,
+            output.clone(),
+            workflow.item_mode,
+            step.wait_for_signal,
+            now,
+        )?;
+        return Ok(true);
+    }
     tx.execute(
-        "INSERT INTO workflow_wait_timers(run_id,node_id,epoch,armed_ms,wake_ms,state)
-         VALUES (?1,?2,?3,?4,?5,'pending')",
-        params![claim.run_id, claim.node.id, claim.epoch, now, until],
+        "INSERT INTO workflow_wait_timers(run_id,node_id,epoch,armed_ms,wake_ms,state,signal)
+         VALUES (?1,?2,?3,?4,?5,'pending',?6)",
+        params![
+            claim.run_id,
+            claim.node.id,
+            claim.epoch,
+            now,
+            until,
+            step.wait_for_signal
+        ],
     )?;
     tx.execute(
         "UPDATE steps SET state='sleeping',worker=NULL,deadline_ms=NULL,failure=NULL
@@ -134,7 +172,7 @@ fn item_wait_input(tx: &Transaction<'_>, run: i64, node: &str) -> Result<Option<
 pub(crate) fn resume_due(tx: &Transaction<'_>, now: i64) -> Result<()> {
     let due = {
         let mut statement = tx.prepare(
-            "SELECT t.run_id,t.node_id,t.wake_ms,parent.output FROM workflow_wait_timers t
+            "SELECT t.run_id,t.node_id,t.wake_ms,parent.output,t.signal FROM workflow_wait_timers t
              JOIN runs r ON r.id=t.run_id AND r.state='running'
              JOIN steps s ON s.run_id=t.run_id AND s.node_id=t.node_id
                          AND s.state='sleeping' AND s.epoch=t.epoch
@@ -149,30 +187,77 @@ pub(crate) fn resume_due(tx: &Transaction<'_>, now: i64) -> Result<()> {
                 row.get::<_, String>(1)?,
                 row.get::<_, i64>(2)?,
                 row.get::<_, String>(3)?,
+                row.get::<_, bool>(4)?,
             ))
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>()?
     };
     // The caller owns SQLite's write reservation throughout this bounded batch.
-    for (run, node, wake_ms, input) in due {
+    for (run, node, wake_ms, input, signal) in due {
         let items = item_wait_input(tx, run, &node)?;
         tx.execute(
             "UPDATE workflow_wait_timers SET state='resumed' WHERE run_id=?1 AND node_id=?2",
             params![run, node],
         )?;
-        tx.execute(
-            "INSERT INTO events(run_id,node_id,kind,time_ms,wake_ms)
-             VALUES (?1,?2,'step.wait_elapsed',?3,?4)",
-            params![run, node, now, wake_ms],
-        )?;
-        if let Some(output) = items {
-            finish_step_with_ports(tx, run, &node, &output, Some(&[Port::Main]), now)?;
-        } else {
-            let input: Payload = decode(&input)?;
-            finish_step(tx, run, &node, &input, now)?;
-        }
+        record_elapsed(tx, run, &node, wake_ms, now)?;
+        let item_mode = items.is_some();
+        let output = match items {
+            Some(output) => output,
+            None => decode(&input)?,
+        };
+        finish_wait(tx, run, &node, output, item_mode, signal, now)?;
     }
     Ok(())
+}
+
+fn record_elapsed(
+    tx: &Transaction<'_>,
+    run: i64,
+    node: &str,
+    wake_ms: i64,
+    now: i64,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO events(run_id,node_id,kind,time_ms,wake_ms)
+         VALUES (?1,?2,'step.wait_elapsed',?3,?4)",
+        params![run, node, now, wake_ms],
+    )?;
+    Ok(())
+}
+
+fn finish_wait(
+    tx: &Transaction<'_>,
+    run: i64,
+    node: &str,
+    mut output: Payload,
+    item_mode: bool,
+    expired_signal: bool,
+    now: i64,
+) -> Result<()> {
+    if expired_signal {
+        let marker = json!({"by":"deadline","at_ms":now,"body":null});
+        if item_mode {
+            let marked = crate::workflow_items::transform(&output, |value| {
+                let mut item = value.clone();
+                item.insert("resumed".into(), marker.clone());
+                Ok(item)
+            });
+            let Ok(marked) = marked else {
+                return crate::sqlite::terminal_failure(tx, run, node, "invalid_output", now);
+            };
+            output = marked;
+        } else {
+            output.insert("resumed".into(), marker);
+        }
+    }
+    if validate_payload(&output).is_err() {
+        return crate::sqlite::terminal_failure(tx, run, node, "invalid_output", now);
+    }
+    if item_mode {
+        finish_step_with_ports(tx, run, node, &output, Some(&[Port::Main]), now)
+    } else {
+        finish_step(tx, run, node, &output, now)
+    }
 }
 
 pub(crate) fn cancel_pending(tx: &Transaction<'_>, run: i64) -> Result<()> {

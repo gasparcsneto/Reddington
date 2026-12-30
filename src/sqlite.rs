@@ -402,6 +402,7 @@ impl SqliteStore {
         crate::workflow_wait_webhook::migrate(&tx)?;
         crate::workflow_drafts::migrate(&tx)?;
         crate::studio_triggers::migrate_publication_pins(&tx)?;
+        crate::workflow_partial_run::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -924,6 +925,9 @@ impl SqliteStore {
             return Err(Error::Capacity);
         }
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
+        if trigger.is_none() && domain.is_none() && replay_of.is_none() && fixture.is_none() {
+            crate::workflow_partial_run::record_workspace(&tx, run_id)?;
+        }
         if let Some(TriggerAdmission { source, live, .. }) = trigger {
             tx.execute(
                 "UPDATE runs SET trigger_source=?2 WHERE id=?1",
@@ -1152,6 +1156,9 @@ impl ExecutionQueue for SqliteStore {
                 {
                     output.insert(node_id.clone(), data.clone());
                 }
+                let config = workflow.node(&node_id);
+                let wait_for_signal = config.is_some_and(|node| node.wait_for_signal);
+                let wait_until_ms = config.and_then(|node| node.wait_until_ms);
                 steps.push(StepView {
                     not_run: not_run.contains(&node_id),
                     restored: restored.contains(&node_id),
@@ -1164,6 +1171,8 @@ impl ExecutionQueue for SqliteStore {
                     skipped_by,
                     wake_ms,
                     timer_state,
+                    wait_for_signal,
+                    wait_until_ms,
                     batch,
                 });
             }
@@ -1177,10 +1186,13 @@ impl ExecutionQueue for SqliteStore {
                 .filter_map(|step| Some((step.node_id.clone(), step.output.clone()?)))
                 .collect();
         }
+        let used_saved_inputs =
+            replay_of.is_some() && crate::workflow_partial_run::used_saved_inputs(&tx, id)?;
         tx.commit()?;
         Ok(RunView {
             stop_after,
             resume_after,
+            used_saved_inputs,
             expired_ms,
             id,
             workflow_id,
@@ -1577,7 +1589,7 @@ impl SqliteStore {
         } else if let Some(kind) = spend.as_ref().and_then(|spend| spend.refused) {
             stop_at_limit(&tx, claim.run_id, &claim.node.id, kind, now)?;
         } else if !workflow_batch::advance_if_batch(&tx, claim, now)?
-            && !workflow_wait::arm_if_wait(&tx, claim, now)?
+            && !workflow_wait::arm_if_wait(&tx, claim, output, now)?
             && !crate::workflow_human_input::arm_if_human_input(&tx, claim, now)?
         {
             if let Some(change) = static_data

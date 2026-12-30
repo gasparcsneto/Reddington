@@ -35,6 +35,7 @@ class Phase184ContractTests(unittest.TestCase):
         self.assertEqual(callers, {
             ("sqlite.rs", "seed_run("): 2,
             ("workflow_checkpoint_resume.rs", "seed_run("): 1,
+            ("workflow_partial_run.rs", "seed_run("): 1,
             ("sqlite.rs", "enqueue_run("): 1,
             ("workflow_schedule.rs", "enqueue_run("): 1,
             ("workflow_webhook.rs", "enqueue_run("): 1,
@@ -45,6 +46,9 @@ class Phase184ContractTests(unittest.TestCase):
         resume = squash(read("src/workflow_checkpoint_resume.rs"))
         self.assertTrue(resume.index("if!crate::run_month::admit(&tx,&request.workflow_id,now)?{returnErr(refusal(")
                         < resume.index("letnew_run=seed_run("))
+        partial = squash(read("src/workflow_partial_run.rs"))
+        self.assertLess(partial.index("if!crate::run_month::admit(&tx,&selected.workflow.id,now)?"),
+                        partial.index("letrun=seed_run("))
 
     def test_a_refused_run_is_ended_before_its_steps_are_looked_at(self):
         body = squash(body_of(read("src/sqlite.rs"), "pub(crate) fn enqueue_run("))

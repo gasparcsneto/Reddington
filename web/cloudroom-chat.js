@@ -4,10 +4,11 @@ import { chatSnippets } from './chat-snippets.js'
 import { dispatchReceipts } from './dispatch-receipts.js'
 import { runAnnotationButton } from './run-annotations.js'
 import { waitWebhookButton } from './wait-webhook.js'
+import { partialRunButton } from './partial-run.js'
 
 const byId = (id) => document.getElementById(id)
 
-export function cloudroomChat({ request, scoped, message, getWorkflowId, getProviders, onTraceNode, onOpenWorkflow, streams }) {
+export function cloudroomChat({ request, scoped, message, getWorkflowId, getProviders, onTraceNode, onOpenWorkflow, onOpenRun, streams }) {
   const state = {
     sessions: [],
     activeId: null,
@@ -933,10 +934,17 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
         if (item === messages.at(-1) && currentSession()?.mode === 'workflow') {
           const place = openPlace()
           const workspaceId = new URL(place.workspace, location.origin).searchParams.get('workspace_id') || 'default'
-          article.append(waitWebhookButton({ request, runId: item.run_id, workspaceId, isCurrent: () => {
+          const isCurrent = () => {
             const current = openPlace()
             return current.thread === place.thread && current.workspace === place.workspace
-          } }))
+          }
+          article.append(waitWebhookButton({ request, runId: item.run_id, workspaceId, isCurrent }))
+          article.append(partialRunButton({
+            request,
+            getContext: () => isCurrent() ? { source: item.run_id, workspace: workspaceId, isCurrent } : null,
+            onViewRun: onOpenRun,
+            message,
+          }))
         }
         const receipts = dispatchReceipts(request, item.run_id)
         if (receipts) article.append(receipts)

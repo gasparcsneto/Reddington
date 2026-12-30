@@ -130,6 +130,7 @@ pub mod workflow_node_notes;
 pub mod workflow_nodes;
 pub mod workflow_notify;
 pub mod workflow_output_schema;
+pub mod workflow_partial_run;
 pub mod workflow_pin;
 pub mod workflow_preflight;
 pub mod workflow_resilience;

@@ -68,7 +68,7 @@ fn authorize(
              JOIN workflows w ON w.id=r.workflow_id
              WHERE g.run_id=?1 AND g.node_id=?2 AND g.state='active' AND g.expires_ms>?3
                AND g.workspace_id=COALESCE(w.workspace_id,'default')
-               AND t.state='pending' AND t.wake_ms IS NULL
+               AND t.state='pending' AND t.signal=1 AND (t.wake_ms IS NULL OR t.wake_ms>?3)
                AND s.state='sleeping' AND r.state='running'",
             params![run, node, now],
             |row| row.get(0),
@@ -97,30 +97,26 @@ impl SqliteStore {
             .checked_add(ttl_ms)
             .ok_or_else(|| Error::Invalid("invalid wait webhook deadline".into()))?;
         let tx = self.write()?;
-        let count = tx.execute(
-            "INSERT OR IGNORE INTO wait_webhook_grants
-                 (run_id,node_id,epoch,workspace_id,verifier,state,expires_ms)
-             SELECT t.run_id,t.node_id,t.epoch,?3,?4,'active',?5
-             FROM workflow_wait_timers t
-             JOIN steps s ON s.run_id=t.run_id AND s.node_id=t.node_id AND s.epoch=t.epoch
-             JOIN runs r ON r.id=t.run_id
-             JOIN workflows w ON w.id=r.workflow_id
-             WHERE t.run_id=?1 AND t.node_id=?2 AND COALESCE(w.workspace_id,'default')=?3
-               AND t.state='pending' AND t.wake_ms IS NULL
-               AND s.state='sleeping' AND r.state='running'
-               AND (SELECT COUNT(*) FROM wait_webhook_grants WHERE run_id=?1 AND node_id=?2) < ?6",
-            params![
-                run,
-                node,
-                workspace,
-                verifier,
-                expires_ms,
-                MAX_GRANTS_PER_WAIT
-            ],
-        )?;
-        if count != 1 {
-            return Err(Error::Conflict("wait webhook grant unavailable".into()));
-        }
+        let granted_until: Option<i64> = tx
+            .query_row(
+                "INSERT OR IGNORE INTO wait_webhook_grants
+                     (run_id,node_id,epoch,workspace_id,verifier,state,expires_ms)
+                 SELECT t.run_id,t.node_id,t.epoch,?3,?4,'active',MIN(?5, COALESCE(t.wake_ms,?5))
+                 FROM workflow_wait_timers t
+                 JOIN steps s ON s.run_id=t.run_id AND s.node_id=t.node_id AND s.epoch=t.epoch
+                 JOIN runs r ON r.id=t.run_id
+                 JOIN workflows w ON w.id=r.workflow_id
+                 WHERE t.run_id=?1 AND t.node_id=?2 AND COALESCE(w.workspace_id,'default')=?3
+                   AND t.state='pending' AND t.signal=1 AND (t.wake_ms IS NULL OR t.wake_ms>?7)
+                   AND s.state='sleeping' AND r.state='running'
+                   AND (SELECT COUNT(*) FROM wait_webhook_grants WHERE run_id=?1 AND node_id=?2) < ?6
+                 RETURNING expires_ms",
+                params![run, node, workspace, verifier, expires_ms, MAX_GRANTS_PER_WAIT, now],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let expires_ms = granted_until
+            .ok_or_else(|| Error::Conflict("wait webhook grant unavailable".into()))?;
         tx.commit()?;
         Ok(WaitWebhookGrant { expires_ms })
     }
