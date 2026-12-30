@@ -48,6 +48,7 @@ CREATE TABLE IF NOT EXISTS event (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS one_running_task ON task(state)
     WHERE state = 'running';
+CREATE INDEX IF NOT EXISTS event_by_task ON event(task_id, seq);
 """
 READY = """
 SELECT t.id, t.title, t.acceptance, t.role, t.attempts
@@ -55,6 +56,11 @@ FROM task t
 WHERE t.state = 'pending' AND NOT EXISTS (
     SELECT 1 FROM dependency d JOIN task p ON p.id = d.prerequisite
     WHERE d.task_id = t.id AND p.state != 'done'
+)
+AND NOT EXISTS (
+    SELECT 1 FROM event e
+    WHERE e.seq = (SELECT MAX(seq) FROM event WHERE task_id = t.id)
+      AND e.kind = 'defer' AND json_extract(e.detail, '$.resume_after') > ?
 )
 ORDER BY t.priority, t.id
 LIMIT 1
@@ -117,22 +123,34 @@ def claim(db, hypothesis, seconds, now):
         raise ValueError("Use a nonempty hypothesis and a lease of 1–86400 seconds")
     if db.execute("SELECT id FROM task WHERE state = 'running'").fetchone():
         raise ValueError("A task is running. Check its lease and recover if expired.")
-    row = db.execute(READY).fetchone()
+    row = db.execute(READY, (now,)).fetchone()
     if not row:
         return None
     task_id = row["id"]
-    starts = db.execute("SELECT detail FROM event WHERE task_id=? AND kind='start'", (task_id,))
-    if any(json.loads(start["detail"])["hypothesis"] == hypothesis for start in starts):
-        raise ValueError("A retry requires a different corrective hypothesis")
+    last = db.execute(
+        "SELECT kind,detail FROM event WHERE task_id=? ORDER BY seq DESC LIMIT 1", (task_id,)
+    ).fetchone()
+    deferred = json.loads(last["detail"]) if last and last["kind"] == "defer" else None
+    new_attempt = int(deferred is None)
+    if new_attempt:
+        starts = db.execute(
+            "SELECT detail FROM event WHERE task_id=? AND kind IN ('start','resume')", (task_id,)
+        )
+        if any(json.loads(start["detail"])["hypothesis"] == hypothesis for start in starts):
+            raise ValueError("A retry requires a different corrective hypothesis")
     lease = secrets.token_hex(24)
     db.execute(
-        """UPDATE task SET state='running', attempts=attempts+1,
+        """UPDATE task SET state='running', attempts=attempts+?,
            lease_until=?, lease_hash=? WHERE id=?""",
-        (now + seconds, digest(lease), task_id),
+        (new_attempt, now + seconds, digest(lease), task_id),
     )
-    record(db, task_id, "start", now, {"hypothesis": hypothesis, "lease_until": now + seconds})
     claimed = dict(row)
-    claimed["attempt"] = claimed.pop("attempts") + 1
+    claimed["attempt"] = claimed.pop("attempts") + new_attempt
+    detail = {"hypothesis": hypothesis, "lease_until": now + seconds}
+    if deferred is not None:
+        detail["reference"] = deferred["reference"]
+        claimed["resume_from"] = detail["reference"]
+    record(db, task_id, "start" if new_attempt else "resume", now, detail)
     return {**claimed, "lease": lease}
 
 
@@ -167,7 +185,7 @@ def transition(db, task_id, action, now, *, lease=None, evidence=None, failure=N
     return {"id": task_id, "state": state}
 
 
-def checkpoint(db, task_id, lease, reference, now, *, renew_seconds=None):
+def checkpoint(db, task_id, lease, reference, now, *, renew_seconds=None, defer_seconds=None):
     task = db.execute(
         "SELECT lease_hash, lease_until FROM task WHERE id=? AND state='running'", (task_id,)
     ).fetchone()
@@ -178,9 +196,20 @@ def checkpoint(db, task_id, lease, reference, now, *, renew_seconds=None):
     if not reference.strip():
         raise ValueError("Provide a checkpoint reference")
     detail = {"reference": reference}
+    if defer_seconds is not None:
+        if renew_seconds is not None or not 1 <= defer_seconds <= MAX_LEASE_SECONDS:
+            raise ValueError("Defer the checkpoint for 1–86400 seconds without renewing its lease")
+        db.execute(
+            "UPDATE task SET state='pending', lease_until=NULL, lease_hash=NULL WHERE id=?",
+            (task_id,),
+        )
+        detail["resume_after"] = now + defer_seconds
+        record(db, task_id, "defer", now, detail)
+        return detail
     if renew_seconds is not None:
         started = db.execute(
-            "SELECT timestamp FROM event WHERE task_id=? AND kind='start' ORDER BY seq DESC LIMIT 1",
+            """SELECT timestamp FROM event WHERE task_id=? AND kind IN ('start','resume')
+               ORDER BY seq DESC LIMIT 1""",
             (task_id,),
         ).fetchone()
         deadline = now + renew_seconds
@@ -197,13 +226,17 @@ def checkpoint(db, task_id, lease, reference, now, *, renew_seconds=None):
     return detail
 
 
-def status(db, *, include_events=True):
+def status(db, *, include_events=True, now=None):
     objective = db.execute("SELECT description, digest FROM objective").fetchone()
     if objective is None:
         raise ValueError("Initialize the ledger first")
     tasks = [
         dict(row) for row in db.execute(
-            "SELECT id,title,acceptance,role,priority,state,attempts,lease_until FROM task ORDER BY id"
+            """SELECT t.id,t.title,t.acceptance,t.role,t.priority,t.state,t.attempts,t.lease_until,
+                      CASE WHEN e.kind='defer' THEN json_extract(e.detail, '$.resume_after') END AS resume_after
+               FROM task t LEFT JOIN event e ON e.seq = (
+                   SELECT MAX(seq) FROM event WHERE task_id=t.id
+               ) ORDER BY t.id"""
         )
     ]
     prerequisites = {task["id"]: [] for task in tasks}
@@ -211,11 +244,14 @@ def status(db, *, include_events=True):
         prerequisites[item["task_id"]].append(item["prerequisite"])
     for task in tasks:
         task["after"] = prerequisites[task["id"]]
+        if task["resume_after"] is None:
+            del task["resume_after"]
     events = [
         {**dict(row), "detail": json.loads(row["detail"])}
         for row in db.execute("SELECT * FROM event ORDER BY seq")
     ] if include_events else []
-    next_task = db.execute(READY).fetchone()
+    now = int(time.time()) if now is None else now
+    next_task = db.execute(READY, (now,)).fetchone()
     if any(task["state"] == "running" for task in tasks):
         next_task = None
     return {
@@ -243,7 +279,9 @@ def cli():
         if action == "fail":
             command.add_argument("--failure", required=True, choices=FAILURES)
         if action == "checkpoint":
-            command.add_argument("--renew-seconds", type=int)
+            timing = command.add_mutually_exclusive_group()
+            timing.add_argument("--renew-seconds", type=int)
+            timing.add_argument("--defer-seconds", type=int)
     args = parser.parse_args()
 
     os.umask(0o077)
@@ -262,18 +300,20 @@ def cli():
                 now = int(time.time())
                 if args.action == "init":
                     init(db, json.loads(args.plan.read_text(encoding="utf-8")))
-                    result = status(db)
+                    result = status(db, now=now)
                 elif args.action == "status":
-                    result = status(db)
+                    result = status(db, now=now)
                 elif args.action == "start":
                     result = claim(db, args.hypothesis, args.seconds, now)
                 elif args.action == "checkpoint":
                     detail = checkpoint(
-                        db, args.task, args.lease, args.reference, now, renew_seconds=args.renew_seconds
+                        db, args.task, args.lease, args.reference, now,
+                        renew_seconds=args.renew_seconds, defer_seconds=args.defer_seconds,
                     )
                     result = {"id": args.task, "checkpoint": args.reference}
-                    if "lease_until" in detail:
-                        result["lease_until"] = detail["lease_until"]
+                    for key in ("lease_until", "resume_after"):
+                        if key in detail:
+                            result[key] = detail[key]
                 else:
                     result = transition(
                         db, args.task, args.action, now, lease=getattr(args, "lease", None),

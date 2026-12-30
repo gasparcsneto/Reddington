@@ -8,7 +8,7 @@ import sys
 import tempfile
 import unittest
 
-from rades.ledger import MAX_LEASE_SECONDS, checkpoint, validate_plan
+from rades.ledger import MAX_LEASE_SECONDS, checkpoint, claim, status, transition, validate_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -118,6 +118,60 @@ class LedgerTest(unittest.TestCase):
                               "--lease", claim["lease"], "--renew-seconds", 60)
         self.assertIn("lease_until", result)
         self.assertNotIn(claim["lease"], json.dumps(result))
+
+    def test_deferred_checkpoint_hands_off_slot_and_resumes_same_attempt(self):
+        with sqlite3.connect(self.db) as db:
+            db.row_factory = sqlite3.Row
+            original = claim(db, "Validate candidate", 30, 100)
+            lease = original["lease"]
+            for options in (
+                {"defer_seconds": 0},
+                {"defer_seconds": MAX_LEASE_SECONDS + 1},
+                {"defer_seconds": 60, "renew_seconds": 50},
+            ):
+                with self.assertRaisesRegex(ValueError, "Defer the checkpoint"):
+                    checkpoint(db, "A", lease, "CI on pinned SHA", 101, **options)
+            with self.assertRaisesRegex(ValueError, "unexpired lease"):
+                checkpoint(db, "A", "wrong", "CI on pinned SHA", 101, defer_seconds=60)
+            deferred = checkpoint(db, "A", lease, "CI on pinned SHA", 101, defer_seconds=60)
+            self.assertEqual(deferred["resume_after"], 161)
+
+        with sqlite3.connect(self.db) as db:
+            db.row_factory = sqlite3.Row
+            waiting = status(db, now=102)
+            self.assertEqual(waiting["tasks"][0]["resume_after"], 161)
+            self.assertEqual(waiting["tasks"][0]["attempts"], 1)
+            self.assertIsNone(waiting["tasks"][0]["lease_until"])
+            self.assertEqual(waiting["next"]["id"], "C")
+            independent = claim(db, "Review independent evidence", 30, 102)
+            self.assertEqual(independent["id"], "C")
+            transition(db, "C", "done", 103, lease=independent["lease"], evidence="test:C")
+            self.assertIsNone(status(db, now=160)["next"])
+            self.assertIsNone(claim(db, "Validate candidate", 30, 160))
+            resumed = claim(db, "Validate candidate", 30, 161)
+            self.assertEqual(resumed["attempt"], original["attempt"])
+            self.assertEqual(resumed["resume_from"], "CI on pinned SHA")
+            self.assertNotEqual(resumed["lease"], lease)
+            self.assertNotIn("resume_after", status(db, now=161)["tasks"][0])
+            with self.assertRaisesRegex(ValueError, "unexpired lease"):
+                transition(db, "A", "done", 162, lease=lease, evidence="test:stale")
+            self.assertEqual(checkpoint(db, "A", resumed["lease"], "Still waiting", 162,
+                                        renew_seconds=40)["lease_until"], 202)
+            transition(db, "A", "done", 163, lease=resumed["lease"], evidence="test:A")
+            finished = status(db, now=163)
+            self.assertEqual(finished["next"]["id"], "B")
+            self.assertEqual(finished["tasks"][0]["attempts"], 1)
+            self.assertNotIn(lease, json.dumps(finished))
+            self.assertNotIn(resumed["lease"], json.dumps(finished))
+
+    def test_checkpoint_cli_defers_next_selection_without_leaking_token(self):
+        original = self.run_cli("start", "Qualify pinned candidate")
+        deferred = self.run_cli("checkpoint", "A", "Candidate and CI reference",
+                                "--lease", original["lease"], "--defer-seconds", 300)
+        self.assertNotIn(original["lease"], json.dumps(deferred))
+        status_result = self.run_cli("status")
+        self.assertEqual(status_result["tasks"][0]["resume_after"], deferred["resume_after"])
+        self.assertEqual(status_result["next"]["id"], "C")
 
     def test_three_attempts_and_distinct_hypotheses(self):
         for attempt in range(3):

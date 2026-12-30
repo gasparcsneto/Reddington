@@ -4,7 +4,9 @@
 2. Abra o ledger local com `python3 -m rades.ledger status`. Em ambiente novo, inicialize com `python3 -m rades.ledger init docs/rades/phase-0-plan.json`. Reateste entregas públicas na ordem do plano, criando claims e referenciando evidências já validadas. A inicialização idempotente verifica o hash do plano.
 3. Use `start "hipótese ou abordagem de trabalho" --seconds 3600` para obter o claim da próxima tarefa. Mantenha o token local. Ao assumir, verifique autorização, orçamento, executor e condição de parada.
 4. Durante o trabalho, mantenha checkpoint de entrada, versões, hashes, saída parcial, condições de retry e ação restante. Registre a referência com `checkpoint ID REFERENCIA --lease TOKEN`.
-   Durante uma espera autorizada, `--renew-seconds` no checkpoint estende a reserva do mesmo executor sem iniciar outra tentativa. Informe o SHA e a validação pendente na referência. A reserva precisa estar vigente, e seu prazo total continua limitado a 24 horas desde o início.
+   Durante uma espera autorizada, `--renew-seconds` estende a reserva vigente sem iniciar outra tentativa. O prazo continua limitado a 24 horas desde a emissão do lease.
+   Para liberar o slot, use `checkpoint ID REFERENCIA --lease TOKEN --defer-seconds 300` com o lease vigente e uma referência sanitizada que identifique o SHA e a validação pendente. O ledger invalida o token anterior e permite reservar uma tarefa independente. As dependentes continuam aguardando.
+   A partir de `resume_after`, `start` pode selecionar a mesma tarefa, retornar a referência em `resume_from` e emitir um novo lease na mesma tentativa. O adiamento aceita de 1 a 86400 segundos e não pode ser combinado com a renovação. A retomada depende de um executor autorizado. A promoção continua exigindo a CI do SHA exato.
 5. Rode o critério de aceite da tarefa. Registre `done ID EVIDENCIA --lease TOKEN` após validação, ou `fail ID CHECKPOINT --failure CLASSE --lease TOKEN` com causa e ajuste.
 6. Consulte `status` para selecionar a próxima. Ao encerrar, atualize o checkpoint público com IDs, evidências e maturidade. Valide revisão e critérios no PR antes de qualquer gate.
 
