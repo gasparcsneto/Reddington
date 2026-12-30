@@ -107,10 +107,8 @@ class Phase179ContractTests(unittest.TestCase):
         self.assertLess(guide.index("## Phase 179: a schedule that repeats may be spread with `jitter:`"),
                         guide.index("## Phase 178: `reddington doctor` says whether an installation is in order"))
         row = next(line for line in read("docs/PARITY_MATRIX.md").splitlines() if line.startswith("| Schedule formats and job features |"))
-        # Still partial: natural language is not read.
-        self.assertIn("| Partial |", row)
         self.assertIn("Phase 179", row)
-        self.assertIn("no natural language", row)
+        self.assertIn("jitter:5m", row)
 
 
 if __name__ == "__main__":

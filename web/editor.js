@@ -2852,13 +2852,16 @@ function storeTrigger() {
     if (!schedule) throw new Error('Enter a schedule such as @every 15m.')
     const zone = byId('trigger-timezone').value.trim()
     if (zone && /\s/.test(zone)) throw new Error('A time zone is a name such as America/Sao_Paulo or an offset such as -03:00.')
-    if (zone && /^(@every |interval:)/.test(schedule)) {
+    const relativeRepeat = /^(?:every\s+)?\d+[smhd](?:\s*\d+[smhd])*$/i
+    const namedInterval = /^(?:every\s+)?(?:\d+\s*)?(?:mins?|minutes?|hrs?|hours?|days?)$/i
+    if (zone && (/^(@every |interval:)/.test(schedule) || relativeRepeat.test(schedule) || namedInterval.test(schedule))) {
       throw new Error('A time zone applies to a cron line such as 0 9 * * *, not to an interval. Clear the time zone or write a cron line.')
     }
-    if (zone && /^in:/.test(schedule)) {
+    if (zone && /^in(?:\s|:)/i.test(schedule)) {
       throw new Error('A time zone applies to a cron line or to at:, not to a length of time such as in:30m. Clear the time zone.')
     }
-    if (zone && /^at:/.test(schedule) && /(?:[zZ]|[+-]\d\d(?::?\d\d)?)$/.test(schedule)) {
+    if (zone && /^(?:at:|\d{4}-\d{2}-\d{2}[Tt ])/.test(schedule)
+        && /(?:[zZ]|[+-]\d\d(?::?\d\d)?)$/.test(schedule)) {
       throw new Error('A one-shot time has its own offset or the time zone below, not both. Clear one of the two.')
     }
     // A zone typed into the line itself is kept as typed.

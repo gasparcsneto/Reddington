@@ -9,7 +9,7 @@ use crate::studio_workspaces::resolve_workspace_id;
 use crate::webhook_options::{WebhookAuth, WebhookOptions};
 use crate::workflow_nodes::{
     ScheduleSpec, fires_once, jitter_ms, next_due_ms, next_fire_ms, one_shot_due, parse_schedule,
-    split_jitter, upcoming_fire_ms, valid_http_method, valid_webhook_path,
+    same_one_shot_schedule, split_jitter, upcoming_fire_ms, valid_http_method, valid_webhook_path,
 };
 use rusqlite::{OptionalExtension, Row, Transaction, params};
 use serde::{Deserialize, Serialize};
@@ -392,6 +392,8 @@ fn human_schedule(expression: &str) -> String {
         let length = expression.rsplit("jitter:").next().unwrap_or_default();
         return format!("{}, each time up to {length} later", human_schedule(line));
     }
+    let canonical = crate::schedule_phrases::canonical(expression);
+    let expression = canonical.as_ref();
     if let Some(rest) = expression.strip_prefix("@every ") {
         return format!("every {rest}");
     }
@@ -998,6 +1000,7 @@ impl SqliteStore {
                 return Err(Error::Conflict("webhook path is already registered".into()));
             }
         }
+        let tx = self.write()?;
         let next_run = match (&schedule, enabled) {
             // A one-shot time that is behind has nothing ahead. If it is
             // still waiting to fire (the server was down at its time), the
@@ -1010,23 +1013,28 @@ impl SqliteStore {
             )? {
                 Some(next) => Some(next),
                 None => {
-                    let kept = self
-                        .connection
+                    let kept = tx
                         .query_row(
-                            "SELECT next_run_at FROM trigger_registrations
+                            "SELECT schedule_expr,next_run_at FROM trigger_registrations
                              WHERE workspace_id=?1 AND workflow_id=?2 AND node_id=?3
-                               AND enabled=1 AND trigger_type='schedule' AND schedule_expr=?4",
-                            params![workspace_id, workflow.id, node_id, expr],
-                            |row| row.get::<_, Option<i64>>(0),
+                               AND enabled=1 AND trigger_type='schedule'",
+                            params![workspace_id, workflow.id, node_id],
+                            |row| {
+                                Ok((
+                                    row.get::<_, Option<String>>(0)?,
+                                    row.get::<_, Option<i64>>(1)?,
+                                ))
+                            },
                         )
-                        .optional()?;
+                        .optional()?
+                        .filter(|(line, _)| same_one_shot_schedule(line.as_deref(), expr))
+                        .map(|(_, next)| next);
                     one_shot_due(expr, kept, now)
                 }
             },
             _ => None,
         };
-        let existing: Option<String> = self
-            .connection
+        let existing: Option<String> = tx
             .query_row(
                 "SELECT id FROM trigger_registrations
                  WHERE workspace_id=?1 AND workflow_id=?2 AND node_id=?3",
@@ -1034,7 +1042,6 @@ impl SqliteStore {
                 |row| row.get(0),
             )
             .optional()?;
-        let tx = self.write()?;
         if let Some(id) = existing {
             tx.execute(
                 "UPDATE trigger_registrations SET
@@ -1181,8 +1188,8 @@ impl SqliteStore {
                 // stays so, and `in:` counts anew only for a line that is
                 // new here or was off.
                 None => {
-                    let same =
-                        current.enabled && current.schedule_expr.as_deref() == Some(expr.as_str());
+                    let same = current.enabled
+                        && same_one_shot_schedule(current.schedule_expr.as_deref(), expr);
                     one_shot_due(expr, same.then_some(current.next_run_at), now)
                 }
             },

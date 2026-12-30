@@ -75,6 +75,7 @@ pub mod run_profile;
 pub mod run_timeline;
 pub mod run_token_relay;
 pub mod sandbox;
+mod schedule_phrases;
 pub mod schedule_zone;
 pub mod session_checkpoints;
 pub mod shared_model_turns;

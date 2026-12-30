@@ -31,8 +31,8 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 92 | 22 | 58 | 9 | 3 | 0 |
 | Cloudroom | 59 | 5 | 34 | 16 | 4 | 0 |
-| Hermes Agent | 90 | 21 | 42 | 24 | 2 | 1 |
-| Total | 241 | 48 | 134 | 49 | 9 | 1 |
+| Hermes Agent | 90 | 22 | 41 | 24 | 2 | 1 |
+| Total | 241 | 49 | 133 | 49 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -341,7 +341,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
 | Cron scheduler | Has | `src/workflow_schedule.rs`, `src/workflow_schedule_supervisor.rs` | |
-| Schedule formats and job features | Partial | `src/studio_triggers.rs`, `src/schedule_zone.rs` | `@every`, `interval:N`, 5-field cron with lists, ranges and names, or 6 fields with the seconds first (Phase 181, `next_cron_ms` in `src/workflow_nodes.rs`), `@daily`-style shortcuts, time zone (Phase 78), one time and no other with `at:` (Phase 157) or a length of time after the line is set with `in:30m` (Phase 177, `one_shot_due` in `src/workflow_nodes.rs`), a schedule that repeats spread with `jitter:5m` at its end (Phase 179, `next_due_ms` in `src/workflow_nodes.rs`: up to 1 hour later, worked out from the trigger's place and the time and so not unpredictable); no natural language, and a length of time is one unit (`in:90m`, not `in:1h30m`) |
+| Schedule formats and job features | Has | `src/schedule_phrases.rs`, `src/studio_triggers.rs`, `tests/studio_phase230_schedule_formats_smoke.py` | `@every`, `interval:N`, 5-field cron with lists, ranges and names, or 6 fields with the seconds first (Phase 181, `next_cron_ms` in `src/workflow_nodes.rs`), `@daily`-style shortcuts, time zone (Phase 78), one time and no other with `at:` (Phase 157) or a length of time after the line is set with `in:30m` (Phase 177, `one_shot_due` in `src/workflow_nodes.rs`), a schedule that repeats spread with `jitter:5m` at its end (Phase 179, `next_due_ms` in `src/workflow_nodes.rs`: up to 1 hour later, worked out from the trigger's place and the time and so not unpredictable); Phase 230 adds calendar phrases with weekday lists, named intervals, ISO instants and compound durations, with the existing cron zone rules and preserved one-shot state when resaving equivalent aliases |
 | Scheduling by the agent in natural language | Partial | `src/workflow_generate.rs` | Generator sets a schedule trigger from a prompt; no agent tool |
 | Script-only jobs and event-triggered jobs | Has | `src/studio_triggers.rs` | A workflow without model nodes; webhook triggers |
 | Delivery targets | Partial | `src/profile_routine_delivery.rs`, `src/channel_gateways.rs` | Local inbox and one chat per rule |

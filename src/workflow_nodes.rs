@@ -1,6 +1,7 @@
 //! Schema-9 trigger and workspace-memory node bindings.
 use crate::model::{Error, Node, NodeKind, Payload, Result, valid_id, valid_text};
 use crate::model_providers::{contains_secret_material, valid_env_name};
+use crate::schedule_phrases::parse_interval;
 use crate::schedule_zone::Zone;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -336,6 +337,8 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
     }
     let (expression, jitter) = split_jitter(expression)?;
     let (zone, expression) = split_zone(expression)?;
+    let canonical = crate::schedule_phrases::canonical(expression);
+    let expression = canonical.as_ref();
     if jitter.is_some() && (expression.starts_with("in:") || expression.starts_with("at:")) {
         return Err(Error::Invalid(JITTER_ONCE.into()));
     }
@@ -464,7 +467,7 @@ pub fn jitter_offset_ms(key: &str, slot_ms: i64, jitter_ms: i64) -> i64 {
 }
 
 /// What a line that is none of the schedule forms is told.
-pub const CRON_FORM: &str = "schedule must be `@every 15m`, `interval:60`, `@daily` or a cron expression of 5 fields (or 6, with the seconds first), with `TZ=zone` before a cron line for a time zone";
+pub const CRON_FORM: &str = "schedule must be `@every 15m`, `interval:60`, `@daily`, `every monday 9am`, `in 1h30m` or a cron expression of 5 fields (or 6, with the seconds first), with `TZ=zone` before a clock-based line for a time zone";
 
 /// `TZ=America/Sao_Paulo 0 9 * * *` (also `CRON_TZ=`): the zone and the rest.
 /// What `next_fire_ms` says of a one-shot time that is not ahead any more.
@@ -472,7 +475,7 @@ pub const ONCE_PASSED: &str = "the one-shot time has passed";
 
 /// What `in:` takes.
 pub const AFTER_FORM: &str =
-    "in: needs a length of time such as 90s, 30m, 2h or 1d, from 1 second to 365 days";
+    "in: needs a length of time such as 30m or 1h30m, from 1 second to 365 days";
 
 /// What `next_fire_ms` says of `in:`: when it fires is counted from when the
 /// line was set, which the line does not carry.
@@ -494,6 +497,20 @@ pub fn relative_ms(expression: &str) -> Option<i64> {
         Ok(ScheduleSpec::After(length)) => Some(length),
         _ => None,
     }
+}
+
+/// Aliases of an existing one-shot must retain its original deadline or receipt.
+pub(crate) fn same_one_shot_schedule(previous: Option<&str>, expression: &str) -> bool {
+    previous.is_some_and(|previous| {
+        if previous == expression {
+            return true;
+        }
+        let Ok(next) = parse_schedule(expression) else {
+            return false;
+        };
+        matches!(next, ScheduleSpec::Once(_) | ScheduleSpec::After(_))
+            && parse_schedule(previous).is_ok_and(|old| old == next)
+    })
 }
 
 /// When a one-shot line that has no time ahead of its own is due, where the
@@ -609,34 +626,6 @@ fn named(field: &str, names: &[&str], first: usize) -> Result<String> {
         written.push(text);
     }
     Ok(written.join(","))
-}
-
-fn parse_interval(value: &str) -> Result<i64> {
-    let (digits, unit) = value
-        .char_indices()
-        .find(|(_, ch)| !ch.is_ascii_digit())
-        .map(|(index, _)| value.split_at(index))
-        .ok_or_else(|| Error::Invalid("interval must include a unit such as 15m".into()))?;
-    let amount: i64 = digits
-        .parse()
-        .ok()
-        .filter(|value| *value > 0)
-        .ok_or_else(|| Error::Invalid("interval amount must be a positive integer".into()))?;
-    let millis = match unit {
-        "s" => amount.saturating_mul(1_000),
-        "m" => amount.saturating_mul(60_000),
-        "h" => amount.saturating_mul(3_600_000),
-        "d" => amount.saturating_mul(86_400_000),
-        _ => {
-            return Err(Error::Invalid("interval unit must be s, m, h, or d".into()));
-        }
-    };
-    if !(1_000..=31_536_000_000).contains(&millis) {
-        return Err(Error::Invalid(
-            "interval must be between 1 second and 365 days".into(),
-        ));
-    }
-    Ok(millis)
 }
 
 fn parse_cron_field(value: &str, min: u32, max: u32) -> Result<CronField> {
@@ -1030,6 +1019,7 @@ mod tests {
         for (line, length) in [
             ("in:1s", 1_000),
             ("in:90s", 90_000),
+            ("in:1h30m", 5_400_000),
             ("in:30m", 1_800_000),
             ("in: 2h", 7_200_000),
             (" in:1d ", 86_400_000),
@@ -1059,7 +1049,8 @@ mod tests {
             "in:-5m",
             "in:1w",
             "in:366d",
-            "in:1h30m",
+            "in:30m1h",
+            "in:1h2h",
             "in:30m and more",
             "in:1.5h",
             "in:m",

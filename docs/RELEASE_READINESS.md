@@ -388,6 +388,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - Wait is the first node with two supported versions. Version 1 still allows an authorized editor to end a timed wait early. Version 2 additionally allows a wait without a deadline. The run's existing deadline and authorization rules still apply.
 - A change creates a new workflow revision. Restart and replay use the saved version, without updating old revisions. Source type-version mappings during import and version-specific migrations for other node types remain open.
 
+### Limits of compound durations and calendar phrases (Phase 230)
+
+- Durations use positive integer components in descending order from days to seconds, up to 365 days. Jitter keeps its existing one-hour limit and applies only to repeating schedules.
+- The parser accepts intervals, ISO instants and day/time phrases with explicit days and time. It rejects incomplete phrases and conflicting time zones. Local calendar times use the same rules as the matching cron.
+- Equivalent one-shot aliases preserve pending or completed state. An intentional rearm uses the existing disable and enable controls. The reference corpus was reviewed at the pinned revision. [Hermes schedule formats](https://github.com/NousResearch/hermes-agent/blob/ce8adb94fa40ae36516894217f7359e12476a193/cron/jobs.py#L791)
+
 On the same Codex Cloud instance, a pure debug-build benchmark with Rust 1.92.0 joined 1,200 rows on each side with 150 exact matches. Each run used three warm-ups and 21 timed calls. The baseline is the Phase 224 tree and the candidate is the Phase 225 tree. The serialized outputs matched byte for byte. The process CPU totals include the warm-ups.
 
 | Metric | Phase 224 | Phase 225 |

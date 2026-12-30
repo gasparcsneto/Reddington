@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Accept compound durations and calendar phrases (Phase 230)
+
+- Workflow triggers and routines accept durations such as `1h30m`, recurrence phrases such as `weekdays at 9am`, and one-shot aliases such as `in 90m`. A change to an equivalent one-shot spelling preserves the deadline and its execution receipt.
+
 ### Pin a node version in an immutable workflow revision (Phase 229)
 
 - The node inspector and workflow API can pin a supported node version. Wait version 1 keeps a deadline, while version 2 also accepts an editor-only resume without a deadline. Old documents retain the behavior selected by their saved fields.

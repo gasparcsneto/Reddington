@@ -5,8 +5,8 @@ use crate::permission::{PermissionMode, plan_workflow};
 use crate::ports::{ExecutionQueue, WorkflowStore};
 use crate::sqlite::SqliteStore;
 use crate::workflow_nodes::{
-    TriggerBinding, TriggerType, one_shot_due, relative_ms, upcoming_due_ms, valid_http_method,
-    valid_webhook_path,
+    TriggerBinding, TriggerType, one_shot_due, relative_ms, same_one_shot_schedule,
+    upcoming_due_ms, valid_http_method, valid_webhook_path,
 };
 use rusqlite::{OptionalExtension, Row, params};
 use serde::{Deserialize, Serialize};
@@ -369,7 +369,10 @@ impl SqliteStore {
         WorkflowStore::revision(self, &draft.workflow_id, draft.revision)?;
         // `in:` counts from when its line was set: the same line saved again
         // leaves the time as it stands.
-        let same_line = current.enabled && current.trigger.schedule == draft.trigger.schedule;
+        let same_line = current.enabled
+            && draft.trigger.schedule.as_deref().is_some_and(|line| {
+                same_one_shot_schedule(current.trigger.schedule.as_deref(), line)
+            });
         let kept = same_line.then_some(current.next_ms);
         let next_ms = next_due(id, &draft.trigger, current.enabled, kept, now)?;
         let input = serde_json::to_string(&draft.input)
