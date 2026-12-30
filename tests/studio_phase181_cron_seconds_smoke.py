@@ -24,8 +24,9 @@ from studio_phase78_schedule_zone_smoke import workflow
 
 CHECKS = 0
 SECOND, MINUTE, HOUR, DAY = 1_000, 60_000, 3_600_000, 86_400_000
-FORM = ("schedule must be `@every 15m`, `interval:60`, `@daily` or a cron expression of 5 fields "
-        "(or 6, with the seconds first), with `TZ=zone` before a cron line for a time zone")
+FORM = ("schedule must be `@every 15m`, `interval:60`, `@daily`, `every monday 9am`, `in 1h30m` "
+        "or a cron expression of 5 fields (or 6, with the seconds first), with `TZ=zone` before a "
+        "clock-based line for a time zone")
 HALF_PAST = "30 0 * * * *"
 
 

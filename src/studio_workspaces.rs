@@ -373,10 +373,17 @@ impl SqliteStore {
     }
 
     pub fn workflow_workspace_id(&self, workflow_id: &str) -> Result<String> {
+        Self::read_workflow_workspace_id(&self.connection, workflow_id)
+    }
+
+    pub(crate) fn read_workflow_workspace_id(
+        connection: &rusqlite::Connection,
+        workflow_id: &str,
+    ) -> Result<String> {
         if !valid_id(workflow_id) {
             return Err(Error::Invalid("invalid workflow id".into()));
         }
-        self.connection
+        connection
             .query_row(
                 "SELECT COALESCE(workspace_id, 'default') FROM workflows WHERE id=?1",
                 [workflow_id],

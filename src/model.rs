@@ -86,6 +86,8 @@ pub struct Node {
     pub id: String,
     pub kind: NodeKind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_version: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fields: Option<Payload>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mcp: Option<crate::workflow_mcp::Preview>,
@@ -317,6 +319,39 @@ pub(crate) fn payload_at_path<'a>(
         .try_fold(input.get(first)?, |value, key| value.as_object()?.get(key))
 }
 
+impl Node {
+    /// Unversioned revisions retain the behavior selected by their saved settings.
+    pub(crate) fn effective_version(&self) -> u16 {
+        self.node_version
+            .unwrap_or(if self.kind == NodeKind::Wait && self.wait_for_signal {
+                2
+            } else {
+                1
+            })
+    }
+
+    fn validate_node_version(&self, schema_version: u32) -> Result<()> {
+        if self.node_version.is_some() && schema_version < 32 {
+            return Err(Error::Invalid(
+                "node_version requires schema_version 32".into(),
+            ));
+        }
+        let supported = match (self.kind, self.effective_version()) {
+            (NodeKind::Wait, 1) => !self.wait_for_signal,
+            (NodeKind::Wait, 2) | (_, 1) => true,
+            _ => false,
+        };
+        if !supported {
+            return Err(Error::Invalid(format!(
+                "node `{}` does not support version {} with its current settings",
+                self.id,
+                self.effective_version()
+            )));
+        }
+        Ok(())
+    }
+}
+
 impl Workflow {
     pub fn validate(&self) -> Result<()> {
         self.validate_with_fixture(None)
@@ -378,6 +413,7 @@ impl Workflow {
             if !valid_id(&node.id) || nodes.insert(node.id.as_str(), node).is_some() {
                 return Err(Error::Invalid("invalid or duplicate node id".into()));
             }
+            node.validate_node_version(expected_version)?;
             if node.join_first_produced
                 && (expected_version < 32 || self.item_mode || node.kind != NodeKind::Join)
             {

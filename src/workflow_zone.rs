@@ -132,12 +132,24 @@ pub fn carry(vars: &mut BTreeMap<String, String>, zone: Option<String>) -> Resul
 /// it names its own zone or follows no clock (`@every`, `interval:`, `in:`), and
 /// the line with the workflow's zone before it otherwise.
 pub fn scheduled<'a>(expression: &'a str, zone: Option<&str>) -> Cow<'a, str> {
-    let line = expression.trim();
+    let written = expression.trim();
+    let canonical = crate::schedule_phrases::canonical(written);
+    let line = canonical.as_ref();
     let follows_no_clock =
         line.starts_with("@every") || line.starts_with("interval:") || line.starts_with("in:");
-    let own_zone = line.starts_with("TZ=") || line.starts_with("CRON_TZ=");
+    let own_zone = line.starts_with("TZ=")
+        || line.starts_with("CRON_TZ=")
+        || line
+            .strip_prefix("at:")
+            .and_then(|instant| instant.trim_start().get(10..))
+            .is_some_and(|clock| {
+                clock
+                    .split_whitespace()
+                    .next()
+                    .is_some_and(|clock| clock.contains(['Z', 'z', '+', '-']))
+            });
     match zone {
-        Some(zone) if !follows_no_clock && !own_zone => Cow::Owned(format!("TZ={zone} {line}")),
+        Some(zone) if !follows_no_clock && !own_zone => Cow::Owned(format!("TZ={zone} {written}")),
         _ => Cow::Borrowed(expression),
     }
 }

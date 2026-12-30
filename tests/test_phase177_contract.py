@@ -47,9 +47,10 @@ class Phase177ContractTests(unittest.TestCase):
     def test_a_trigger_counts_from_when_the_line_is_set_and_not_from_each_save(self):
         triggers = squash(read("src/studio_triggers.rs"))
         # Registered: what stands for the same line while it is on, if anything does.
-        self.assertIn("ANDenabled=1ANDtrigger_type='schedule'ANDschedule_expr=?4\",params![workspace_id,workflow.id,node_id,expr],|row|row.get::<_,Option<i64>>(0),).optional()?;one_shot_due(expr,kept,now)", triggers)
+        self.assertIn("SELECTschedule_expr,next_run_atFROMtrigger_registrationsWHEREworkspace_id=?1ANDworkflow_id=?2ANDnode_id=?3ANDenabled=1ANDtrigger_type='schedule'", triggers)
+        self.assertIn(".filter(|(line,_)|same_one_shot_schedule(line.as_deref(),expr)).map(|(_,next)|next);one_shot_due(expr,kept,now)", triggers)
         # Changed by hand: the same test, on the registration as it was.
-        self.assertIn("letsame=current.enabled&&current.schedule_expr.as_deref()==Some(expr.as_str());one_shot_due(expr,same.then_some(current.next_run_at),now)", triggers)
+        self.assertIn("letsame=current.enabled&&same_one_shot_schedule(current.schedule_expr.as_deref(),expr);one_shot_due(expr,same.then_some(current.next_run_at),now)", triggers)
         self.assertEqual(triggers.count("one_shot_due(expr,"), 2)
         # A fire moves it on to nothing.
         self.assertIn("letnext=next_trigger_due_ms(&key,&expression,now.max(due_at)).ok();", triggers)
@@ -61,18 +62,18 @@ class Phase177ContractTests(unittest.TestCase):
         self.assertIn("Noneifrelative_ms(expression).is_some()=>one_shot_due(expression,kept,now),", due)
         squashed = squash(source)
         self.assertIn("next_due(&draft.id,&draft.trigger,draft.enabled,None,now)?", squashed)
-        self.assertIn("letsame_line=current.enabled&&current.trigger.schedule==draft.trigger.schedule;letkept=same_line.then_some(current.next_ms);", squashed)
+        self.assertIn("letsame_line=current.enabled&&draft.trigger.schedule.as_deref().is_some_and(|line|{same_one_shot_schedule(current.trigger.schedule.as_deref(),line)});letkept=same_line.then_some(current.next_ms);", squashed)
         self.assertIn("letkept=current.enabled.then_some(current.next_ms);letnext_ms=next_due(id,&current.trigger,enabled,kept,now)?;", squashed)
         # Its own fire uses the time up; any other run leaves it.
         self.assertIn("next_due(id,&routine.trigger,routine.enabled,Some(None),now).unwrap_or(None)", squashed)
-        self.assertIn('letkept=ifsource=="schedule"{None}else{routine.next_ms};', squashed)
+        self.assertIn('letnext=ifsource=="schedule"{current.next_ms}else{next_due(id,&current.trigger,current.enabled,Some(current.next_ms),now,)?};', squashed)
         self.assertEqual(source.count("next_due("), 6)
 
     def test_the_editor(self):
         page = read("web/index.html")
         self.assertIn("in:30m", page[page.index('id="trigger-schedule"'):][:220])
         editor = read("web/editor.js")
-        self.assertIn("if (zone && /^in:/.test(schedule)) {", editor)
+        self.assertIn(r"if (zone && /^in(?:\s|:)/i.test(schedule)) {", editor)
         self.assertIn("not to a length of time such as in:30m", editor)
         self.assertIn("if (expr.startsWith('in:')) return `ONCE • in ${expr.slice(3).trim()}`", read("web/trigger-runtime.js"))
 
@@ -83,9 +84,8 @@ class Phase177ContractTests(unittest.TestCase):
         guide = read("docs/CONSOLIDATION_STUDIO_GUIDE.md")
         self.assertLess(guide.index("## Phase 177: a schedule that fires once, a length of time after it is set"), guide.index("## Phase 176: several runs are replayed by one call"))
         row = next(line for line in read("docs/PARITY_MATRIX.md").splitlines() if line.startswith("| Schedule formats and job features |"))
-        self.assertIn("| Partial |", row)
         self.assertIn("Phase 177", row)
-        self.assertIn("no natural language", row)
+        self.assertIn("`in:30m`", row)
 
 
 if __name__ == "__main__":

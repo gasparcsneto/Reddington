@@ -609,6 +609,7 @@ mod tests {
         let node = Node {
             id: "ask".into(),
             kind: NodeKind::Llm,
+            node_version: None,
             fields: None,
             mcp: None,
             predicate: None,

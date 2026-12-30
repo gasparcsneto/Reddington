@@ -164,10 +164,10 @@ def under_a_workflow_time_zone(base):
 
 
 def refused(base):
-    form = "in: needs a length of time such as 90s, 30m, 2h or 1d, from 1 second to 365 days"
+    form = "in: needs a length of time such as 30m or 1h30m, from 1 second to 365 days"
     for expression, reason in [
         ("in:", form), ("in:soon", form), ("in:30", form), ("in:0m", form), ("in:-5m", form), ("in:1w", form),
-        ("in:366d", form), ("in:1h30m", form), ("in:30m and more", form), ("in:1.5h", form), ("in:m", form),
+        ("in:366d", form), ("in:30m1h", form), ("in:30m and more", form), ("in:1.5h", form), ("in:m", form),
         ("in:30 m", form), ("in:99999999999999999999d", form),
         ("TZ=America/Sao_Paulo in:30m", "a time zone applies to a cron line or to at:, not to a length of time"),
         ("CRON_TZ=UTC in:30m", "a time zone applies to a cron line or to at:, not to a length of time"),

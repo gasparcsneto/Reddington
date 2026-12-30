@@ -1899,6 +1899,11 @@
           "kind": {
             "type": "string",
             "description": "One of `node_kinds` of `GET /api/system/health`."
+          },
+          "node_version": {
+            "type": "integer",
+            "enum": [1, 2],
+            "description": "Optional version pin in schema 32. Each node kind supports version 1. Wait version 2 permits an indefinite wait for an editor. Omission preserves the version implied by the saved settings."
           }
         }
       },

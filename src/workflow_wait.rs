@@ -85,7 +85,7 @@ pub(crate) fn arm_if_wait(tx: &Transaction<'_>, claim: &Claim, now: i64) -> Resu
                     Error::Invalid("wait deadline is outside supported UTC range".into())
                 })?,
         ),
-        None if step.wait_for_signal => None,
+        None if step.wait_for_signal && step.effective_version() == 2 => None,
         None => return Ok(false),
     };
     tx.execute(
