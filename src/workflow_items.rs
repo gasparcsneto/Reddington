@@ -99,6 +99,7 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 | NodeKind::Set
                 | NodeKind::Join
                 | NodeKind::Condition
+                | NodeKind::Switch
                 | NodeKind::Batch
                 | NodeKind::Code
                 | NodeKind::Loop
@@ -114,17 +115,13 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
             )));
         }
         if node.kind == NodeKind::Transform
-            && !node.transform.as_ref().is_some_and(|binding| {
-                binding.operation == crate::workflow_transform::TransformOp::Template
-                    && binding
-                        .template
-                        .as_deref()
-                        .is_some_and(|text| !text.contains("$node"))
-            })
+            && !node
+                .transform
+                .as_ref()
+                .is_some_and(crate::workflow_transform::supports_item_transform)
         {
             return Err(Error::Invalid(
-                "item mode supports templates that use their own item and workflow variables"
-                    .into(),
+                "item mode supports local templates and selected item-local transforms".into(),
             ));
         }
         if node.kind == NodeKind::Http && !crate::workflow_http::supports_item_dispatch(node) {
@@ -296,13 +293,21 @@ pub(crate) fn execute(
     }
     for item in &mut items {
         item.json = executor.execute(node, std::mem::take(&mut item.json))?;
-        if node.kind == NodeKind::Condition {
-            let predicate = node.predicate.as_ref().ok_or(Failure::InvalidOutput)?;
-            item.port = Some(if predicate.holds(&item.json) {
-                Port::True
-            } else {
-                Port::False
-            });
+        match node.kind {
+            NodeKind::Condition => {
+                let predicate = node.predicate.as_ref().ok_or(Failure::InvalidOutput)?;
+                item.port = Some(if predicate.holds(&item.json) {
+                    Port::True
+                } else {
+                    Port::False
+                });
+            }
+            NodeKind::Switch => {
+                let binding = node.switch.as_ref().ok_or(Failure::InvalidOutput)?;
+                let (branch, _) = binding.select(&item.json);
+                item.port = Some(Port::parse(&branch).map_err(|_| Failure::InvalidOutput)?);
+            }
+            _ => {}
         }
     }
     pack(items).map_err(|_| Failure::InvalidOutput)
@@ -353,7 +358,7 @@ impl BoundedItemOutput {
         let total = self.encoded_bytes + length + usize::from(!self.items.is_empty());
         if total > MAX_PAYLOAD_BYTES {
             return Err(Error::Invalid(
-                "HTTP item results exceed the 64 KiB batch output limit".into(),
+                "item results exceed the 64 KiB batch output limit".into(),
             ));
         }
         self.encoded_bytes = total;
@@ -375,15 +380,11 @@ pub(crate) fn transform(
     input: &Payload,
     mut apply: impl FnMut(&Payload) -> Result<Payload>,
 ) -> Result<Payload> {
-    validate_payload(input)?;
-    let mut items = unpack(input.clone())?;
-    if items.len() > MAX_ITEMS {
-        return Err(Error::Invalid("item batch exceeds 256 items".into()));
+    let (inputs, mut output) = BoundedItemOutput::start(input)?;
+    for item in &inputs {
+        output.push(apply(item)?)?;
     }
-    for item in &mut items {
-        item.json = apply(&item.json)?;
-    }
-    pack(items)
+    output.finish()
 }
 
 pub(crate) fn ensure_output(node: &Node, output: &mut Payload) -> Result<()> {
@@ -396,14 +397,24 @@ pub(crate) fn ensure_output(node: &Node, output: &mut Payload) -> Result<()> {
         *output = pack(vec![Item {
             json: Payload::new(),
             paired: Vec::new(),
-            port: primary_port(node),
+            port: primary_port(node)?,
         }])?;
     }
     Ok(())
 }
 
-fn primary_port(node: &Node) -> Option<Port> {
-    (node.kind == NodeKind::Condition).then_some(Port::True)
+fn primary_port(node: &Node) -> Result<Option<Port>> {
+    match node.kind {
+        NodeKind::Condition => Ok(Some(Port::True)),
+        NodeKind::Switch => {
+            let binding = node
+                .switch
+                .as_ref()
+                .ok_or_else(|| Error::Invalid("switch binding is missing".into()))?;
+            Ok(Some(Port::parse(&binding.default_branch)?))
+        }
+        _ => Ok(None),
+    }
 }
 
 pub(crate) fn continued_output(
@@ -424,7 +435,7 @@ pub(crate) fn continued_output(
         Some(Port::parse("error")?)
     } else {
         details.insert("continued".into(), Value::Bool(true));
-        primary_port(node)
+        primary_port(node)?
     };
     // A rejected batch may itself exceed the storage bound. Preserve its
     // failure without attempting to write the same oversized payload again.
@@ -448,15 +459,30 @@ pub(crate) fn continued_output(
 }
 
 pub(crate) fn resolved_ports(node: &Node, output: &Payload) -> Result<Vec<Port>> {
-    if node.kind != NodeKind::Condition {
-        return Ok(vec![Port::Main]);
-    }
-    let mut ports = Vec::with_capacity(2);
+    let switch = match node.kind {
+        NodeKind::Condition => None,
+        NodeKind::Switch => Some(
+            node.switch
+                .as_ref()
+                .ok_or_else(|| Error::Invalid("switch binding is missing".into()))?,
+        ),
+        _ => return Ok(vec![Port::Main]),
+    };
+    let mut ports = Vec::new();
     for item in unpack(output.clone())? {
         let port = item
             .port
-            .filter(|port| matches!(port, Port::True | Port::False))
-            .ok_or_else(|| Error::Invalid("conditional item has no branch port".into()))?;
+            .filter(|port| match switch {
+                Some(binding) => {
+                    binding.default_branch == port.as_str()
+                        || binding
+                            .rules
+                            .iter()
+                            .any(|rule| rule.branch == port.as_str())
+                }
+                None => matches!(port, Port::True | Port::False),
+            })
+            .ok_or_else(|| Error::Invalid("item has no declared branch port".into()))?;
         if !ports.contains(&port) {
             ports.push(port);
         }
@@ -563,5 +589,25 @@ mod size_tests {
         let (_, mut oversized) = BoundedItemOutput::start(&input).unwrap();
         assert!(matches!(oversized.push(body), Err(Error::Invalid(_))));
         assert!(oversized.finish().is_err());
+    }
+
+    #[test]
+    fn transform_stops_after_the_aggregate_output_bound() {
+        let input = Payload::from_iter([(
+            "items".into(),
+            json!([
+                {"json": {}, "paired": []},
+                {"json": {}, "paired": []},
+                {"json": {}, "paired": []}
+            ]),
+        )]);
+        let expansion = Payload::from_iter([("data".into(), json!("a".repeat(40_000)))]);
+        let mut processed = 0;
+        let result = transform(&input, |_| {
+            processed += 1;
+            Ok(expansion.clone())
+        });
+        assert!(matches!(result, Err(Error::Invalid(_))));
+        assert_eq!(processed, 2);
     }
 }

@@ -2,6 +2,18 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 217: route workflow items to named Switch ports
+
+Enable item mode and use a **Switch** with ordered rules. Each item leaves by its first matching port or by the configured default port. A branch receives only its items, with indexes relative to that port. **Execute Once** selects the first item across all inputs to the step. **Always Output Data** sends one unpaired empty item to the default port when the input is empty. Canvas and workflow Chat execute the same saved rules.
+
+## Phase 216: inspect a mutating HTTP item after interruption
+
+Open the step's dispatch receipts from the execution details. Cancelling an in-flight request or reaching the run's time ceiling can leave an indeterminate receipt. Review that receipt before repeating the operation. A confirmed receipt can exist even when the local output exceeded its size limit. With retries configured, a confirmed effect stops for reconciliation before a resend. With zero retries, the Continue policy can pass on the local error while preserving that receipt. The item adapter remains scoped to Execute Once.
+
+## Phase 215: transform workflow items independently
+
+Enable item mode and select Pick, Rename, Filter Array, Sort, Limit, Dedupe, Summarize or Split Out in a Transform node. Each operation reads the current item, including any list inside it. Use **Execute Once** for the first incoming item or **Always Output Data** for an empty batch. Canvas and workflow Chat use the same runtime and keep each output's link to its input. A mutating HTTP step in Auto mode asks for approval when it receives an item. An empty batch sends no request and creates no receipt.
+
 ## Phase 214: use a receipt for a mutating HTTP item
 
 Select **Execute Once** on a mutating HTTP node in item mode and use the normal approval workflow. The first input supplies the request. The execution records a receipt for position one and keeps the first item's origin link in the response. A lost response after dispatch leads to the existing reconciliation step. An empty input creates no receipt and sends no request. Pagination and saved response files remain in legacy mode.

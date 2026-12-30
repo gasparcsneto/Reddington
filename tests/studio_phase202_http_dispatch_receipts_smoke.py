@@ -4,11 +4,13 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import select
 import signal
 import socket
 import sqlite3
 from tempfile import TemporaryDirectory
 import threading
+import time
 from urllib.parse import parse_qs, urlsplit
 
 from server_harness import launch, test_binary
@@ -17,7 +19,7 @@ from studio_phase52_run_ceilings_smoke import call, chain, save
 
 
 @contextmanager
-def lab():
+def lab(*, padding=0, peer_closed=None):
     dispatched = {}
     held = threading.Event()
     release = threading.Event()
@@ -34,11 +36,27 @@ def lab():
             seen.append(page)
             if url.path == "/interrupted":
                 held.set()
-                release.wait(20)
+                if peer_closed is None:
+                    release.wait(20)
+                else:
+                    deadline = time.monotonic() + 20
+                    while not release.is_set() and time.monotonic() < deadline:
+                        if not select.select([self.connection], [], [], 0.05)[0]:
+                            continue
+                        try:
+                            disconnected = not self.connection.recv(1, socket.MSG_PEEK)
+                        except ConnectionResetError:
+                            disconnected = True
+                        if disconnected:
+                            peer_closed.set()
+                            return
             elif len(seen) == (2 if url.path in {"/paged", "/get"} else 1) and url.path != "/file":
                 self.connection.shutdown(socket.SHUT_RDWR)
                 return
-            response = json.dumps({"data": [{"page": page}]}).encode()
+            result = {"data": [{"page": page}]}
+            if padding:
+                result["padding"] = "z" * padding
+            response = json.dumps(result).encode()
             try:
                 self.send_response(200)
                 self.send_header("Content-Type", "application/json")

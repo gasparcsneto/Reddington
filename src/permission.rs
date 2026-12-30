@@ -659,6 +659,17 @@ pub(crate) fn settle_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()>
                 break;
             }
             if requires_approval(mode, class) && !approved(tx, run, &node_id)? {
+                // An empty item input reaches the normal worker without preparing
+                // a request. Any actual dispatch still authorizes the step.
+                if workflow.item_mode
+                    && node.kind == NodeKind::Http
+                    && crate::workflow_items::claim_input(tx, run, node, "")?
+                        .get("items")
+                        .and_then(Value::as_array)
+                        .is_some_and(Vec::is_empty)
+                {
+                    continue;
+                }
                 tx.execute(
                     "INSERT INTO workflow_permission_gates(run_id,node_id,mode,action_class,state)
                      VALUES(?1,?2,?3,?4,'awaiting_approval')
