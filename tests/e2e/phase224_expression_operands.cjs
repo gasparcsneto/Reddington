@@ -4,6 +4,9 @@ const { chromium } = require('playwright')
 async function main() {
   const base = process.env.REDDINGTON_PHASE224_BASE
   const template = process.env.REDDINGTON_PHASE224_TEXT
+  const name = process.env.REDDINGTON_EXPRESSION_HELP ?? 'replace'
+  const expected = process.env.REDDINGTON_EXPRESSION_RESULT ?? '{{input.marker}}/{{input.marker}}'
+  const helpText = process.env.REDDINGTON_EXPRESSION_HELP_TEXT ?? 'text input.path'
   const browser = await chromium.launch(process.env.REDDINGTON_TEST_CHROMIUM
     ? { executablePath: process.env.REDDINGTON_TEST_CHROMIUM, args: ['--no-sandbox'] } : {})
   try {
@@ -15,11 +18,11 @@ async function main() {
     const field = page.locator('#transform-template')
     await field.fill(template)
     await page.locator('#transform-template + .expression-map-btn').click()
-    const help = page.locator('#expression-picker [data-expression-function="replace"]')
+    const help = page.locator('#expression-picker [data-expression-function="' + name + '"]')
     await help.waitFor()
-    assert.match(await help.textContent(), /text input.path/)
-    await page.waitForFunction(() => document.querySelector('.expression-preview-rendered')?.textContent
-      === '{{input.marker}}/{{input.marker}}')
+    assert.ok((await help.textContent()).includes(helpText))
+    await page.waitForFunction(result =>
+      document.querySelector('.expression-preview-rendered')?.textContent === result, expected)
     await page.locator('#expression-picker-close').click()
     await page.locator('#node-editor-back').click()
     const saved = page.waitForResponse(response =>

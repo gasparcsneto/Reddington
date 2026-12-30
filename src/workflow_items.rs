@@ -124,6 +124,7 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 | NodeKind::Batch
                 | NodeKind::Code
                 | NodeKind::Loop
+                | NodeKind::Wait
                 | NodeKind::Transform
                 | NodeKind::Http
         ) || crate::workflow_pin::is_pinned(node)
