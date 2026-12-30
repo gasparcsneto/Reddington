@@ -1,4 +1,6 @@
-use super::{Database, ExecutionQueue, Publication, SqliteStore, WorkflowStore, json};
+use super::{
+    Database, ExecutionEvents, ExecutionQueue, Publication, SqliteStore, WorkflowStore, json,
+};
 use reddington::model::{Claim, Payload};
 
 fn publish(store: &mut SqliteStore, with_tail: bool) {
@@ -75,6 +77,12 @@ fn only_the_first_of_two_concurrent_static_updates_publishes() {
     assert_eq!(first_view.state, "succeeded");
     assert_eq!(first_view.output["code"]["result"], 1);
     assert_eq!(second_view.state, "dead_letter");
+    assert!(
+        two.events(second_run, 0, 100)
+            .unwrap()
+            .iter()
+            .all(|event| event.kind != "run.succeeded")
+    );
     assert!(
         second_view
             .steps

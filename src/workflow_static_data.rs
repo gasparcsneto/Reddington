@@ -229,17 +229,20 @@ fn publish(tx: &Transaction<'_>, run: i64) -> Result<Option<String>> {
 }
 
 pub(crate) fn complete_if_idle(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()> {
-    let complete = tx.execute(
-        "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
-         AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state NOT IN ('succeeded','skipped'))",
+    let complete: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM runs WHERE id=?1 AND state IN ('queued','running','waiting_human')
+         AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state NOT IN ('succeeded','skipped')))",
+        [run], |row| row.get(0),
+    )?;
+    if !complete {
+        return Ok(());
+    }
+    if let Some(node) = publish(tx, run)? {
+        return crate::sqlite::terminal_failure(tx, run, &node, CONFLICT, now);
+    }
+    tx.execute(
+        "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1",
         params![run, now],
     )?;
-    if complete != 0 {
-        if let Some(node) = publish(tx, run)? {
-            crate::sqlite::terminal_failure(tx, run, &node, CONFLICT, now)?;
-        } else {
-            crate::sqlite::event(tx, run, None, "run.succeeded", now)?;
-        }
-    }
-    Ok(())
+    crate::sqlite::event(tx, run, None, "run.succeeded", now)
 }
