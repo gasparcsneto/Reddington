@@ -2110,6 +2110,7 @@
             </optgroup>
             <optgroup label="Two lists">
               <option value="merge_lists">merge_lists (join two lists)</option>
+              <option value="merge_sql">merge_sql (query two lists)</option>
               <option value="compare_lists">compare_lists (what changed)</option>
             </optgroup>
             <optgroup label="Dates">
@@ -2143,13 +2144,16 @@
         <label for="transform-template" data-transform-ops="template stop_error respond"><span id="transform-template-label">Template</span>
           <textarea id="transform-template" rows="3" maxlength="8192" spellcheck="false" placeholder='{"ok":"{{input.ok}}","base":"{{vars.API_BASE}}"}'></textarea>
         </label>
-        <label for="transform-array-path" data-transform-ops="filter_array sort limit dedupe summarize split_out merge_lists compare_lists"><span id="transform-array-path-label">Array path JSON</span>
+        <label for="transform-sql" data-transform-ops="merge_sql">Read-only query on input1 and input2
+          <textarea id="transform-sql" rows="4" maxlength="8192" spellcheck="false" placeholder="SELECT position, value FROM input1 ORDER BY position"></textarea>
+        </label>
+        <label for="transform-array-path" data-transform-ops="filter_array sort limit dedupe summarize split_out merge_lists merge_sql compare_lists"><span id="transform-array-path-label">Array path JSON</span>
           <input id="transform-array-path" spellcheck="false" placeholder='["items"]'>
         </label>
         <label for="transform-value-path" data-transform-ops="date_format date_add date_diff date_extract date_round hash encode respond"><span id="transform-value-path-label">Value path JSON</span>
           <input id="transform-value-path" spellcheck="false" placeholder='["order","created_at"]'>
         </label>
-        <label for="transform-other-path" data-transform-ops="date_diff merge_lists compare_lists"><span id="transform-other-path-label">Second list path JSON</span>
+        <label for="transform-other-path" data-transform-ops="date_diff merge_lists merge_sql compare_lists"><span id="transform-other-path-label">Second list path JSON</span>
           <input id="transform-other-path" spellcheck="false" placeholder='["customers"]'>
         </label>
         <label for="transform-mode" data-transform-ops="merge_lists">How to join
@@ -2291,7 +2295,7 @@
         <label for="transform-defaults" data-transform-ops="merge">Merge defaults JSON
           <textarea id="transform-defaults" rows="2" spellcheck="false" placeholder='{"source":"studio"}'></textarea>
         </label>
-        <label for="transform-output" data-transform-ops="template filter_array sort limit dedupe summarize split_out date_now date_format date_add date_diff date_extract date_round hash encode uuid merge_lists compare_lists">Output field
+        <label for="transform-output" data-transform-ops="template filter_array sort limit dedupe summarize split_out date_now date_format date_add date_diff date_extract date_round hash encode uuid merge_lists merge_sql compare_lists">Output field
           <input id="transform-output" maxlength="64" spellcheck="false" value="transformed">
         </label>
         <pre id="transform-node-trace" aria-label="Selected transform trace">Select a run to inspect this transform node.</pre>

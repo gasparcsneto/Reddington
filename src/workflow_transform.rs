@@ -16,6 +16,8 @@ use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 
+mod sql;
+
 /// Removes what the expression scope added to a step's input, so that a
 /// step's output holds its own data and not every earlier node's.
 ///
@@ -90,6 +92,7 @@ pub enum TransformOp {
     Encode,
     Uuid,
     MergeLists,
+    MergeSql,
     CompareLists,
     StopError,
     Respond,
@@ -118,6 +121,7 @@ impl TransformOp {
             Self::Encode => "encode",
             Self::Uuid => "uuid",
             Self::MergeLists => "merge_lists",
+            Self::MergeSql => "merge_sql",
             Self::CompareLists => "compare_lists",
             Self::StopError => "stop_error",
             Self::Respond => "respond",
@@ -134,6 +138,7 @@ impl TransformOp {
                 | Self::Summarize
                 | Self::SplitOut
                 | Self::MergeLists
+                | Self::MergeSql
                 | Self::CompareLists
         )
     }
@@ -162,6 +167,7 @@ impl TransformOp {
                 LIST_VERSION
             }
             Self::StopError | Self::Respond => FLOW_VERSION,
+            Self::MergeSql => 32,
             _ => VALUE_VERSION,
         }
     }
@@ -181,7 +187,8 @@ pub(crate) fn supports_item_transform(binding: &TransformBinding) -> bool {
         | TransformOp::Dedupe
         | TransformOp::Summarize
         | TransformOp::SplitOut
-        | TransformOp::MergeLists => true,
+        | TransformOp::MergeLists
+        | TransformOp::MergeSql => true,
         _ => false,
     }
 }
@@ -456,8 +463,26 @@ impl TransformBinding {
                 invalid("key_env must be the NAME of an environment variable")
             }
             TransformOp::Encode if self.codec.is_none() => invalid("requires a codec"),
-            TransformOp::MergeLists | TransformOp::CompareLists if !path_ok(&self.other_path) => {
+            TransformOp::MergeLists | TransformOp::MergeSql | TransformOp::CompareLists
+                if !path_ok(&self.other_path) =>
+            {
                 invalid("requires an other_path of 1 to 16 keys")
+            }
+            TransformOp::MergeSql => {
+                if self.output_field.as_deref() == Some("transform_count") {
+                    return invalid("requires an output_field distinct from transform_count");
+                }
+                if self.template.as_deref().is_some_and(|query| {
+                    query.len() <= MAX_TEMPLATE
+                        && valid_text(query, MAX_TEMPLATE, true)
+                        && !contains_secret_material(query)
+                }) {
+                    Ok(())
+                } else {
+                    invalid(
+                        "requires a nonempty SQL query of at most 8192 bytes without secret material",
+                    )
+                }
             }
             TransformOp::MergeLists if self.mode.is_none() => invalid("requires a mode"),
             TransformOp::MergeLists if self.mode != Some(MergeMode::Append) && !match_keys_ok() => {
@@ -488,7 +513,7 @@ impl TransformBinding {
                 self.operation.as_str()
             )));
         }
-        if self.operation.min_schema() == VALUE_VERSION {
+        if self.operation.min_schema() == VALUE_VERSION || self.operation == TransformOp::MergeSql {
             self.validate_value_operation()?;
         }
         if self.operation.min_schema() == FLOW_VERSION {
@@ -1278,7 +1303,7 @@ fn transform(
                 json!({ "in": before, "out": after }),
             );
         }
-        TransformOp::MergeLists | TransformOp::CompareLists => {
+        TransformOp::MergeLists | TransformOp::MergeSql | TransformOp::CompareLists => {
             let path = binding.array_path.as_deref().unwrap_or(&[]);
             let first = list_at(binding, input, path)?;
             let second = list_at(binding, input, binding.other_path.as_deref().unwrap_or(&[]))?;
@@ -1287,16 +1312,27 @@ fn transform(
                 .clone()
                 .unwrap_or_else(|| path.last().cloned().unwrap_or_else(|| "items".into()));
             let mut count = json!({ "in": first.len(), "other": second.len() });
-            let result = if binding.operation == TransformOp::MergeLists {
-                let rows = merge_lists(binding, &first, &second)?;
-                count["out"] = json!(rows.len());
-                Value::Array(rows)
-            } else {
-                let report = compare_lists(binding, &first, &second);
-                for part in ["only_in_first", "only_in_second", "same", "different"] {
-                    count[part] = json!(report[part].as_array().map_or(0, Vec::len));
+            let result = match binding.operation {
+                TransformOp::CompareLists => {
+                    let report = compare_lists(binding, &first, &second);
+                    for part in ["only_in_first", "only_in_second", "same", "different"] {
+                        count[part] = json!(report[part].as_array().map_or(0, Vec::len));
+                    }
+                    report
                 }
-                report
+                operation => {
+                    let rows = if operation == TransformOp::MergeSql {
+                        sql::merge(
+                            binding.template.as_deref().unwrap_or_default(),
+                            &first,
+                            &second,
+                        )?
+                    } else {
+                        merge_lists(binding, &first, &second)?
+                    };
+                    count["out"] = json!(rows.len());
+                    Value::Array(rows)
+                }
             };
             output.insert(target, result);
             output.insert("transform_count".into(), count);
