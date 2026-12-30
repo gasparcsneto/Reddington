@@ -13,6 +13,8 @@ class Phase128Contract(unittest.TestCase):
         self.assertIn('"if_equal" if args.len() == 3', source)
         self.assertIn("holds_secret(arg)", source)
         self.assertIn("value == args[0]", source)
-        self.assertIn('Argument::ScalarInput(path) if current.name == "if_equal"', source)
+        scalar_helpers = source[source.index("fn scalar_operands("):source.index("fn text_operands(")]
+        self.assertIn('"if_equal"', scalar_helpers)
+        self.assertIn("Argument::ScalarInput(path) if scalar_operands(&current.name)", source)
         self.assertIn("studio_phase128_conditional_expressions_smoke.py",
                       read(".github/workflows/phase-0.yml"))
