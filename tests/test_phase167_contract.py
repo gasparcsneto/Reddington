@@ -76,7 +76,7 @@ class Phase167ContractTests(unittest.TestCase):
         # Native settings exist. Conversion still requires explicit review for some settings.
         row = next(line for line in matrix.splitlines() if line.startswith("| Per-node settings: Retry On Fail,"))
         self.assertIn("Always Output Data, Execute Once, notes | Partial |", row)
-        for gap in ("Item settings on expanded templates", "unsupported error mappings"):
+        for gap in ("Unadapted node types", "unsupported error mappings"):
             self.assertIn(gap, row)
 
     def test_the_summary_of_the_matrix_is_the_count_of_its_rows(self):

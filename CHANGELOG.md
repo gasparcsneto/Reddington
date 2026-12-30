@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Item settings on expanded templates (Phase 210)
+
+- Template transforms can evaluate the current workflow item and keep its source links. A compatible expanded n8n Set keeps Execute Once on the first action and Always Output Data on the last, including when the converted graph contains an error collector.
+
 ### Error routing for expanded imports (Phase 209)
 
 - A directly translated Set chain routes a failed stage to the original error output using the first produced input of a Join. The recovery branch receives the failed payload. Successful chains skip the recovery branch.

@@ -1344,6 +1344,20 @@ impl SqliteStore {
                 Error::Invalid("transform nodes require a transform binding".into())
             })?;
         let vars = self.vars_for_run(claim.run_id)?;
+        if claim.item_mode {
+            let output = crate::workflow_items::transform(&claim.input, |payload| {
+                apply_transform(binding, &vars, payload)
+            });
+            return match output {
+                Ok(output) => self.finish(claim, &output, now),
+                Err(error) => self.fail_with_reason(
+                    claim,
+                    crate::ports::Failure::InvalidOutput,
+                    &error.to_string(),
+                    now,
+                ),
+            };
+        }
         let scoped = self.scoped_input_for_run(claim.run_id, &claim.input);
         match apply_scoped_transform(binding, &vars, &claim.input, &scoped) {
             Ok(mut output) => {

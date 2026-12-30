@@ -31,7 +31,7 @@ async function main() {
     await page.getByRole('button', { name: 'Preview plan', exact: true }).click()
     const plan = await (await previewed).json()
     assert.equal(plan.dry_run, true)
-    assert.deepEqual(plan.nodes.map(node => node.id), ['start', 'mark'])
+    assert.deepEqual(plan.nodes.map(node => node.id), ['start', 'mark', 'mark-2'])
   } finally {
     await browser.close()
   }

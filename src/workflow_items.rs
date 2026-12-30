@@ -100,6 +100,7 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 | NodeKind::Batch
                 | NodeKind::Code
                 | NodeKind::Loop
+                | NodeKind::Transform
         ) || node.disabled
             || crate::workflow_pin::is_pinned(node)
             || node.output_schema.is_some()
@@ -108,6 +109,20 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 "node {} is not supported in item mode",
                 node.id
             )));
+        }
+        if node.kind == NodeKind::Transform
+            && !node.transform.as_ref().is_some_and(|binding| {
+                binding.operation == crate::workflow_transform::TransformOp::Template
+                    && binding
+                        .template
+                        .as_deref()
+                        .is_some_and(|text| !text.contains("$node"))
+            })
+        {
+            return Err(Error::Invalid(
+                "item mode supports templates that use their own item and workflow variables"
+                    .into(),
+            ));
         }
         if node.kind == NodeKind::Batch
             && !node
@@ -283,6 +298,21 @@ pub(crate) fn execute(
         }
     }
     pack(items).map_err(|_| Failure::InvalidOutput)
+}
+
+pub(crate) fn transform(
+    input: &Payload,
+    mut apply: impl FnMut(&Payload) -> Result<Payload>,
+) -> Result<Payload> {
+    validate_payload(input)?;
+    let mut items = unpack(input.clone())?;
+    if items.len() > MAX_ITEMS {
+        return Err(Error::Invalid("item batch exceeds 256 items".into()));
+    }
+    for item in &mut items {
+        item.json = apply(&item.json)?;
+    }
+    pack(items)
 }
 
 pub(crate) fn ensure_output(node: &Node, output: &mut Payload) -> Result<()> {
