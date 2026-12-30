@@ -427,6 +427,7 @@ jobs:
           python3 tests/studio_phase229_node_versions_smoke.py --browser
           python3 tests/studio_phase230_schedule_formats_smoke.py --browser
           python3 tests/studio_phase232_input_mapping_smoke.py --browser
+          python3 tests/studio_phase233_sql_merge_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
           python3 tests/studio_phase199_workflow_favorites_smoke.py --browser

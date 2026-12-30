@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Query two lists within each workflow item (Phase 233)
+
+- The Transform node can join two lists with one read-only SQL query over a private in-memory database. Each row exposes its position and JSON value. This operation shares the Canvas and workflow Chat execution path and keeps item links.
+
 ### Map prior node output from the inspector input pane (Phase 232)
 
 - Search the Schema and Table views for saved upstream outputs, then drag a reference into a mapping field or click to insert it. The JSON view shows the same bounded previews. Protected values stay masked.

@@ -2333,7 +2333,7 @@ const LIST_OPERATIONS = new Set(['sort', 'limit', 'dedupe', 'summarize', 'split_
 const VALUE_OPERATIONS = new Set(['date_now', 'date_format', 'date_add', 'date_diff', 'date_extract', 'date_round', 'hash', 'encode', 'uuid', 'merge_lists', 'compare_lists'])
 const READS_VALUE = new Set(['date_format', 'date_add', 'date_diff', 'date_extract', 'date_round', 'hash', 'encode'])
 const WRITES_DATE = new Set(['date_now', 'date_format', 'date_add', 'date_round'])
-const TWO_LISTS = new Set(['merge_lists', 'compare_lists'])
+const TWO_LISTS = new Set(['merge_lists', 'merge_sql', 'compare_lists'])
 // Stopping a run with an error and answering a webhook arrived with schema 29.
 const FLOW_OPERATIONS = new Set(['stop_error', 'respond'])
 
@@ -2375,7 +2375,8 @@ function fillTransformInspector(node) {
   byId('transform-operation').value = binding.operation ?? 'pick'
   byId('transform-keys').value = binding.keys ? JSON.stringify(binding.keys) : ''
   byId('transform-mapping').value = binding.mapping ? JSON.stringify(binding.mapping, null, 2) : ''
-  byId('transform-template').value = binding.template ?? ''
+  byId('transform-template').value = binding.operation === 'merge_sql' ? '' : binding.template ?? ''
+  byId('transform-sql').value = binding.operation === 'merge_sql' ? binding.template ?? '' : ''
   byId('transform-array-path').value = binding.array_path ? JSON.stringify(binding.array_path) : ''
   byId('transform-field').value = binding.field ?? ''
   byId('transform-matcher').value = binding.matcher ?? 'equals'
@@ -2558,6 +2559,12 @@ function storeTransform() {
     if (value) next.value = JSON.parse(value)
   }
   if (operation === 'merge') next.defaults = readJsonField('transform-defaults', {})
+  if (operation === 'merge_sql') {
+    next.array_path = readJsonField('transform-array-path', [])
+    next.other_path = readJsonField('transform-other-path', [])
+    next.template = byId('transform-sql').value.trim()
+    if (!next.template) throw new Error('Write a read-only SQL query.')
+  }
   if (LIST_OPERATIONS.has(operation)) {
     next.array_path = readJsonField('transform-array-path', ['items'])
     const field = byId('transform-field').value.trim()
@@ -2633,7 +2640,7 @@ function storeTransform() {
   showTransformFields(operation)
   if (JSON.stringify(node.transform) !== JSON.stringify(next)) ergonomics?.record()
   node.transform = next
-  bumpSchema(FLOW_OPERATIONS.has(operation) ? 29 : VALUE_OPERATIONS.has(operation) ? 28 : LIST_OPERATIONS.has(operation) ? 27 : 14)
+  bumpSchema(operation === 'merge_sql' ? 32 : FLOW_OPERATIONS.has(operation) ? 29 : VALUE_OPERATIONS.has(operation) ? 28 : LIST_OPERATIONS.has(operation) ? 27 : 14)
   markDirty()
 }
 
