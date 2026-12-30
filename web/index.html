@@ -120,6 +120,10 @@
         <label class="toolbar-field" for="version-note">Note
           <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
         </label>
+        <label class="toolbar-field" for="workflow-item-mode">
+          <input id="workflow-item-mode" type="checkbox">
+          Track paired workflow items
+        </label>
         <button id="clear-run-overlay" type="button">Clear execution</button>
       </div>
     </div>
@@ -1882,6 +1886,12 @@
       </section>
       <section id="join-fields" aria-labelledby="join-heading" hidden>
         <h3 id="join-heading">Join inputs</h3>
+        <label id="join-item-merge-field" for="join-item-merge" hidden>Item merge
+          <select id="join-item-merge">
+            <option value="append">Append items</option>
+            <option value="position">Merge by position</option>
+          </select>
+        </label>
         <div id="join-inputs"></div>
         <button id="join-add-input" type="button">Add input</button>
       </section>

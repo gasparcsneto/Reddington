@@ -2,13 +2,16 @@
 use crate::model::{Error, Node, NodeKind, Payload, Result, Workflow, validate_payload};
 use crate::ports::{Failure, NodeExecutor};
 use crate::sqlite::decode;
+use crate::workflow_conditions::Port;
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 const MAX_ITEMS: usize = 256;
+const MAX_PREVIEW_ITEMS: usize = 16;
 
-#[derive(Debug, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Link {
     node: String,
@@ -16,11 +19,47 @@ struct Link {
     index: usize,
 }
 
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+pub struct LineagePreview {
+    total: usize,
+    items: Vec<LineageItem>,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+struct LineageItem {
+    port: String,
+    index: usize,
+    paired: Vec<Link>,
+}
+
+pub(crate) fn lineage_preview(output: &Payload) -> Option<LineagePreview> {
+    let batch = output.get("items")?.as_array()?;
+    let mut counters = BTreeMap::<&str, usize>::new();
+    let mut items = Vec::with_capacity(batch.len().min(MAX_PREVIEW_ITEMS));
+    for item in batch.iter().take(MAX_PREVIEW_ITEMS) {
+        let port = item.get("port").and_then(Value::as_str).unwrap_or("main");
+        let index = counters.entry(port).or_default();
+        let paired = serde_json::from_value(item.get("paired")?.clone()).ok()?;
+        items.push(LineageItem {
+            port: port.into(),
+            index: *index,
+            paired,
+        });
+        *index += 1;
+    }
+    Some(LineagePreview {
+        total: batch.len(),
+        items,
+    })
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Item {
     json: Payload,
     paired: Vec<Link>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    port: Option<Port>,
 }
 
 pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
@@ -37,7 +76,12 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
         // silently consume a batch as one payload or repeat an external effect.
         if !matches!(
             node.kind,
-            NodeKind::Manual | NodeKind::Trigger | NodeKind::Set | NodeKind::Join
+            NodeKind::Manual
+                | NodeKind::Trigger
+                | NodeKind::Set
+                | NodeKind::Join
+                | NodeKind::Condition
+                | NodeKind::Batch
         ) || node.disabled
             || crate::workflow_pin::is_pinned(node)
             || node.output_schema.is_some()
@@ -48,6 +92,14 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 "node {} is not supported in item mode",
                 node.id
             )));
+        }
+        if node.kind == NodeKind::Batch
+            && !node
+                .item_path
+                .as_deref()
+                .is_some_and(|path| matches!(path, [only] if only == "items"))
+        {
+            return Err(Error::Invalid("item mode batch path must be items".into()));
         }
     }
     Ok(())
@@ -123,6 +175,7 @@ pub(crate) fn claim_input(
         items.extend(input.into_iter().map(|json| Item {
             json,
             paired: Vec::new(),
+            port: None,
         }));
     } else {
         let mut sources = tx.prepare(
@@ -135,15 +188,27 @@ pub(crate) fn claim_input(
             let source: String = row.get(0)?;
             let port: String = row.get(1)?;
             let output: String = row.get(2)?;
-            for (index, item) in unpack(decode(&output)?)?.into_iter().enumerate() {
-                items.push(Item {
-                    json: item.json,
-                    paired: vec![Link {
-                        node: source.clone(),
-                        port: port.clone(),
-                        index,
-                    }],
-                });
+            let matching = unpack(decode(&output)?)?
+                .into_iter()
+                .filter(|item| item.port.as_ref().map_or("main", Port::as_str) == port);
+            for (index, item) in matching.enumerate() {
+                let link = Link {
+                    node: source.clone(),
+                    port: port.clone(),
+                    index,
+                };
+                if node.item_merge_by_index
+                    && let Some(merged) = items.get_mut(index)
+                {
+                    merged.json.extend(item.json);
+                    merged.paired.push(link);
+                } else {
+                    items.push(Item {
+                        json: item.json,
+                        paired: vec![link],
+                        port: None,
+                    });
+                }
             }
         }
     }
@@ -166,6 +231,31 @@ pub(crate) fn execute(
     }
     for item in &mut items {
         item.json = executor.execute(node, std::mem::take(&mut item.json))?;
+        if node.kind == NodeKind::Condition {
+            let predicate = node.predicate.as_ref().ok_or(Failure::InvalidOutput)?;
+            item.port = Some(if predicate.holds(&item.json) {
+                Port::True
+            } else {
+                Port::False
+            });
+        }
     }
     pack(items).map_err(|_| Failure::InvalidOutput)
+}
+
+pub(crate) fn resolved_ports(node: &Node, output: &Payload) -> Result<Vec<Port>> {
+    if node.kind != NodeKind::Condition {
+        return Ok(vec![Port::Main]);
+    }
+    let mut ports = Vec::with_capacity(2);
+    for item in unpack(output.clone())? {
+        let port = item
+            .port
+            .filter(|port| matches!(port, Port::True | Port::False))
+            .ok_or_else(|| Error::Invalid("conditional item has no branch port".into()))?;
+        if !ports.contains(&port) {
+            ports.push(port);
+        }
+    }
+    Ok(ports)
 }

@@ -66,14 +66,18 @@ pub(crate) fn advance_if_batch(tx: &Transaction<'_>, claim: &Claim, now: i64) ->
         ));
     };
     let (run, node_id) = (claim.run_id, node.id.as_str());
-    let source: String = tx.query_row(
-        "SELECT parent.output FROM steps step JOIN steps parent
-         ON parent.run_id=step.run_id AND parent.node_id=step.parent_id
-         WHERE step.run_id=?1 AND step.node_id=?2 AND parent.state='succeeded'",
-        params![run, node_id],
-        |row| row.get(0),
-    )?;
-    let source: Payload = decode(&source)?;
+    let source: Payload = if workflow.item_mode {
+        crate::workflow_items::claim_input(tx, run, node, "")?
+    } else {
+        let source: String = tx.query_row(
+            "SELECT parent.output FROM steps step JOIN steps parent
+             ON parent.run_id=step.run_id AND parent.node_id=step.parent_id
+             WHERE step.run_id=?1 AND step.node_id=?2 AND parent.state='succeeded'",
+            params![run, node_id],
+            |row| row.get(0),
+        )?;
+        decode(&source)?
+    };
     let Some(items) = payload_at_path(&source, path)
         .and_then(Value::as_array)
         .filter(|items| items.len() <= MAX_ITEMS)
@@ -81,7 +85,7 @@ pub(crate) fn advance_if_batch(tx: &Transaction<'_>, claim: &Claim, now: i64) ->
         terminal_failure(tx, run, node_id, Failure::InvalidOutput.code(), now)?;
         return Ok(true);
     };
-    advance(tx, run, node_id, items, size, now)?;
+    advance(tx, run, node_id, items, size, now, workflow.item_mode)?;
     Ok(true)
 }
 
@@ -92,6 +96,7 @@ fn advance(
     items: &[Value],
     size: usize,
     now: i64,
+    item_mode: bool,
 ) -> Result<()> {
     tx.execute(
         "INSERT INTO workflow_batches(run_id,node_id,total,cursor,state) VALUES(?1,?2,?3,0,'working')
@@ -147,10 +152,17 @@ fn advance(
         let encoded: String = row.get(0)?;
         batches.push(decode(&encoded)?);
     }
-    let output = Payload::from_iter([
-        ("batches".into(), json!(batches)),
-        ("item_count".into(), json!(total)),
-    ]);
+    let output = if item_mode {
+        Payload::from_iter([(
+            "items".into(),
+            Value::Array(batches.into_iter().flatten().collect()),
+        )])
+    } else {
+        Payload::from_iter([
+            ("batches".into(), json!(batches)),
+            ("item_count".into(), json!(total)),
+        ])
+    };
     if validate_payload(&output).is_err() {
         return terminal_failure(tx, run, node, Failure::InvalidOutput.code(), now);
     }

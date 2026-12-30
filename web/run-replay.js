@@ -15,6 +15,36 @@ function containsSecret(value) {
   return /(^|[^A-Za-z0-9])sk-/.test(encoded) || encoded.includes('Bearer ') || /api_key=/i.test(encoded) || /authorization:/i.test(encoded)
 }
 
+function lineageDetails(lineage, steps, go) {
+  const details = document.createElement('details')
+  const summary = document.createElement('summary')
+  summary.textContent = `Item lineage · ${lineage.total}`
+  details.append(summary)
+  const list = document.createElement('ul')
+  for (const item of lineage.items) {
+    const row = document.createElement('li')
+    row.textContent = `${item.port}[${item.index}]`
+    if (!item.paired.length) row.append(' · root item')
+    for (const source of item.paired) {
+      const sourceStep = steps.findIndex(candidate => candidate.node_id === source.node)
+      const parent = document.createElement('button')
+      parent.type = 'button'
+      parent.textContent = `${source.node} · ${source.port}[${source.index}]`
+      parent.disabled = sourceStep < 0
+      parent.onclick = () => go(sourceStep)
+      row.append(' ', parent)
+    }
+    list.append(row)
+  }
+  details.append(list)
+  if (lineage.items.length < lineage.total) {
+    const count = document.createElement('p')
+    count.textContent = `Showing the first ${lineage.items.length} items.`
+    details.append(count)
+  }
+  return details
+}
+
 export function runReplay({
   request,
   getDoc,
@@ -109,6 +139,7 @@ export function runReplay({
           schemaPanel.replaceChildren()
         }
         snapshot.append(io)
+        if (step.item_lineage) snapshot.append(lineageDetails(step.item_lineage, steps, go))
         if (['agent', 'http', 'mcp_tool'].includes(step.node_kind)) {
           const receipts = dispatchReceipts(request, state.timeline.run_id, step.node_id)
           if (receipts) snapshot.append(receipts)
