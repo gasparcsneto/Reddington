@@ -172,6 +172,11 @@ impl LoopBinding {
                     Error::Invalid("loop code actions require a code binding".into())
                 })?;
                 binding.validate()?;
+                if binding.static_data {
+                    return Err(Error::Invalid(
+                        "static data is available on graph code nodes".into(),
+                    ));
+                }
             }
             LoopActionKind::Llm => {
                 let provider_id = self.provider_id.as_deref().unwrap_or("");

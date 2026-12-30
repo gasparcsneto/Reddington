@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Workflow static data (Phase 205)
+
+- Enable a small workflow-wide or node-specific state object in a Python Code node. Live schedules and webhooks commit it with the successful run. Concurrent writers detect stale state, and previews use a disposable state object.
+
 ### Named agent toolsets (Phase 204)
 
 - Save and manage named sets of native tools within a workspace. The node editor and profile setup copy the selected set into the existing allow-list. Editing or deleting a preset leaves previously saved profiles and workflow revisions as they were.

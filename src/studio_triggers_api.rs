@@ -1248,6 +1248,7 @@ async fn tick_due(store: Store, now: i64) -> Result<TriggerTickResult, crate::Ap
                 }
             },
             registration,
+            live: true,
             response_mode: ResponseMode::RunSummary,
             respond_nodes: Vec::new(),
             held_files: Vec::new(),
@@ -1293,11 +1294,12 @@ async fn submit_prepared(
     })
     .await?;
     let source = prepared.registration.trigger_type.clone();
+    let live = prepared.live;
     let workflow_id = prepared.workflow_id.clone();
     let input = prepared.input.clone();
     let held = prepared.held_files.clone();
     let run_id = db(store, move |store| {
-        let run_id = store.submit_trigger_run(&workflow_id, input, &source, started)?;
+        let run_id = store.submit_trigger_run(&workflow_id, input, &source, live, started)?;
         // The run has the files it was queued with: their receipts go, in
         // the call that queued it. Should that fail, recovery finds the
         // run naming them and lets them be.

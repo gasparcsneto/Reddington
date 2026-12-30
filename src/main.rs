@@ -2544,7 +2544,12 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         })
                         .await
                     }
-                    Err(error) => Err(error),
+                    Err(error) => {
+                        db(store.clone(), move |s| {
+                            s.settle_code_claim(&claim, Some(Err(error.0)), now_ms())
+                        })
+                        .await
+                    }
                 }
             };
             if finished.is_err() {

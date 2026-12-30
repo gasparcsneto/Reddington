@@ -463,6 +463,7 @@ impl SqliteStore {
             idempotency_key: None,
         };
         let run_id = enqueue_run(&tx, &request, &pinned, &encode(&request.input)?, now, None)?;
+        crate::workflow_static_data::admit(&tx, run_id, &pinned.workflow)?;
         tx.execute("INSERT INTO workflow_webhook_receipts(webhook,key_digest,body_digest,run) VALUES (?1,?2,?3,?4)",
                    params![auth.id,payload.key_digest,payload.body_digest,run_id])?;
         record(

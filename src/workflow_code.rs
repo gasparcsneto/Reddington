@@ -4,10 +4,11 @@ use crate::model_providers::contains_secret_material;
 use crate::ports::{ExecutionQueue, Failure, WorkflowStore};
 use crate::sqlite::SqliteStore;
 use crate::workflow_resilience::redact_summary;
+use crate::workflow_static_data::{self, Change, Data, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
@@ -16,6 +17,7 @@ pub const DEFAULT_TIMEOUT_MS: u64 = 2_000;
 pub const MAX_TIMEOUT_MS: u64 = 5_000;
 const MAX_SCRIPT: usize = 16_384;
 const MAX_STDOUT: usize = 4_096;
+const MAX_REPLY_BYTES: u64 = 256 * 1024;
 const SANDBOX: &str = include_str!("../studio/code_sandbox.py");
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +28,8 @@ pub struct CodeBinding {
     pub script: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timeout_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub static_data: bool,
 }
 
 fn default_language() -> String {
@@ -74,6 +78,8 @@ pub struct CodeTestRequest {
     pub input: Payload,
     #[serde(default)]
     pub timeout_ms: Option<u64>,
+    #[serde(default)]
+    pub static_data: bool,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -106,6 +112,8 @@ struct SandboxReply {
     error: Option<String>,
     #[serde(default)]
     error_kind: Option<String>,
+    #[serde(default)]
+    static_data: Option<Data>,
 }
 
 pub fn validate_script(script: &str, timeout_ms: u64) -> Result<()> {
@@ -128,6 +136,7 @@ pub fn test_snippet(store: &SqliteStore, request: &CodeTestRequest) -> Result<Co
         language: "python".into(),
         script: request.script.clone(),
         timeout_ms: request.timeout_ms,
+        static_data: request.static_data,
     };
     binding.validate()?;
     crate::model::validate_payload(&request.input)?;
@@ -135,7 +144,14 @@ pub fn test_snippet(store: &SqliteStore, request: &CodeTestRequest) -> Result<Co
         crate::studio_workspaces::resolve_workspace_id(request.workspace_id.as_deref())?;
     store.require_workspace(&workspace_id)?;
     let vars = store.vars_for_workspace(&workspace_id)?;
-    Ok(run_or_error(&binding, &safe_vars(&vars), &request.input))
+    let scratch = binding.static_data.then(Data::default);
+    Ok(run_or_error(
+        &binding,
+        &safe_vars(&vars),
+        &request.input,
+        scratch.as_ref(),
+    )
+    .0)
 }
 
 pub fn planned_code_tx(
@@ -202,10 +218,16 @@ impl SqliteStore {
             .clone()
             .ok_or_else(|| Error::Invalid("code nodes require a code binding".into()))?;
         let vars = safe_vars(&self.vars_for_run(claim.run_id)?);
+        let static_data = if binding.static_data && !dry_run {
+            workflow_static_data::snapshot(&self.connection, claim)?
+        } else {
+            None
+        };
         Ok(CodeJob {
             binding,
             vars,
             dry_run,
+            static_data,
         })
     }
 
@@ -213,12 +235,17 @@ impl SqliteStore {
     pub fn settle_code_claim(
         &mut self,
         claim: &crate::model::Claim,
-        outcome: Option<Result<Payload>>,
+        outcome: Option<Result<CodeOutput>>,
         now: i64,
     ) -> Result<()> {
         match outcome {
-            Some(Ok(output)) => self.finish(claim, &output, now),
-            _ => self.fail(claim, Failure::InvalidOutput, now),
+            Some(Ok(output)) => {
+                self.finish_claim(claim, &output.payload, &|| now, output.static_data.as_ref())
+            }
+            Some(Err(Error::Invalid(detail) | Error::Conflict(detail))) => {
+                self.fail_with_reason(claim, Failure::InvalidOutput, &detail, now)
+            }
+            Some(Err(_)) | None => self.fail(claim, Failure::InvalidOutput, now),
         }
     }
 
@@ -227,8 +254,9 @@ impl SqliteStore {
             let output = crate::workflow_pin::pinned_payload(&claim.node)?;
             return self.finish(claim, &output, now);
         }
-        let job = self.prepare_code_claim(claim)?;
-        let outcome = job.run(&claim.input);
+        let outcome = self
+            .prepare_code_claim(claim)
+            .and_then(|job| job.run(&claim.input));
         self.settle_code_claim(claim, Some(outcome), now)
     }
 }
@@ -238,11 +266,31 @@ pub struct CodeJob {
     binding: CodeBinding,
     vars: BTreeMap<String, String>,
     dry_run: bool,
+    static_data: Option<Snapshot>,
+}
+
+pub struct CodeOutput {
+    payload: Payload,
+    static_data: Option<Change>,
 }
 
 impl CodeJob {
-    pub fn run(&self, input: &Payload) -> Result<Payload> {
-        apply_code(&self.binding, &self.vars, input, self.dry_run)
+    pub fn run(self, input: &Payload) -> Result<CodeOutput> {
+        let scratch = self.binding.static_data.then(Data::default);
+        let initial = self
+            .static_data
+            .as_ref()
+            .map(|state| &state.data)
+            .or(scratch.as_ref());
+        let (payload, updated) = run_code(&self.binding, &self.vars, input, self.dry_run, initial)?;
+        let static_data = self
+            .static_data
+            .zip(updated)
+            .map(|(before, after)| Change { before, after });
+        Ok(CodeOutput {
+            payload,
+            static_data,
+        })
     }
 }
 
@@ -252,20 +300,35 @@ pub fn apply_code(
     input: &Payload,
     planned: bool,
 ) -> Result<Payload> {
+    Ok(run_code(binding, vars, input, planned, None)?.0)
+}
+
+fn run_code(
+    binding: &CodeBinding,
+    vars: &BTreeMap<String, String>,
+    input: &Payload,
+    planned: bool,
+    static_data: Option<&Data>,
+) -> Result<(Payload, Option<Data>)> {
     binding.validate()?;
     if planned {
         validate_script(&binding.script, binding.timeout_ms())?;
         let mut output = input.clone();
         write_plan(&mut output, binding, "code")?;
-        return Ok(output);
+        return Ok((output, None));
     }
-    let response = run_or_error(binding, vars, input);
+    let (response, updated) = run_or_error(binding, vars, input, static_data);
     if !response.ok {
         return Err(Error::Invalid(
             response
                 .error
                 .unwrap_or_else(|| "code execution failed".into()),
         ));
+    }
+    if let Some(updated) = &updated {
+        updated.validate()?;
+    } else if static_data.is_some() {
+        return Err(Error::Invalid("code sandbox omitted static data".into()));
     }
     let mut output = input.clone();
     output.insert("kind".into(), json!("code"));
@@ -289,7 +352,7 @@ pub fn apply_code(
         ));
     }
     crate::model::validate_payload(&output)?;
-    Ok(output)
+    Ok((output, updated))
 }
 
 fn write_plan(output: &mut Payload, binding: &CodeBinding, node_id: &str) -> Result<()> {
@@ -319,7 +382,8 @@ fn run_or_error(
     binding: &CodeBinding,
     vars: &BTreeMap<String, String>,
     input: &Payload,
-) -> CodeTestResponse {
+    static_data: Option<&Data>,
+) -> (CodeTestResponse, Option<Data>) {
     let timeout_ms = binding.timeout_ms();
     let started = Instant::now();
     match invoke_sandbox(json!({
@@ -328,29 +392,36 @@ fn run_or_error(
         "input": input,
         "vars": vars,
         "timeout_ms": timeout_ms,
+        "static_data": static_data,
     })) {
-        Ok(reply) => CodeTestResponse {
-            ok: reply.ok,
-            result: reply.result.map(redact_value),
-            stdout: reply
-                .stdout
-                .map(|text| crate::workflow_resilience::redact_reply(&text, MAX_STDOUT)),
-            duration_ms: reply
-                .duration_ms
-                .unwrap_or_else(|| started.elapsed().as_millis() as u64),
-            timeout_ms: reply.timeout_ms.unwrap_or(timeout_ms),
-            error: reply.error.map(|text| redact_summary(&text)),
-            error_kind: reply.error_kind,
-        },
-        Err(error) => CodeTestResponse {
-            ok: false,
-            result: None,
-            stdout: None,
-            duration_ms: started.elapsed().as_millis() as u64,
-            timeout_ms,
-            error: Some(error.to_string()),
-            error_kind: Some("runtime".into()),
-        },
+        Ok(reply) => (
+            CodeTestResponse {
+                ok: reply.ok,
+                result: reply.result.map(redact_value),
+                stdout: reply
+                    .stdout
+                    .map(|text| crate::workflow_resilience::redact_reply(&text, MAX_STDOUT)),
+                duration_ms: reply
+                    .duration_ms
+                    .unwrap_or_else(|| started.elapsed().as_millis() as u64),
+                timeout_ms: reply.timeout_ms.unwrap_or(timeout_ms),
+                error: reply.error.map(|text| redact_summary(&text)),
+                error_kind: reply.error_kind,
+            },
+            reply.static_data,
+        ),
+        Err(error) => (
+            CodeTestResponse {
+                ok: false,
+                result: None,
+                stdout: None,
+                duration_ms: started.elapsed().as_millis() as u64,
+                timeout_ms,
+                error: Some(error.to_string()),
+                error_kind: Some("runtime".into()),
+            },
+            None,
+        ),
     }
 }
 
@@ -371,7 +442,7 @@ fn invoke_sandbox(request: Value) -> Result<SandboxReply> {
         .args(["-I", "-S", "-c", SANDBOX])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
+        .stderr(Stdio::null())
         .spawn()
         .map_err(|_| Error::Invalid("python3 is required for code nodes".into()))?;
     if let Some(mut stdin) = child.stdin.take() {
@@ -379,6 +450,15 @@ fn invoke_sandbox(request: Value) -> Result<SandboxReply> {
             .write_all(request.to_string().as_bytes())
             .map_err(|_| Error::Invalid("could not send code sandbox request".into()))?;
     }
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| Error::Invalid("code sandbox output failed".into()))?;
+    let reader = std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        stdout.take(MAX_REPLY_BYTES + 1).read_to_end(&mut bytes)?;
+        Ok::<_, std::io::Error>(bytes)
+    });
     let deadline = Instant::now() + Duration::from_millis(timeout_ms.saturating_add(750));
     loop {
         match child.try_wait() {
@@ -386,6 +466,7 @@ fn invoke_sandbox(request: Value) -> Result<SandboxReply> {
             Ok(None) if Instant::now() >= deadline => {
                 let _ = child.kill();
                 let _ = child.wait();
+                let _ = reader.join();
                 return Ok(SandboxReply {
                     ok: false,
                     result: None,
@@ -394,6 +475,7 @@ fn invoke_sandbox(request: Value) -> Result<SandboxReply> {
                     timeout_ms: Some(timeout_ms),
                     error: Some(format!("code execution exceeded {timeout_ms} ms")),
                     error_kind: Some("timeout".into()),
+                    static_data: None,
                 });
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(15)),
@@ -402,10 +484,13 @@ fn invoke_sandbox(request: Value) -> Result<SandboxReply> {
             }
         }
     }
-    let output = child
-        .wait_with_output()
-        .map_err(|_| Error::Invalid("code sandbox output failed".into()))?;
-    serde_json::from_slice(&output.stdout)
+    let output = reader
+        .join()
+        .ok()
+        .and_then(std::result::Result::ok)
+        .filter(|bytes| bytes.len() as u64 <= MAX_REPLY_BYTES)
+        .ok_or_else(|| Error::Invalid("code sandbox output failed".into()))?;
+    serde_json::from_slice(&output)
         .map_err(|_| Error::Invalid("code sandbox returned invalid JSON".into()))
 }
 
@@ -479,6 +564,7 @@ mod tests {
             language: "python".into(),
             script: "result = {'n': input.get('n', 0) + 1, 'pi': math.floor(math.pi)}".into(),
             timeout_ms: Some(2_000),
+            static_data: false,
         };
         let mut input = Payload::new();
         input.insert("n".into(), json!(2));

@@ -316,6 +316,7 @@ fn process_due(
         };
         let encoded = encode(&request.input)?;
         let run = enqueue_run(tx, &request, &pinned, &encoded, now, None)?;
+        crate::workflow_static_data::admit(tx, run, &pinned.workflow)?;
         tx.execute(
             "INSERT INTO workflow_schedule_admissions(schedule,revision,scheduled_ms,run) VALUES(?1,?2,?3,?4)",
             params![id,schedule.revision,window.last,run],

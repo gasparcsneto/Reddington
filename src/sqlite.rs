@@ -397,6 +397,7 @@ impl SqliteStore {
         crate::notify_receipts::migrate(&tx)?;
         crate::dispatch_receipts::migrate(&tx)?;
         crate::agent_toolsets::migrate(&tx)?;
+        crate::workflow_static_data::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -824,6 +825,7 @@ impl SqliteStore {
         replay_of: Option<i64>,
         fixture: Option<&str>,
         domain: Option<&str>,
+        trigger: Option<(&str, bool)>,
     ) -> Result<Admission> {
         validate_payload(&request.input)?;
         // A key is an id, except a publication's, which has a shape no id
@@ -892,6 +894,15 @@ impl SqliteStore {
             return Err(Error::Capacity);
         }
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
+        if let Some((source, live)) = trigger {
+            tx.execute(
+                "UPDATE runs SET trigger_source=?2 WHERE id=?1",
+                params![run_id, source],
+            )?;
+            if live && matches!(source, "schedule" | "webhook") {
+                crate::workflow_static_data::admit(&tx, run_id, &selected.workflow)?;
+            }
+        }
         if let Some(domain) = domain {
             tx.execute(
                 "UPDATE runs SET idempotency_domain=?2 WHERE id=?1",
@@ -908,7 +919,17 @@ impl SqliteStore {
     }
 
     pub fn submit_mcp(&mut self, request: StartRun, fixture: &str, now: i64) -> Result<Admission> {
-        self.submit_run(request, now, None, Some(fixture), None)
+        self.submit_run(request, now, None, Some(fixture), None, None)
+    }
+
+    pub(crate) fn submit_registered_trigger(
+        &mut self,
+        request: StartRun,
+        source: &str,
+        live: bool,
+        now: i64,
+    ) -> Result<Admission> {
+        self.submit_run(request, now, None, None, None, Some((source, live)))
     }
 
     pub fn replay_mcp(&mut self, id: i64, fixture: &str, now: i64) -> Result<Admission> {
@@ -943,6 +964,7 @@ impl SqliteStore {
             Some(id),
             fixture,
             None,
+            None,
         )
     }
 
@@ -955,7 +977,7 @@ impl SqliteStore {
         domain: &str,
         now: i64,
     ) -> Result<Admission> {
-        self.submit_run(request, now, None, None, Some(domain))
+        self.submit_run(request, now, None, None, Some(domain), None)
     }
 }
 
@@ -969,7 +991,7 @@ pub(crate) fn check_admission(selected: &Revision, fixture: Option<&str>) -> Res
 
 impl ExecutionQueue for SqliteStore {
     fn submit(&mut self, request: StartRun, now: i64) -> Result<Admission> {
-        self.submit_run(request, now, None, None, None)
+        self.submit_run(request, now, None, None, None, None)
     }
 
     fn replay(&mut self, id: i64, now: i64) -> Result<Admission> {
@@ -1422,6 +1444,22 @@ impl ExecutionQueue for SqliteStore {
         output: &Payload,
         clock: &dyn Fn() -> i64,
     ) -> Result<()> {
+        self.finish_claim(claim, output, clock, None)
+    }
+
+    fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()> {
+        self.fail_as(claim, cause, "", now)
+    }
+}
+
+impl SqliteStore {
+    pub(crate) fn finish_claim(
+        &mut self,
+        claim: &Claim,
+        output: &Payload,
+        clock: &dyn Fn() -> i64,
+        static_data: Option<&crate::workflow_static_data::Change>,
+    ) -> Result<()> {
         let mut validated = output.clone();
         let checked = crate::workflow_output_schema::attach(&claim.node, &mut validated)
             .and_then(|()| validate_payload(&validated));
@@ -1463,7 +1501,19 @@ impl ExecutionQueue for SqliteStore {
             && !workflow_wait::arm_if_wait(&tx, claim, now)?
             && !crate::workflow_human_input::arm_if_human_input(&tx, claim, now)?
         {
-            finish_step(&tx, claim.run_id, &claim.node.id, output, now)?;
+            if let Some(change) = static_data
+                && !change.stage(&tx, claim)?
+            {
+                terminal_failure(
+                    &tx,
+                    claim.run_id,
+                    &claim.node.id,
+                    "static data changed in this run",
+                    now,
+                )?;
+            } else {
+                finish_step(&tx, claim.run_id, &claim.node.id, output, now)?;
+            }
         }
         tx.commit()?;
         self.refresh_delegation_traces(claim.run_id, clock())?;
@@ -1472,12 +1522,6 @@ impl ExecutionQueue for SqliteStore {
         Ok(())
     }
 
-    fn fail(&mut self, claim: &Claim, cause: Failure, now: i64) -> Result<()> {
-        self.fail_as(claim, cause, "", now)
-    }
-}
-
-impl SqliteStore {
     /// Fails a step and keeps why: the step's failure reads `code: reason`.
     /// The reason is clipped, and replaced when it looks like a credential.
     pub fn fail_with_reason(
@@ -1785,15 +1829,7 @@ pub(crate) fn finish_step(
     }
     permission::settle_run(tx, run, now)?;
     crate::workflow_resilience::refresh_run_telemetry(tx, run, now)?;
-    let complete = tx.execute(
-        "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
-         AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state NOT IN ('succeeded','skipped'))",
-        params![run, now],
-    )?;
-    if complete != 0 {
-        event(tx, run, None, "run.succeeded", now)?;
-    }
-    Ok(())
+    crate::workflow_static_data::complete_if_idle(tx, run, now)
 }
 
 impl ExecutionEvents for SqliteStore {

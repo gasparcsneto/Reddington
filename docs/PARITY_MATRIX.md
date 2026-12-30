@@ -29,10 +29,10 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| n8n | 92 | 20 | 60 | 9 | 3 | 0 |
+| n8n | 92 | 21 | 59 | 9 | 3 | 0 |
 | Cloudroom | 59 | 5 | 34 | 16 | 4 | 0 |
 | Hermes Agent | 90 | 21 | 42 | 24 | 2 | 1 |
-| Total | 241 | 46 | 136 | 49 | 9 | 1 |
+| Total | 241 | 47 | 135 | 49 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -143,7 +143,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Item model with paired-item lineage | Partial | `src/model.rs` | One JSON payload per step; no item arrays or lineage |
 | Data tables | Has | `src/workspace_tables.rs`, `src/workflow_data_table.rs` | CSV export; no CSV import found; Phase 157-R scopes runtime record and filter expressions to their executing run |
 | Custom variables `[paid in n8n]` | Has | `src/workspace_vars.rs` | |
-| Workflow static data | Partial | `src/workflow_cache.rs` | `cache` and `data_table` nodes persist between runs; Phase 92 inspector previews roll back SQL effects (`src/node_preview.rs`); Phase 135 resolves cache trigger aliases in one pass; Phase 136 guards serialized cache values and masks credential-shaped historical cache entries; Phase 147 uses only the executing run for cache expressions (`src/workflow_cache.rs`); no in-code API |
+| Workflow static data | Has | `src/workflow_static_data.rs`, `src/workflow_code.rs`, `tests/studio_phase205_workflow_static_data_smoke.py` | Opt-in workflow and node scopes for small JSON objects in the native Python Code node. Live schedules and webhooks stage updates with the step lease and publish them with a successful run. Concurrent writes detect stale state. Test, manual, workflow Chat and replay executions use scratch state. |
 
 ### 7. Integrations
 

@@ -261,6 +261,7 @@ pub struct PreparedFire {
     pub workflow_id: String,
     pub input: Payload,
     pub preview: String,
+    pub live: bool,
     /// When the caller of a webhook is answered.
     pub response_mode: crate::webhook_response::ResponseMode,
     /// The workflow's `respond` steps, in document order.
@@ -766,6 +767,17 @@ fn preview_payload(input: &Payload) -> String {
 
 fn workflow_json(workflow: &Workflow) -> Result<String> {
     serde_json::to_string(workflow).map_err(|_| Error::Invalid("invalid workflow JSON".into()))
+}
+
+fn validate_trigger_source(source: &str) -> Result<()> {
+    if matches!(
+        source,
+        "manual" | "webhook" | "schedule" | "api" | "app" | "mcp"
+    ) {
+        Ok(())
+    } else {
+        Err(Error::Invalid("invalid trigger source".into()))
+    }
 }
 
 impl SqliteStore {
@@ -1405,6 +1417,7 @@ impl SqliteStore {
         Ok(PreparedFire {
             workflow_id: registration.workflow_id.clone(),
             preview: preview_payload(&input),
+            live: !while_paused,
             registration,
             input,
             response_mode,
@@ -1445,6 +1458,7 @@ impl SqliteStore {
         Ok(PreparedFire {
             workflow_id: registration.workflow_id.clone(),
             preview: preview_payload(&input),
+            live: false,
             registration,
             input,
             response_mode: Default::default(),
@@ -1544,13 +1558,14 @@ impl SqliteStore {
         workflow_id: &str,
         input: Payload,
         source: &str,
+        live: bool,
         now: i64,
     ) -> Result<i64> {
+        validate_trigger_source(source)?;
         if WorkflowStore::revision(self, workflow_id, None).is_err() {
             return Err(Error::NotFound);
         }
-        let admission = ExecutionQueue::submit(
-            self,
+        let admission = self.submit_registered_trigger(
             StartRun {
                 stop_after: None,
                 workflow_id: workflow_id.to_owned(),
@@ -1558,19 +1573,15 @@ impl SqliteStore {
                 idempotency_key: None,
                 revision: None,
             },
+            source,
+            live,
             now,
         )?;
-        self.set_run_trigger_source(admission.run_id, source)?;
         Ok(admission.run_id)
     }
 
     pub fn set_run_trigger_source(&mut self, run_id: i64, source: &str) -> Result<()> {
-        if !matches!(
-            source,
-            "manual" | "webhook" | "schedule" | "api" | "app" | "mcp"
-        ) {
-            return Err(Error::Invalid("invalid trigger source".into()));
-        }
+        validate_trigger_source(source)?;
         self.connection.execute(
             "UPDATE runs SET trigger_source=?2 WHERE id=?1",
             params![run_id, source],
@@ -2636,7 +2647,7 @@ mod reply_file_tests {
                 .unwrap()
                 .remove(0);
             let run = store
-                .submit_trigger_run("hook", Payload::new(), "webhook", 1_000)
+                .submit_trigger_run("hook", Payload::new(), "webhook", true, 1_000)
                 .unwrap();
             Self {
                 _home: home,
@@ -2807,7 +2818,7 @@ mod reply_file_tests {
         save(&mut called.store, document, None);
         called.run = called
             .store
-            .submit_trigger_run("second", Payload::new(), "webhook", 2_000)
+            .submit_trigger_run("second", Payload::new(), "webhook", true, 2_000)
             .unwrap();
         called.refused("the run is another workflow's");
     }

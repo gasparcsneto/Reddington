@@ -33,6 +33,7 @@ export function codeStudio({ request, scoped, message }) {
     const binding = node.code ?? defaultBinding()
     byId('code-timeout').value = binding.timeout_ms ?? 2000
     byId('code-script').value = binding.script ?? DEFAULT_SCRIPT
+    byId('code-static-data').checked = binding.static_data === true
     if (!byId('code-sample-input').value.trim()) {
       byId('code-sample-input').value = '{\n  "prompt": "hello studio"\n}'
     }
@@ -44,6 +45,7 @@ export function codeStudio({ request, scoped, message }) {
       language: 'python',
       timeout_ms: Number.isFinite(timeout) ? timeout : 2000,
       script: byId('code-script')?.value ?? DEFAULT_SCRIPT,
+      ...(byId('code-static-data')?.checked ? { static_data: true } : {}),
     }
   }
 
@@ -68,6 +70,7 @@ export function codeStudio({ request, scoped, message }) {
         script,
         input,
         timeout_ms: timeout,
+        static_data: byId('code-static-data')?.checked === true,
       })
       preview.textContent = JSON.stringify(result, null, 2)
       if (result.ok) message(`Snippet finished in ${result.duration_ms} ms.`)
