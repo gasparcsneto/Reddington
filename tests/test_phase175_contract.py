@@ -30,11 +30,16 @@ class Phase175Contract(unittest.TestCase):
         ):
             self.assertIn(condition, due)
             self.assertIn(condition, call)
-        # One write transaction from the check to the step's end.
-        self.assertLess(call.index("let tx = self.write()?;"), call.index("FROM workflow_wait_timers t"))
-        self.assertLess(call.index("SET state='resumed'"), call.index("finish_step(&tx, run, node, &output, now)?;"))
-        self.assertLess(call.index("finish_step(&tx, run, node, &output, now)?;"), call.index("tx.commit()?;"))
-        self.assertEqual(call.count("tx.commit()?;"), 1)
+        # The editor owns one write reservation. It calls the shared transition
+        # with that reservation before it commits.
+        admission, transition = call.split("pub(crate) fn resume_wait_in_transaction(", 1)
+        execute = "resume_wait_in_transaction(&tx, run, node, body, now)?;"
+        self.assertLess(admission.index("let tx = self.write()?;"), admission.index(execute))
+        self.assertLess(admission.index(execute), admission.index("tx.commit()?;"))
+        self.assertEqual(admission.count("tx.commit()?;"), 1)
+        self.assertNotIn("commit()", transition)
+        self.assertLess(transition.index("FROM workflow_wait_timers t"), transition.index("SET state='resumed'"))
+        self.assertLess(transition.index("SET state='resumed'"), transition.index("finish_step(tx, run, node, &output, now)?;"))
         self.assertIn("Err(Error::Conflict(", call)
         self.assertIn("return Err(Error::NotFound);", call)
 
@@ -44,10 +49,10 @@ class Phase175Contract(unittest.TestCase):
         call = wait[wait.index("pub fn resume_wait("):]
         # The time takes the wait from `wake_ms` on; the call is taken only before it.
         self.assertIn("t.wake_ms<=?1", due)
-        refusal = "if wake_ms.is_some_and(|wake_ms| now >= wake_ms) {\n            return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));\n        }"
+        refusal = "if wake_ms.is_some_and(|wake_ms| now >= wake_ms) {\n        return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));\n    }"
         self.assertIn(refusal, call)
         # Refused before anything is written: the body is not built, no row is changed.
-        for later in ('"resumed".into(),', "SET state='resumed'", "INSERT INTO events", "finish_step(&tx, run, node, &output, now)?;"):
+        for later in ('"resumed".into(),', "SET state='resumed'", "INSERT INTO events", "finish_step(tx, run, node, &output, now)?;"):
             self.assertLess(call.index(refusal), call.index(later))
         self.assertLess(call.index("FROM workflow_wait_timers t"), call.index(refusal))
         self.assertIn(
@@ -118,7 +123,8 @@ class Phase175Contract(unittest.TestCase):
         row = next(line for line in matrix.splitlines() if line.startswith("| Merge (append, combine, SQL) and Wait"))
         self.assertIn("| Partial |", row)
         self.assertIn("Phase 175", row)
-        self.assertIn("A resume address with its own token and the source response settings remain open", row)
+        self.assertIn("an opt-in local resume address with a one-time, expiring and revocable credential", row)
+        self.assertIn("Remotely hosted resume addresses and the source response settings remain open", row)
         self.assertIn("Phase 226 adds a durable wait without a node deadline", row)
         self.assertNotIn("no webhook resume", row)
 

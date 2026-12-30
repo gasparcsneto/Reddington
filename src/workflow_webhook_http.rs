@@ -7,7 +7,7 @@ use axum::extract::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{get, post, put};
 use axum::{Extension, Json, Router};
 use futures_util::StreamExt;
 use reddington::model::{Error, valid_id};
@@ -60,6 +60,12 @@ pub fn management_routes(enabled: bool) -> Router<Store> {
             "/api/workflow-webhooks/{endpoint}/commands",
             post(change).layer(DefaultBodyLimit::max(4096)),
         )
+        .route(
+            "/api/runs/{id}/waits/{node_id}/webhook-grant",
+            put(grant_wait)
+                .delete(revoke_wait)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
 }
 
 /// Where the deliveries of local workflow webhooks arrive. These share the
@@ -73,6 +79,10 @@ pub fn delivery_routes(enabled: bool) -> Router<Store> {
     }
     Router::new()
         .route(&format!("{DELIVERY_PREFIX}{{endpoint}}"), post(deliver))
+        .route(
+            "/api/webhooks/local/v1/waits/{id}/{node_id}",
+            post(deliver_wait),
+        )
         .layer(Extension(Arc::new(Semaphore::new(MAX_IN_FLIGHT))))
 }
 
@@ -236,7 +246,7 @@ fn field<'a>(
     }
 }
 
-fn request_metadata(headers: &HeaderMap) -> Result<(&str, WebhookCredential), Rejected> {
+fn request_credential(headers: &HeaderMap) -> Result<(&str, WebhookCredential), Rejected> {
     field(headers, "host", INVALID)?.ok_or(INVALID)?;
     field(headers, "origin", INVALID)?;
     if [
@@ -271,6 +281,11 @@ fn request_metadata(headers: &HeaderMap) -> Result<(&str, WebhookCredential), Re
         return Err(UNAUTHENTICATED);
     }
     let credential = WebhookCredential::parse(token).map_err(|_| UNAUTHENTICATED)?;
+    Ok((token, credential))
+}
+
+fn request_metadata(headers: &HeaderMap) -> Result<(&str, WebhookCredential), Rejected> {
+    let (token, credential) = request_credential(headers)?;
     let key = field(headers, "idempotency-key", INVALID)?
         .filter(|key| valid_id(key) && !key.contains(token))
         .ok_or(INVALID)?;
@@ -290,19 +305,25 @@ async fn read_event(body: Body) -> Result<Vec<u8>, Rejected> {
     Ok(bytes)
 }
 
+fn check_peer(request: &Request) -> Result<(), Rejected> {
+    if request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .is_some_and(|peer| peer.0.ip().is_loopback())
+    {
+        Ok(())
+    } else {
+        Err(UNAVAILABLE)
+    }
+}
+
 async fn deliver(
     State(store): State<Store>,
     Extension(slots): Extension<Arc<Semaphore>>,
     path: Result<Path<String>, PathRejection>,
     request: Request,
 ) -> Result<Response, Rejected> {
-    if !request
-        .extensions()
-        .get::<ConnectInfo<SocketAddr>>()
-        .is_some_and(|peer| peer.0.ip().is_loopback())
-    {
-        return Err(UNAVAILABLE);
-    }
+    check_peer(&request)?;
     let Path(endpoint) = path.map_err(|_| INVALID)?;
     if request.uri().query().is_some() || !valid_id(&endpoint) {
         return Err(INVALID);
@@ -343,4 +364,120 @@ async fn deliver(
         StatusCode::ACCEPTED
     };
     Ok((status, Json(receipt)).into_response())
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaitGrant {
+    workspace_id: String,
+    verifier: String,
+    ttl_ms: i64,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WaitRevocation {
+    workspace_id: String,
+}
+
+fn parse_verifier(text: &str) -> Result<[u8; 32], Error> {
+    let invalid = || Error::Invalid("invalid wait webhook verifier".into());
+    if text.len() != 64 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err(invalid());
+    }
+    let mut decoded = [0; 32];
+    for (index, byte) in decoded.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&text[index * 2..index * 2 + 2], 16).map_err(|_| invalid())?;
+    }
+    Ok(decoded)
+}
+
+async fn grant_wait(
+    operator: Operator,
+    State(store): State<Store>,
+    Path((run, node)): Path<(i64, String)>,
+    request: Request,
+) -> HttpResult<impl IntoResponse> {
+    let grant: WaitGrant = body(request, "invalid wait webhook grant").await?;
+    let verifier =
+        parse_verifier(&grant.verifier).map_err(|error| ApiError(error).into_response())?;
+    operator
+        .run(store, move |store, _, access| {
+            store.grant_wait_webhook(
+                run,
+                &node,
+                &grant.workspace_id,
+                &verifier,
+                grant.ttl_ms,
+                clock(access)?,
+            )
+        })
+        .await
+        .map(|grant| {
+            (
+                StatusCode::CREATED,
+                [(header::CACHE_CONTROL, "no-store")],
+                Json(grant),
+            )
+        })
+}
+
+async fn revoke_wait(
+    operator: Operator,
+    State(store): State<Store>,
+    Path((run, node)): Path<(i64, String)>,
+    request: Request,
+) -> HttpResult<StatusCode> {
+    let revoke: WaitRevocation = body(request, "invalid wait webhook revocation").await?;
+    operator
+        .run(store, move |store, _, access| {
+            clock(access)?;
+            store.revoke_wait_webhook(run, &node, &revoke.workspace_id)
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn deliver_wait(
+    State(store): State<Store>,
+    Extension(slots): Extension<Arc<Semaphore>>,
+    path: Result<Path<(i64, String)>, PathRejection>,
+    request: Request,
+) -> Result<StatusCode, Rejected> {
+    check_peer(&request)?;
+    if !crate::trusted_origin(request.headers()) {
+        return Err(UNAVAILABLE);
+    }
+    let Path((run, node)) = path.map_err(|_| INVALID)?;
+    if run <= 0 || request.uri().query().is_some() || !valid_id(&node) {
+        return Err(INVALID);
+    }
+    let (_, credential) = request_credential(request.headers())?;
+    let permit = slots
+        .try_acquire_owned()
+        .map_err(|_| Rejected(StatusCode::TOO_MANY_REQUESTS, "webhook_capacity"))?;
+    let (node, credential, permit) = db(store.clone(), move |store| {
+        store.authorize_wait_webhook(run, &node, &credential, now_ms())?;
+        Ok((node, credential, permit))
+    })
+    .await
+    .map_err(wait_rejection)?;
+    let bytes = tokio::time::timeout(BODY_TIMEOUT, read_event(request.into_body()))
+        .await
+        .map_err(|_| Rejected(StatusCode::REQUEST_TIMEOUT, "webhook_body_timeout"))??;
+    db(store, move |store| {
+        let _permit = permit;
+        store.deliver_wait_webhook(run, &node, &credential, &bytes, now_ms())
+    })
+    .await
+    .map_err(wait_rejection)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+fn wait_rejection(ApiError(error): ApiError) -> Rejected {
+    match error {
+        Error::Forbidden | Error::NotFound | Error::Conflict(_) => UNAUTHENTICATED,
+        Error::Invalid(_) => INVALID,
+        _ => STORAGE,
+    }
 }

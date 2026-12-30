@@ -58,7 +58,11 @@ class Phase76ContractTests(unittest.TestCase):
                 path = line + (lines[at + 1] if line.rstrip().endswith(".route(") else "")
                 if "/api/webhooks" in path or "DELIVERY_PREFIX" in path:
                     under.append(source.name)
-        self.assertEqual(under, ["studio_triggers_api.rs", "workflow_webhook_http.rs"])
+        self.assertEqual(under, ["studio_triggers_api.rs", "workflow_webhook_http.rs", "workflow_webhook_http.rs"])
+        self.assertIn('"/api/webhooks/local/v1/waits/{id}/{node_id}"', local)
+        wait = local[local.index("async fn deliver_wait("):local.index("fn wait_rejection(")]
+        self.assertLess(wait.index("check_peer(&request)?;"), wait.index("read_event("))
+        self.assertLess(wait.index("crate::trusted_origin(request.headers())"), wait.index("read_event("))
         api = read("src/studio_triggers_api.rs")
         admitted = api[api.index("async fn admitted("):api.index("fn with_origin(")]
         self.assertIn("Err(_) if caller.foreign => return Err(origin_refused()),", admitted)

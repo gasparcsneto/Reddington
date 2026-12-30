@@ -10,6 +10,7 @@ use crate::sqlite::{SqliteStore, encode, enqueue_run, open_run_count, revision};
 pub use payload::MAX_BODY_BYTES;
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use serde::Serialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq;
 
@@ -85,6 +86,14 @@ impl WebhookCredential {
     /// Consume an issued credential for its one-time provisioning response.
     pub fn into_token(self) -> Box<str> {
         self.token
+    }
+
+    pub(crate) fn matches_verifier(&self, stored: &[u8]) -> bool {
+        bool::from(self.verifier.as_slice().ct_eq(stored))
+    }
+
+    pub(crate) fn parse_event(&self, body: &[u8]) -> Result<Value> {
+        payload::event(body, &self.token).map(Value::Object)
     }
 
     pub fn parse(token: &str) -> Result<Self> {

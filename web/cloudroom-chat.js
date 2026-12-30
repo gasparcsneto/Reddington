@@ -3,6 +3,7 @@ import { chatPersona } from './chat-persona.js'
 import { chatSnippets } from './chat-snippets.js'
 import { dispatchReceipts } from './dispatch-receipts.js'
 import { runAnnotationButton } from './run-annotations.js'
+import { waitWebhookButton } from './wait-webhook.js'
 
 const byId = (id) => document.getElementById(id)
 
@@ -929,6 +930,14 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       article.append(fork)
       if (item.role === 'assistant' && item.run_id != null) {
         article.append(runAnnotationButton(request, item.run_id))
+        if (item === messages.at(-1) && currentSession()?.mode === 'workflow') {
+          const place = openPlace()
+          const workspaceId = new URL(place.workspace, location.origin).searchParams.get('workspace_id') || 'default'
+          article.append(waitWebhookButton({ request, runId: item.run_id, workspaceId, isCurrent: () => {
+            const current = openPlace()
+            return current.thread === place.thread && current.workspace === place.workspace
+          } }))
+        }
         const receipts = dispatchReceipts(request, item.run_id)
         if (receipts) article.append(receipts)
       }

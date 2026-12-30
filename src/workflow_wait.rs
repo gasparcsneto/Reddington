@@ -216,63 +216,74 @@ impl SqliteStore {
         if known.is_none() {
             return Err(Error::NotFound);
         }
-        let waiting: Option<(Option<i64>, String)> = tx
-            .query_row(
-                "SELECT t.wake_ms,parent.output FROM workflow_wait_timers t
-                 JOIN runs r ON r.id=t.run_id AND r.state='running'
-                 JOIN steps s ON s.run_id=t.run_id AND s.node_id=t.node_id
-                             AND s.state='sleeping' AND s.epoch=t.epoch
-                 JOIN steps parent ON parent.run_id=s.run_id AND parent.node_id=s.parent_id
-                                  AND parent.state='succeeded'
-                 WHERE t.run_id=?1 AND t.node_id=?2 AND t.state='pending'",
-                params![run, node],
-                |row| Ok((row.get(0)?, row.get(1)?)),
-            )
-            .optional()?;
-        let Some((wake_ms, input)) = waiting else {
-            return Err(Error::Conflict(
-                "this step is not waiting, or its run is not running".into(),
-            ));
-        };
-        // The wait's own time wins. From that instant on the wait ends by
-        // itself, also when no worker has come round to it yet: a call that
-        // arrives late changes nothing and hands nothing on.
-        if wake_ms.is_some_and(|wake_ms| now >= wake_ms) {
-            return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));
-        }
-        let items = item_wait_input(&tx, run, node)?;
-        let item_mode = items.is_some();
-        let resumed = json!({
-            "by": "call",
-            "at_ms": now,
-            "body": crate::workflow_resilience::redact_output(body.unwrap_or(Value::Null)),
-        });
-        let output = if let Some(items) = items {
-            crate::workflow_items::transform(&items, |value| {
-                let mut item = value.clone();
-                item.insert("resumed".into(), resumed.clone());
-                Ok(item)
-            })?
-        } else {
-            let mut output: Payload = decode(&input)?;
-            output.insert("resumed".into(), resumed);
-            output
-        };
-        tx.execute(
-            "UPDATE workflow_wait_timers SET state='resumed' WHERE run_id=?1 AND node_id=?2",
-            params![run, node],
-        )?;
-        tx.execute(
-            "INSERT INTO events(run_id,node_id,kind,time_ms,wake_ms)
-             VALUES (?1,?2,'step.wait_resumed',?3,?4)",
-            params![run, node, now, wake_ms],
-        )?;
-        if item_mode {
-            finish_step_with_ports(&tx, run, node, &output, Some(&[Port::Main]), now)?;
-        } else {
-            finish_step(&tx, run, node, &output, now)?;
-        }
+        resume_wait_in_transaction(&tx, run, node, body, now)?;
         tx.commit()?;
         self.run(run)
     }
+}
+
+pub(crate) fn resume_wait_in_transaction(
+    tx: &Transaction<'_>,
+    run: i64,
+    node: &str,
+    body: Option<Value>,
+    now: i64,
+) -> Result<()> {
+    let waiting: Option<(Option<i64>, String)> = tx
+        .query_row(
+            "SELECT t.wake_ms,parent.output FROM workflow_wait_timers t
+             JOIN runs r ON r.id=t.run_id AND r.state='running'
+             JOIN steps s ON s.run_id=t.run_id AND s.node_id=t.node_id
+                         AND s.state='sleeping' AND s.epoch=t.epoch
+             JOIN steps parent ON parent.run_id=s.run_id AND parent.node_id=s.parent_id
+                              AND parent.state='succeeded'
+             WHERE t.run_id=?1 AND t.node_id=?2 AND t.state='pending'",
+            params![run, node],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((wake_ms, input)) = waiting else {
+        return Err(Error::Conflict(
+            "this step is not waiting, or its run is not running".into(),
+        ));
+    };
+    // The wait's own time wins. From that instant on the wait ends by
+    // itself, also when no worker has come round to it yet: a call that
+    // arrives late changes nothing and hands nothing on.
+    if wake_ms.is_some_and(|wake_ms| now >= wake_ms) {
+        return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));
+    }
+    let items = item_wait_input(tx, run, node)?;
+    let item_mode = items.is_some();
+    let resumed = json!({
+        "by": "call",
+        "at_ms": now,
+        "body": crate::workflow_resilience::redact_output(body.unwrap_or(Value::Null)),
+    });
+    let output = if let Some(items) = items {
+        crate::workflow_items::transform(&items, |value| {
+            let mut item = value.clone();
+            item.insert("resumed".into(), resumed.clone());
+            Ok(item)
+        })?
+    } else {
+        let mut output: Payload = decode(&input)?;
+        output.insert("resumed".into(), resumed);
+        output
+    };
+    tx.execute(
+        "UPDATE workflow_wait_timers SET state='resumed' WHERE run_id=?1 AND node_id=?2",
+        params![run, node],
+    )?;
+    tx.execute(
+        "INSERT INTO events(run_id,node_id,kind,time_ms,wake_ms)
+         VALUES (?1,?2,'step.wait_resumed',?3,?4)",
+        params![run, node, now, wake_ms],
+    )?;
+    if item_mode {
+        finish_step_with_ports(tx, run, node, &output, Some(&[Port::Main]), now)?;
+    } else {
+        finish_step(tx, run, node, &output, now)?;
+    }
+    Ok(())
 }

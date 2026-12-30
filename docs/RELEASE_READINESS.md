@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## One-time Wait webhooks
+
+The grant endpoint requires an authenticated operator and `REDDINGTON_WORKFLOW_WEBHOOKS=local`. The delivery route requires a loopback peer and local host. Each waiting step can hold one active grant and at most eight grants over its lifetime. The caller sends a Bearer credential only in the Authorization header. Backup copies omit grants. Cancellation, workspace transfer, expiry and consumption invalidate admission. The response is an empty HTTP 204 receipt. Custom status, headers, workflow response modes and remote ingress remain outside this phase. The audited reference also offers a wait until an absolute time, a deadline on signal and form waits, and webhook method and authentication selection. Those settings need independent qualification. [Reference Wait documentation](https://github.com/n8n-io/n8n-docs/blob/10be55e99d76e03522f83ffc954157ffccc6e935/docs/integrations/builtin/core-nodes/n8n-nodes-base.wait.md)
+
 ## Calendar cron fields
 
 Explicit years range from 1970 to 2199. Calendar operators occupy a whole field, and one of the two day fields may use `?`. A bounded schedule has no next run after its final slot, including a slot delayed within its jitter window. The native schedule editor and routines support these forms. Source-specific schedule import remains a separate compatibility surface.

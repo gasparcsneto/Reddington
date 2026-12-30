@@ -399,6 +399,7 @@ impl SqliteStore {
         crate::agent_toolsets::migrate(&tx)?;
         crate::workflow_static_data::migrate(&tx)?;
         workflow_wait::migrate_signal_waits(&tx)?;
+        crate::workflow_wait_webhook::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
