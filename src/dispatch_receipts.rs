@@ -3,6 +3,7 @@
 use crate::model::{Claim, Error, Node, NodeKind, Result, valid_id};
 use crate::sqlite::{SqliteStore, valid_lease};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -31,6 +32,26 @@ pub enum EffectOutcome {
     Acknowledged,
     Indeterminate,
     NotSent,
+}
+
+const PAGE_SIZE: usize = 25;
+
+#[derive(Serialize)]
+pub struct DispatchReceipt {
+    operation_id: String,
+    node_id: String,
+    kind: String,
+    attempt: u32,
+    position: u32,
+    connector: Option<String>,
+    target: Option<String>,
+    state: String,
+}
+
+#[derive(Serialize)]
+pub struct DispatchReceiptPage {
+    receipts: Vec<DispatchReceipt>,
+    next_before: Option<i64>,
 }
 
 pub fn protected(node: &Node) -> bool {
@@ -170,6 +191,75 @@ pub(crate) fn interrupt(
 }
 
 impl SqliteStore {
+    /// Project receipt metadata only for the workflow's current workspace.
+    /// The scope and receipt rows are read from the same SQLite snapshot.
+    pub fn dispatch_receipt_page(
+        &self,
+        run_id: i64,
+        workspace_id: &str,
+        node_id: Option<&str>,
+        before: Option<i64>,
+    ) -> Result<DispatchReceiptPage> {
+        if !valid_id(workspace_id)
+            || node_id.is_some_and(|node| !valid_id(node))
+            || before.is_some_and(|cursor| cursor < 1)
+        {
+            return Err(Error::Invalid("invalid dispatch receipt filter".into()));
+        }
+        let tx = self.connection.unchecked_transaction()?;
+        let (workspace, revision): (String, i64) = tx
+            .query_row(
+                "SELECT COALESCE(w.workspace_id, 'default'), r.revision FROM runs r
+                 JOIN workflows w ON w.id=r.workflow_id WHERE r.id=?1",
+                [run_id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::NotFound)?;
+        if workspace != workspace_id {
+            return Err(Error::NotFound);
+        }
+        let mut rows = {
+            let mut query = tx.prepare(
+                "SELECT rowid,operation_id,node_id,tool,attempt,position,connector_ref,tool_ref,state
+                 FROM workflow_dispatch_receipts
+                 WHERE run_id=?1 AND workspace_id=?2 AND revision=?3
+                   AND (?4 IS NULL OR node_id=?4) AND (?5 IS NULL OR rowid<?5)
+                 ORDER BY rowid DESC LIMIT ?6",
+            )?;
+            let rows = query.query_map(
+                params![run_id, workspace, revision, node_id, before, PAGE_SIZE + 1],
+                |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        DispatchReceipt {
+                            operation_id: row.get(1)?,
+                            node_id: row.get(2)?,
+                            kind: row.get(3)?,
+                            attempt: row.get(4)?,
+                            position: row.get(5)?,
+                            connector: row.get(6)?,
+                            target: row.get(7)?,
+                            state: row.get(8)?,
+                        },
+                    ))
+                },
+            )?;
+            rows.collect::<rusqlite::Result<Vec<_>>>()?
+        };
+        let next_before = if rows.len() > PAGE_SIZE {
+            rows.truncate(PAGE_SIZE);
+            rows.last().map(|(cursor, _)| *cursor)
+        } else {
+            None
+        };
+        tx.commit()?;
+        Ok(DispatchReceiptPage {
+            receipts: rows.into_iter().map(|(_, receipt)| receipt).collect(),
+            next_before,
+        })
+    }
+
     pub fn dispatch_to_reconcile(&self, claim: &Claim, now: i64) -> Result<Option<String>> {
         valid_lease(&self.connection, claim, now)?;
         pending(

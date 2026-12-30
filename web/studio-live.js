@@ -153,6 +153,7 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
     state.workspaceId = id || 'default'
     localStorage.setItem('reddington.workspace', state.workspaceId)
     renderSwitcher()
+    for (const panel of document.querySelectorAll('[data-dispatch-receipts]')) panel.remove()
     await refreshApprovals()
     const current = state.workspaces.find(item => item.id === state.workspaceId)
     await onWorkspaceChange?.(state.workspaceId, current)

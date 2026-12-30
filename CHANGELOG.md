@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Inspect effect receipts from Canvas and Chat (Phase 203)
+
+- Instance owners can inspect the HTTP and MCP operation receipts in the existing Canvas replay panel or in a workflow Chat response. The view loads metadata on demand and stays in the selected workspace.
+
 ### Durable receipts for mutating HTTP requests (Phase 202)
 
 - HTTP nodes record each POST, PUT, PATCH and DELETE dispatch under the worker lease. This also covers each page of a paginated POST. An unconfirmed result stops the workflow for reconciliation. GET keeps its existing retry behavior.

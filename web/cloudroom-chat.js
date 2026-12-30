@@ -1,6 +1,7 @@
 import { keptTexts } from './chat-kept.js'
 import { chatPersona } from './chat-persona.js'
 import { chatSnippets } from './chat-snippets.js'
+import { dispatchReceipts } from './dispatch-receipts.js'
 import { runAnnotationButton } from './run-annotations.js'
 
 const byId = (id) => document.getElementById(id)
@@ -928,6 +929,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       article.append(fork)
       if (item.role === 'assistant' && item.run_id != null) {
         article.append(runAnnotationButton(request, item.run_id))
+        const receipts = dispatchReceipts(request, item.run_id)
+        if (receipts) article.append(receipts)
       }
       if (canUndo && item.role === 'user') takeBackButtons(item, item === last, article)
       host.append(article)

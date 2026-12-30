@@ -1497,6 +1497,15 @@ fn app(
             }),
         )
         .route(
+            "/dispatch-receipts.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/dispatch-receipts.js"),
+                )
+            }),
+        )
+        .route(
             "/output-schema.js",
             get(|| async {
                 (
