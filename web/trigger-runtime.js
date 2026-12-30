@@ -1,4 +1,5 @@
 import { runAnnotationButton, savedTimeCaption } from './run-annotations.js'
+import { historyOperations } from './run-history-ops.js'
 
 const byId = (id) => document.getElementById(id)
 
@@ -97,6 +98,7 @@ export function triggerRuntime({
   watchRun,
   openReplay,
   openWorkflow,
+  getRole,
   draw,
   onCompareToggle,
 }) {
@@ -109,9 +111,10 @@ export function triggerRuntime({
     triggers: [], history: [], filter: 'all', selected: null, inspected: null, listening: null,
     // The other filters of the run history, and whether older runs than those shown may exist.
     status: 'all', from: '', to: '', vote: 'all', tag: '', thisWorkflow: false, older: false,
-    metadataKey: '', metadataValue: '',
+    metadataKey: '', metadataValue: '', presetWorkflow: null, fromMs: null, toMs: null,
   }
   let historyVersion = 0
+  let historyScope = null
 
   // A time typed on this computer's clock, as the instant the server compares with.
   function instant(value) {
@@ -120,8 +123,8 @@ export function triggerRuntime({
   }
 
   // The list of runs that the filters ask for; `before` is the last run of the page already shown.
-  function historyPath(before) {
-    const query = new URLSearchParams({ limit: String(PAGE) })
+  function historyFilters() {
+    const query = new URLSearchParams()
     if (state.filter !== 'all') query.set('trigger_type', state.filter)
     if (state.status !== 'all') query.set('status', state.status)
     if (state.vote !== 'all') query.set('vote', state.vote)
@@ -132,15 +135,63 @@ export function triggerRuntime({
       query.set('metadata_key', metadataKey)
       if (metadataValue) query.set('metadata_value', metadataValue)
     }
-    const from = instant(state.from)
-    const to = instant(state.to)
+    const from = state.fromMs ?? instant(state.from)
+    const to = state.toMs ?? instant(state.to)
     if (from !== null) query.set('started_after', String(from))
     if (to !== null) query.set('started_before', String(to))
-    const workflow = state.thisWorkflow ? getDoc?.()?.id : null
+    const workflow = state.thisWorkflow ? state.presetWorkflow ?? getDoc?.()?.id : null
     if (workflow) query.set('workflow_id', workflow)
+    return query
+  }
+
+  function historyPath(before) {
+    const query = historyFilters()
+    query.set('limit', String(PAGE))
     if (before) query.set('before', String(before))
     return scoped(`/api/runs/history?${query}`)
   }
+
+  function localInstant(ms) {
+    if (ms == null) return ''
+    const date = new Date(ms)
+    return new Date(ms - date.getTimezoneOffset() * 60_000).toISOString().slice(0, -1)
+  }
+
+  function displayHistoryFilters(filters) {
+    Object.assign(state, {
+      filter: filters.trigger_type || 'all',
+      status: filters.status || 'all',
+      vote: filters.vote || 'all',
+      tag: filters.tag || '',
+      from: localInstant(filters.started_after),
+      to: localInstant(filters.started_before),
+      fromMs: filters.started_after ?? null,
+      toMs: filters.started_before ?? null,
+      metadataKey: filters.metadata_key || '',
+      metadataValue: filters.metadata_value || '',
+      thisWorkflow: Boolean(filters.workflow_id),
+      presetWorkflow: filters.workflow_id || null,
+    })
+    byId('history-this-workflow').checked = state.thisWorkflow
+    for (const [id, key] of Object.entries(historyFields)) byId(id).value = state[key]
+    for (const button of document.querySelectorAll('[data-history-filter]')) {
+      button.setAttribute('aria-pressed', String(button.dataset.historyFilter === state.filter))
+    }
+  }
+
+  async function applyHistoryFilters(filters) {
+    displayHistoryFilters(filters)
+    await refresh()
+  }
+
+  const historyFields = { 'history-status': 'status', 'history-from': 'from', 'history-to': 'to',
+    'history-vote': 'vote', 'history-tag': 'tag',
+    'history-metadata-key': 'metadataKey', 'history-metadata-value': 'metadataValue' }
+
+  const historyOps = historyOperations({
+    request, scoped, getRole, getFilters: () => historyFilters().toString(),
+    applyFilters: applyHistoryFilters, refreshHistory: refresh, message,
+  })
 
   function registrationFor(node) {
     const doc = getDoc?.()
@@ -200,6 +251,10 @@ export function triggerRuntime({
 
   async function refresh() {
     const version = ++historyVersion
+    const where = scoped('/')
+    const switched = historyScope !== null && historyScope !== where
+    historyScope = where
+    if (switched) displayHistoryFilters({})
     const [triggers, history] = await Promise.all([
       request(scoped('/api/triggers'), undefined, 'GET'),
       request(historyPath(), undefined, 'GET'),
@@ -211,6 +266,7 @@ export function triggerRuntime({
     renderPanel()
     // Redrawing fills the trigger section for the selected node, and hides it for any other kind.
     draw?.()
+    if (switched && !byId('triggers-history-panel').hidden) await historyOps.refresh()
     return state
   }
 
@@ -460,10 +516,13 @@ export function triggerRuntime({
           () => runUi(() => refresh()))
         const saved = savedTimeCaption(item.annotation)
         if (saved) meta.textContent = `${meta.textContent} · ${saved}`
-        row.append(pick, title, meta, cost, replay, annotate)
+        row.append(pick, title, meta, cost, replay, annotate, ...historyOps.pick(item))
         historyList.append(row)
       }
     }
+    const fixed = byId('history-workflow-scope')
+    fixed.hidden = !state.presetWorkflow
+    fixed.textContent = state.presetWorkflow ? `Workflow: ${state.presetWorkflow}` : ''
     const older = byId('history-older')
     if (older) older.hidden = !state.older
     const again = byId('replay-failed-runs')
@@ -515,7 +574,7 @@ export function triggerRuntime({
   async function open() {
     const panel = byId('triggers-history-panel')
     if (panel) panel.hidden = false
-    await refresh()
+    await Promise.all([refresh(), historyOps.refresh()])
   }
 
   function close() {
@@ -577,22 +636,22 @@ export function triggerRuntime({
         await runUi(() => refresh())
       })
     }
-    const fields = { 'history-status': 'status', 'history-from': 'from', 'history-to': 'to',
-      'history-vote': 'vote', 'history-tag': 'tag',
-      'history-metadata-key': 'metadataKey', 'history-metadata-value': 'metadataValue' }
-    for (const [id, key] of Object.entries(fields)) {
+    for (const [id, key] of Object.entries(historyFields)) {
       byId(id)?.addEventListener('change', event => {
         state[key] = event.target.value
+        if (key === 'from') state.fromMs = null
+        if (key === 'to') state.toMs = null
         runUi(() => refresh())
       })
     }
     byId('history-this-workflow')?.addEventListener('change', event => {
       state.thisWorkflow = event.target.checked
+      state.presetWorkflow = null
       runUi(() => refresh())
     })
     byId('history-clear')?.addEventListener('click', () => {
       Object.assign(state, { status: 'all', from: '', to: '', vote: 'all', tag: '',
-        metadataKey: '', metadataValue: '', thisWorkflow: false })
+        metadataKey: '', metadataValue: '', thisWorkflow: false, presetWorkflow: null, fromMs: null, toMs: null })
       byId('history-status').value = 'all'
       byId('history-from').value = ''
       byId('history-to').value = ''

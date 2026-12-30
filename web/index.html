@@ -59,7 +59,7 @@
         <button id="variables-open" type="button">Variables</button>
         <button id="prompt-library-open" type="button">Prompts &amp; Evals</button>
         <button id="eval-suites-open" type="button">Evals</button>
-        <button id="triggers-history-open" type="button">Triggers</button>
+        <button id="triggers-history-open" type="button">Triggers &amp; Run History</button>
         <button id="dlq-open" type="button" aria-haspopup="dialog" aria-controls="dlq-drawer">
           DLQ
           <span id="dlq-badge" class="approvals-badge" hidden>0</span>
@@ -499,11 +499,33 @@
       <label>Metadata value <input id="history-metadata-value" maxlength="240"></label>
       <label class="checkbox-row"><input id="history-this-workflow" type="checkbox"> This workflow only</label>
       <button id="history-clear" type="button">Clear</button>
+      <span id="history-workflow-scope" hidden></span>
     </div>
     <div class="chat-actions">
       <button id="compare-runs" type="button" disabled>Compare Runs</button>
       <button id="replay-failed-runs" type="button" disabled>Replay failed runs shown</button>
     </div>
+    <details id="history-operations" hidden>
+      <summary>Saved filters and history actions</summary>
+      <form id="history-preset-form">
+        <label>Saved filters <select id="history-preset"><option value="">New filter</option></select></label>
+        <label>Filter name <input id="history-preset-name" maxlength="64" required></label>
+        <button id="history-preset-apply" type="button" disabled>Apply saved filter</button>
+        <button type="submit">Save current filters</button>
+        <button id="history-preset-remove" type="button" disabled>Remove saved filter</button>
+      </form>
+      <div id="history-owner-operations" hidden>
+        <div class="chat-actions">
+          <button id="history-delete-selected" type="button" disabled>Review selected runs for removal</button>
+          <button id="history-delete-matching" type="button">Review all matching runs for removal</button>
+          <button id="history-replay-matching" type="button">Review replay of matching failures</button>
+        </div>
+        <label>Recent history actions <select id="history-action-list"><option value="">Choose an action</option></select></label>
+        <p id="history-action-progress" role="status"></p>
+        <ul id="history-action-issues" aria-label="Runs refused"></ul>
+        <button id="history-action-advance" type="button" hidden>Confirm action</button>
+      </div>
+    </details>
     <div id="triggers-history-list" class="triggers-history-list" aria-label="Recent workflow runs"></div>
     <div class="chat-actions">
       <button id="history-older" type="button" hidden>Load older runs</button>

@@ -403,6 +403,7 @@ impl SqliteStore {
         crate::workflow_drafts::migrate(&tx)?;
         crate::studio_triggers::migrate_publication_pins(&tx)?;
         crate::workflow_partial_run::migrate(&tx)?;
+        crate::run_history_ops::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -982,36 +983,33 @@ impl SqliteStore {
         self.replay_run(id, now, Some(fixture))
     }
 
-    fn replay_run(&mut self, id: i64, now: i64, fixture: Option<&str>) -> Result<Admission> {
-        crate::workflow_checkpoint_resume::require_not_continuation(&self.connection, id)?;
-        let (workflow_id, revision, state, _, _, input, _) = run_row(&self.connection, id)?;
+    pub(crate) fn read_replay_request(connection: &Connection, id: i64) -> Result<StartRun> {
+        crate::workflow_checkpoint_resume::require_not_continuation(connection, id)?;
+        let (workflow_id, revision, state, _, _, input, _) = run_row(connection, id)?;
         if crate::workflow_human_input::run_is_open(&state) {
             return Err(Error::Conflict(
                 "finish or cancel the source run before replay".into(),
             ));
         }
         crate::run_expiry::require_content(
-            &self.connection,
+            connection,
             id,
             "it cannot be replayed; start a new run",
         )?;
-        // A replay runs what the source run ran: one that stopped after a
-        // node stops after it again.
-        let stop_after = crate::workflow_stop_after::target(&self.connection, id)?;
-        self.submit_run(
-            StartRun {
-                stop_after,
-                workflow_id,
-                revision: Some(revision),
-                input: decode(&input)?,
-                idempotency_key: None,
-            },
-            now,
-            Some(id),
-            fixture,
-            None,
-            None,
-        )
+        // A replay runs what the source run ran, including a partial stop.
+        let stop_after = crate::workflow_stop_after::target(connection, id)?;
+        Ok(StartRun {
+            stop_after,
+            workflow_id,
+            revision: Some(revision),
+            input: decode(&input)?,
+            idempotency_key: None,
+        })
+    }
+
+    fn replay_run(&mut self, id: i64, now: i64, fixture: Option<&str>) -> Result<Admission> {
+        let request = Self::read_replay_request(&self.connection, id)?;
+        self.submit_run(request, now, Some(id), fixture, None, None)
     }
 
     /// Admits a run whose idempotency key belongs to `domain` and to no

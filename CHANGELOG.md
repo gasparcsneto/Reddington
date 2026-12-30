@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 240 — Saved execution filters and history operations
+
+The Studio can save private history filters and prepare owner-approved removal or replay over an exact set of runs. Each confirmed batch records progress in SQLite so an interrupted request can resume without repeating an admission.
+
 ## Phase 239 — Absolute and bounded waits
 
 Wait nodes can use a UTC instant or limit how long an editor or local webhook signal is accepted. Timeout and callback admission share the existing durable timer, and the result records what resumed the run.

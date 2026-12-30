@@ -654,6 +654,7 @@ triggerNode = triggerRuntime({
   request,
   scoped,
   message,
+  getRole: () => session?.principal?.role ?? 'operator',
   getDoc: () => state.doc,
   getRevision: () => state.revision,
   saveWorkflow: async () => {

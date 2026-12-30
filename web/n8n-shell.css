@@ -763,6 +763,8 @@ button.expression-pill { cursor: grab; }
 
 #status[data-error="true"] { color: #b91c1c; }
 
+#triggers-history-panel { z-index: 47; }
+
 .n8n-hidden-compat {
   position: absolute !important;
   width: 1px !important;

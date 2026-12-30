@@ -55,9 +55,11 @@ class Phase100ContractTests(unittest.TestCase):
 
     def test_what_needs_the_content_is_refused(self):
         store = read("src/sqlite.rs")
-        replay = store[store.index("fn replay_run("):store.index("pub(crate) fn check_admission(")]
+        replay = store[store.index("pub(crate) fn read_replay_request("):store.index("fn replay_run(")]
         self.assertIn("crate::run_expiry::require_content(", replay)
-        submit = store[store.index("fn submit_run("):store.index("fn replay_run(")]
+        self.assertIn("Self::read_replay_request(&self.connection, id)?", store)
+        self.assertIn("SqliteStore::read_replay_request(tx, run)", read("src/run_history_ops.rs"))
+        submit = store[store.index("fn submit_run("):store.index("pub(crate) fn read_replay_request(")]
         self.assertLess(submit.index("crate::run_expiry::require_content("), submit.index("if previous_input != input"))
         self.assertIn("let expired_ms = crate::run_expiry::expired_ms(&tx, id)?;", store)
         model = read("src/model.rs")
