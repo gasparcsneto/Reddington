@@ -14,9 +14,13 @@ from studio_phase183_thread_title_smoke import thread
 
 
 def check_reporting(base):
-    flow = chain("p234-report", [{"id": "result", "kind": "set", "fields": {"ticket_id": "AUTO-42", "count": 3}}], schema=32)
+    encoded = json.dumps({"password": "fixture"})
+    flow = chain("p234-report", [{"id": "result", "kind": "set", "fields": {
+        "ticket_id": "AUTO-42", "count": 3, "payload_note": encoded,
+    }}], schema=32)
     flow["run_reporting"] = {"manual_baseline_ms": 20_000, "metadata_paths": {
-        "ticket": ["result", "ticket_id"], "count": ["result", "count"], "skip": ["result", "missing"],
+        "ticket": ["result", "ticket_id"], "count": ["result", "count"],
+        "skip": ["result", "missing"], "payload": ["result", "payload_note"],
     }}
     old = call(base, "/api/workflows", method="POST", status=201, payload={"workflow": flow})["revision"]
     flow["run_reporting"]["manual_baseline_ms"] = 40_000
@@ -76,6 +80,8 @@ def main():
             assert first in ids(base, "metadata_key=ticket")
             assert call(base, "/api/runs/history?metadata_key=desk")[0]["annotation"] == annotation_first
             edit(base, first, {"metadata": {"password": "sample"}, "tags": ["changed"]}, status=400)
+            edit(base, first, {"metadata": {"payload": json.dumps({"password": "fixture"})},
+                               "tags": ["changed"]}, status=400)
             edit(base, first, {"manual_baseline_ms": -1}, status=400)
             call(base, "/api/runs/history?metadata_value=A-17", status=400)
             assert call(base, annotation(first)) == annotation_first

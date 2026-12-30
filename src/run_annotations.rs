@@ -234,8 +234,10 @@ pub(crate) fn clean_metadata_value(raw: &str) -> Result<String> {
         || value.len() > MAX_FIELD_BYTES
         || value.chars().any(char::is_control)
         || looks_like_secret_value(value)
+        || (matches!(value.as_bytes().first(), Some(b'{' | b'['))
+            && serde_json::from_str::<serde_json::Value>(value).is_ok())
     {
-        return Err(Error::Invalid("metadata values require 1 to 240 bytes of text without control characters or secret material".into()));
+        return Err(Error::Invalid("metadata values require 1 to 240 bytes of scalar text without control characters or secret material".into()));
     }
     Ok(value.to_owned())
 }
@@ -476,6 +478,12 @@ mod tests {
         assert!(clean_metadata_key("password").is_err());
         assert!(clean_metadata_key("space key").is_err());
         assert_eq!(clean_metadata_value(" Reviewed ").unwrap(), "Reviewed");
+        assert_eq!(
+            clean_metadata_value("[closed] ticket").unwrap(),
+            "[closed] ticket"
+        );
+        assert!(clean_metadata_value(r#"{"password":"fixture"}"#).is_err());
+        assert!(clean_metadata_value(r#" ["fixture"] "#).is_err());
         assert!(clean_metadata_value(&"é".repeat(121)).is_err());
         assert_eq!(
             RunTimeSaved::for_run(1_000, "succeeded", 1_100, Some(1_350)).saved_ms,
