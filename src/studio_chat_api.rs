@@ -15,6 +15,7 @@ use reddington::model::{Error, StartRun};
 use reddington::model_providers::{
     Locality, ModelProvider, ProviderKind, contains_secret_material,
 };
+use reddington::model_turns::PROVIDER as DEFAULT_PROVIDER;
 use reddington::ports::ExecutionQueue;
 use reddington::studio_chat::{
     ChatForkRequest, ChatMessage, ChatMessageDraft, ChatMessageInsert, ChatSession,
@@ -28,8 +29,6 @@ use std::convert::Infallible;
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// The provider of a thread that names none.
-const DEFAULT_PROVIDER: &str = "llama-local";
 /// What a model may write when asked for a name: a few words, and some room
 /// for one that thinks first.
 const TITLE_MAX_TOKENS: u32 = 256;
@@ -649,7 +648,8 @@ async fn execute_workflow_turn(
         if matches!(
             view.state.as_str(),
             "succeeded" | "dead_letter" | "cancelled" | "failed"
-        ) || Instant::now() >= deadline
+        ) || view.awaiting_signal()
+            || Instant::now() >= deadline
         {
             let reply = {
                 let view = view.clone();
@@ -956,11 +956,18 @@ async fn stream_workflow_turn(
             }
             _ = tokio::time::sleep(Duration::from_millis(40)) => false,
         };
+        let mut view = db(store.clone(), move |store| store.run(run_id)).await?;
+        if !stop && view.awaiting_signal() {
+            break view;
+        }
         if stop || (!cancelled && Instant::now() >= deadline) {
             cancelled = true;
-            let _ = db(store.clone(), move |store| store.cancel(run_id, now_ms())).await;
+            if let Ok(stopped) =
+                db(store.clone(), move |store| store.cancel(run_id, now_ms())).await
+            {
+                view = stopped;
+            }
         }
-        let view = db(store.clone(), move |store| store.run(run_id)).await?;
         if matches!(
             view.state.as_str(),
             "succeeded" | "dead_letter" | "cancelled" | "failed"

@@ -44,7 +44,7 @@ class Phase175Contract(unittest.TestCase):
         call = wait[wait.index("pub fn resume_wait("):]
         # The time takes the wait from `wake_ms` on; the call is taken only before it.
         self.assertIn("t.wake_ms<=?1", due)
-        refusal = "if now >= wake_ms {\n            return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));\n        }"
+        refusal = "if wake_ms.is_some_and(|wake_ms| now >= wake_ms) {\n            return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));\n        }"
         self.assertIn(refusal, call)
         # Refused before anything is written: the body is not built, no row is changed.
         for later in ('"resumed".into(),', "SET state='resumed'", "INSERT INTO events", "finish_step(&tx, run, node, &output, now)?;"):
@@ -112,13 +112,14 @@ class Phase175Contract(unittest.TestCase):
         self.assertFalse(guide.rstrip().rsplit("\n## ", 1)[-1].startswith("Phase 175"))
         limits = read("docs/RELEASE_READINESS.md")
         section = limits[limits.index("(Phase 175)"):limits.index("(Phase 174)")]
-        for said in ("There is no address with a\n  token of its own", "A wait always has an end", "No n8n\n  was run", "no browser test of it runs in CI"):
+        for said in ("There is no address with a\n  token of its own", "A timed wait has an end", "No n8n\n  was run", "The Phase 175 CI smoke exercises the API"):
             self.assertIn(said, section)
         matrix = read("docs/PARITY_MATRIX.md")
         row = next(line for line in matrix.splitlines() if line.startswith("| Merge (append, combine, SQL) and Wait"))
         self.assertIn("| Partial |", row)
         self.assertIn("Phase 175", row)
-        self.assertIn("no resume address with a token of its own", row)
+        self.assertIn("A resume address with its own token and the source response settings remain open", row)
+        self.assertIn("Phase 226 adds a durable wait without a node deadline", row)
         self.assertNotIn("no webhook resume", row)
 
 

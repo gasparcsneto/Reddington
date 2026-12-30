@@ -1225,6 +1225,12 @@ impl SqliteStore {
     }
 
     pub fn chat_reply_from_run(&self, view: &RunView) -> String {
+        if view.awaiting_signal() {
+            return format!(
+                "Workflow run {} is waiting for an editor to resume it.",
+                view.id
+            );
+        }
         if view.state != "succeeded" {
             return format!("Workflow run {} {}.", view.id, view.state);
         }

@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Keep a workflow waiting until an editor resumes it (Phase 226)
+
+- The Wait editor can save a wait without a deadline. Its state survives a restart, and the existing editor-only resume route settles it once. Workflow Chat returns the linked run when it is waiting for an editor, including on the streaming path.
+
 ### Merge two lists within each workflow item (Phase 225)
 
 - The Merge Lists transform can read both lists from the current item and preserve its origin link. Matching uses exact composite keys and keeps the order of both inputs. Result limits are checked as rows are added.

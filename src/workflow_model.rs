@@ -613,6 +613,7 @@ mod tests {
             mcp: None,
             predicate: None,
             wait_ms: None,
+            wait_for_signal: false,
             inputs: None,
             item_merge_by_index: false,
             join_first_produced: false,
@@ -621,7 +622,7 @@ mod tests {
             item_path: None,
             batch_size: None,
             model: Some(ModelBinding {
-                provider_id: "ollama".into(),
+                provider_id: "fixture-provider".into(),
                 model_id: None,
                 skill_id: None,
                 prompt: Some("Summarize.".into()),
@@ -722,12 +723,12 @@ mod tests {
 
     fn local_provider() -> ModelProvider {
         ModelProvider {
-            id: "ollama".into(),
-            name: "Ollama".into(),
+            id: "fixture-provider".into(),
+            name: "fixture-provider".into(),
             kind: ProviderKind::OpenaiCompatible,
             classification: Classification::Abliterated,
             locality: Locality::Local,
-            model_id: "llama3.2".into(),
+            model_id: "fixture-local-instruct".into(),
             base_url: Some("http://127.0.0.1:11434/v1".into()),
             context_window: Some(8192),
             api_key_env: None,
@@ -747,12 +748,12 @@ mod tests {
     #[test]
     fn chat_url_normalizes_openai_compatible_bases() {
         let provider = ModelProvider {
-            id: "ollama".into(),
-            name: "Ollama".into(),
+            id: "fixture-provider".into(),
+            name: "fixture-provider".into(),
             kind: ProviderKind::OpenaiCompatible,
             classification: Classification::Abliterated,
             locality: Locality::Local,
-            model_id: "llama3.2".into(),
+            model_id: "fixture-local-instruct".into(),
             base_url: Some("http://127.0.0.1:11434/v1".into()),
             context_window: Some(8192),
             api_key_env: None,
