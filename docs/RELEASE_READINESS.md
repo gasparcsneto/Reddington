@@ -382,6 +382,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The combined workflow test resumes a two-item batch, applies the resume body to the expression of each item, and checks its result and lineage at the next node.
 - The Studio expression catalog includes 38 helpers. Arbitrary JavaScript, Luxon, JMESPath and drag from the separate data views remain open in N05.
 
+### Limits of per-node version pins (Phase 229)
+
+- Schema 32 accepts an optional `node_version`. An unsupported version or a version that conflicts with the node settings is rejected before saving. Unversioned revisions retain the behavior implied by their original fields.
+- Wait is the first node with two supported versions. Version 1 still allows an authorized editor to end a timed wait early. Version 2 additionally allows a wait without a deadline. The run's existing deadline and authorization rules still apply.
+- A change creates a new workflow revision. Restart and replay use the saved version, without updating old revisions. Source type-version mappings during import and version-specific migrations for other node types remain open.
+
 On the same Codex Cloud instance, a pure debug-build benchmark with Rust 1.92.0 joined 1,200 rows on each side with 150 exact matches. Each run used three warm-ups and 21 timed calls. The baseline is the Phase 224 tree and the candidate is the Phase 225 tree. The serialized outputs matched byte for byte. The process CPU totals include the warm-ups.
 
 | Metric | Phase 224 | Phase 225 |

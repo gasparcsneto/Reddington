@@ -1570,6 +1570,7 @@ function renderInspector() {
   byId('wait-control').hidden = selected?.kind !== 'wait'
   byId('wait-mode').value = selected?.wait_for_signal ? 'signal' : 'duration'
   byId('wait-duration').value = selected?.wait_ms ?? 1000
+  showNodeVersion(selected)
   showWaitDuration()
   byId('batch-fields').hidden = selected?.kind !== 'batch'
   byId('batch-path').value = selected?.item_path ? JSON.stringify(selected.item_path) : ''
@@ -2185,6 +2186,7 @@ function storePredicate() {
 function storeInspector() {
   storeFields()
   storePredicate()
+  storeNodeVersion()
   storeWait()
   storeJoinNames()
   storeBatch()
@@ -3325,6 +3327,36 @@ function storeJoinNames() {
   markDirty()
 }
 
+function showNodeVersion(node) {
+  const control = byId('node-version')
+  const wait = node?.kind === 'wait'
+  const versionTwo = control.querySelector('option[value="2"]')
+  byId('node-version-control').hidden = !node
+  control.options[0].textContent = `From saved settings (version ${wait && node.wait_for_signal ? 2 : 1})`
+  control.value = node?.node_version ?? ''
+  versionTwo.disabled = !wait
+  versionTwo.hidden = !wait
+  byId('wait-mode').querySelector('option[value="signal"]').disabled = wait && node.node_version === 1
+}
+
+function storeNodeVersion() {
+  const node = selectedNode()
+  if (!node) return
+  const selected = byId('node-version').value
+  const version = selected ? Number(selected) : undefined
+  if (version === node.node_version) return
+  if (version === 1 && node.kind === 'wait' && byId('wait-mode').value === 'signal') {
+    showNodeVersion(node)
+    throw new Error('Choose a timed wait before pinning Version 1.')
+  }
+  if (version) {
+    node.node_version = version
+    bumpSchema(32)
+  } else delete node.node_version
+  showNodeVersion(node)
+  markDirty()
+}
+
 function showWaitDuration() {
   const untilResumed = byId('wait-mode').value === 'signal'
   byId('wait-duration-control').hidden = untilResumed
@@ -3339,6 +3371,7 @@ function storeWait() {
       node.wait_for_signal = true
       delete node.wait_ms
       bumpSchema(32)
+      showNodeVersion(node)
       markDirty()
     }
     return
@@ -3351,6 +3384,7 @@ function storeWait() {
   if (node.wait_ms !== duration || node.wait_for_signal) {
     node.wait_ms = duration
     delete node.wait_for_signal
+    showNodeVersion(node)
     markDirty()
   }
 }
@@ -3792,6 +3826,7 @@ byId('workflow-name').oninput = markDirty
 byId('fields').onchange = action(() => storeFields())
 byId('condition-path').onchange = action(storePredicate)
 byId('condition-literal').onchange = action(storePredicate)
+byId('node-version').onchange = action(storeNodeVersion)
 byId('wait-duration').onchange = action(storeWait)
 byId('wait-mode').onchange = action(() => {
   showWaitDuration()
