@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Retain Execute Once on compatible Switch imports (Phase 220)
+
+- A compatible first-match Switch import retains Execute Once in the saved Plan. The converter keeps emitting review notes for routing options whose behavior cannot be preserved.
+
 ### Bound mutating HTTP batches by item (Phase 219)
 
 - An explicitly configured HTTP item batch sends requests in input order under one timeout budget. Each request goes through authorization, workspace and lease checks and has its own receipt position. A failure after an admitted effect stops for reconciliation before another attempt.

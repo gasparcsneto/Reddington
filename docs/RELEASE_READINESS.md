@@ -365,6 +365,10 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - GET dispatches sequentially under one timeout budget for the node's attempt, with a lease check before each request and the existing cancellation of the worker future. The worker measures each encoded result with its lineage and stops before the next request if the aggregate exceeds 64 KiB. Successful results are committed as a batch. A retry may repeat reads already made by the failed attempt, according to the saved retry policy.
 - GET bodies, pagination and saved response files still use the legacy contract. Phase 214 supports a mutating HTTP request on the first item.
 
+### Limits of item settings on imported Switch nodes (Phase 220)
+
+- Import carries Execute Once for strict, case-sensitive first-match switches with compatible fallback mapping and an otherwise compatible item graph. Ambiguous fallback, multiple matches or imported Always Output Data require manual review. The Plan remains static until it is explicitly published as executable.
+
 ### Limits of mutating HTTP item batches (Phase 219)
 
 - The explicit ceiling is 2 to 16 requests. The full input count is checked before a request is sent. The node uses one approved run scope and checks the workspace and worker lease for each dispatch. Execute Once continues to use one item.
@@ -379,7 +383,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 ### Limits of named item Switch routes (Phase 217)
 
 - Switch takes one branch per item. The run's item outputs carry the branch and its input links. Legacy Switch execution keeps its existing payload and trace.
-- Item settings for a converted Switch remain subject to import review. The imported Plan stays static until explicit publication.
+- Phase 220 adapts a subset of imported Switch settings. The imported Plan stays static until explicit publication.
 
 ### Recovery qualification for a mutating HTTP item (Phase 216)
 
