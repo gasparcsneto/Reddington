@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Bound mapped expression operands (Phase 224)
+
+- Replace, Split and Join can read exact string arguments from mapped input fields. Numeric, text and conditional arguments reject sensitive field names before accessing them. Signed integer division refuses zero and overflow before considering a fractional result.
+
 ### Preserve mutating item batch receipts across recovery (Phase 223)
 
 - Replay of an interrupted HTTP item batch requires reconciliation when the source has a confirmed or indeterminate effect. A batch with only proven unsent operations can replay. The recovery check restarts a worker while a local peer holds its second request.

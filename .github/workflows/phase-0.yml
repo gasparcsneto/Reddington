@@ -419,6 +419,7 @@ jobs:
           python3 tests/studio_phase218_disabled_items_smoke.py --browser
           python3 tests/studio_phase219_mutating_items_smoke.py --browser
           python3 tests/studio_phase222_switch_output_policy_smoke.py --browser
+          python3 tests/studio_phase224_expression_operands_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
           python3 tests/studio_phase199_workflow_favorites_smoke.py --browser
