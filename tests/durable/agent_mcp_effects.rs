@@ -1,15 +1,15 @@
 use super::{
     Database, Error, ExecutionQueue, Publication, StartRun, Workflow, WorkflowStore, json,
 };
-use reddington::mcp_effect_receipts::McpEffectAdmission::{Dispatch, Reconcile};
-use reddington::mcp_effect_receipts::{McpEffectOrigin, target_ref};
+use reddington::dispatch_receipts::EffectAdmission::{Dispatch, Reconcile};
+use reddington::dispatch_receipts::{EffectOrigin, target_ref};
 use reddington::model::Claim;
 use reddington::model::Payload;
 use reddington::model_providers::{Classification, Locality, ProviderDraft, ProviderKind};
 use reddington::sqlite::SqliteStore;
 
-fn origin(workspace: &str, position: u32) -> McpEffectOrigin<'_> {
-    McpEffectOrigin::Agent {
+fn origin(workspace: &str, position: u32) -> EffectOrigin<'_> {
+    EffectOrigin::Agent {
         workspace,
         agent: "pilot",
         position,
@@ -87,19 +87,19 @@ fn agent_mcp_effect_has_one_dispatch_and_survives_restart_and_lease_replacement(
     let mut worker = database.open();
     let original = lease(&mut worker);
     assert!(matches!(
-        worker.begin_mcp_effect(&original, origin("another", 1), 13),
+        worker.begin_dispatch(&original, origin("another", 1), 13),
         Err(Error::Forbidden)
     ));
     let mut second = database.open();
     let (first, other) = std::thread::scope(|scope| {
         let a = scope.spawn(|| {
             worker
-                .begin_mcp_effect(&original, origin("default", 1), 13)
+                .begin_dispatch(&original, origin("default", 1), 13)
                 .unwrap()
         });
         let b = scope.spawn(|| {
             second
-                .begin_mcp_effect(&original, origin("default", 1), 13)
+                .begin_dispatch(&original, origin("default", 1), 13)
                 .unwrap()
         });
         (a.join().unwrap(), b.join().unwrap())
@@ -117,12 +117,12 @@ fn agent_mcp_effect_has_one_dispatch_and_survives_restart_and_lease_replacement(
     assert_eq!(replacement.run_id, original.run_id);
     assert!(replacement.epoch > original.epoch);
     assert!(matches!(
-        resumed.begin_mcp_effect(&original, origin("default", 2), now),
+        resumed.begin_dispatch(&original, origin("default", 2), now),
         Err(Error::StaleLease)
     ));
     assert_eq!(
         resumed
-            .begin_mcp_effect(&replacement, origin("default", 2), now)
+            .begin_dispatch(&replacement, origin("default", 2), now)
             .unwrap(),
         Reconcile(effect.clone())
     );
@@ -165,12 +165,12 @@ fn agent_mcp_effect_has_one_dispatch_and_survives_restart_and_lease_replacement(
         .unwrap();
     assert_eq!(
         resumed
-            .begin_mcp_effect(&replacement, origin("default", 3), now)
+            .begin_dispatch(&replacement, origin("default", 3), now)
             .unwrap(),
         Reconcile(effect.clone())
     );
     assert_eq!(
-        resumed.mcp_effect_to_reconcile(&replacement, now).unwrap(),
+        resumed.dispatch_to_reconcile(&replacement, now).unwrap(),
         Some(effect.clone())
     );
     // Storage refuses an apparent success even if a caller skips the worker preflight.
@@ -184,14 +184,14 @@ fn agent_mcp_effect_blocks_followup_on_an_indeterminate_result_in_the_same_attem
     let mut store = database.open();
     let claim = lease(&mut store);
     let Dispatch(one) = store
-        .begin_mcp_effect(&claim, origin("default", 1), 13)
+        .begin_dispatch(&claim, origin("default", 1), 13)
         .unwrap()
     else {
         panic!("first dispatch should be admitted");
     };
     store.settle_mcp_effect(&claim, &one, true, 14).unwrap();
     let Dispatch(two) = store
-        .begin_mcp_effect(&claim, origin("default", 2), 15)
+        .begin_dispatch(&claim, origin("default", 2), 15)
         .unwrap()
     else {
         panic!("a new position after an acknowledgment should be admitted");
@@ -200,7 +200,7 @@ fn agent_mcp_effect_blocks_followup_on_an_indeterminate_result_in_the_same_attem
     store.settle_mcp_effect(&claim, &two, false, 16).unwrap();
     assert_eq!(
         store
-            .begin_mcp_effect(&claim, origin("default", 3), 17)
+            .begin_dispatch(&claim, origin("default", 3), 17)
             .unwrap(),
         Reconcile(two.clone())
     );
@@ -229,7 +229,7 @@ fn pilot_receipts_upgrade_without_inventing_historical_targets() {
     let mut store = database.open();
     let claim = lease(&mut store);
     let Dispatch(operation) = store
-        .begin_mcp_effect(&claim, origin("default", 1), 13)
+        .begin_dispatch(&claim, origin("default", 1), 13)
         .unwrap()
     else {
         panic!("the initial MCP effect must dispatch")
@@ -237,13 +237,17 @@ fn pilot_receipts_upgrade_without_inventing_historical_targets() {
     drop(store);
     let raw = rusqlite::Connection::open(database.0.join("ledger.sqlite")).unwrap();
     raw.execute_batch(
-        "ALTER TABLE mcp_effect_receipts DROP COLUMN connector_ref;
-                       ALTER TABLE mcp_effect_receipts DROP COLUMN tool_ref;",
+        "DROP VIEW mcp_effect_receipts;
+         CREATE TABLE mcp_effect_receipts AS
+           SELECT operation_id,run_id,node_id,workflow_id,workspace_id,revision,agent_id,
+                  epoch,attempt,position,tool,state,started_ms,settled_ms
+           FROM workflow_dispatch_receipts;
+         DROP TABLE workflow_dispatch_receipts;",
     )
     .unwrap();
     let upgraded = database.open();
     assert_eq!(
-        upgraded.mcp_effect_to_reconcile(&claim, 14).unwrap(),
+        upgraded.dispatch_to_reconcile(&claim, 14).unwrap(),
         Some(operation)
     );
     let target: (Option<String>, Option<String>) = raw

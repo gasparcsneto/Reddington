@@ -13,7 +13,7 @@ use reddington::agent_todo::TodoList;
 use reddington::agent_tools::{self, Invocation, ToolSpec, Turn};
 use reddington::command_guard;
 use reddington::compute;
-use reddington::mcp_effect_receipts::{McpEffectAdmission, McpEffectOrigin, reconciliation_reason};
+use reddington::dispatch_receipts::{EffectAdmission, EffectOrigin, reconciliation_reason};
 use reddington::model::{Claim, Error, Node, Payload};
 use reddington::permission::PermissionMode;
 use reddington::ports::Failure;
@@ -561,9 +561,9 @@ async fn call_mcp_effect(
     let workspace = context.workspace_id.clone();
     let agent = context.agent_id.clone();
     let operation = match stored(store, move |store| {
-        store.begin_mcp_effect(
+        store.begin_dispatch(
             &held,
-            McpEffectOrigin::Agent {
+            EffectOrigin::Agent {
                 workspace: &workspace,
                 agent: &agent,
                 position,
@@ -575,8 +575,8 @@ async fn call_mcp_effect(
     })
     .await
     {
-        Ok(McpEffectAdmission::Dispatch(id)) => id,
-        Ok(McpEffectAdmission::Reconcile(id)) => {
+        Ok(EffectAdmission::Dispatch(id)) => id,
+        Ok(EffectAdmission::Reconcile(id)) => {
             return Err(LoopStop::stopped(&reconciliation_reason(&id)));
         }
         Err(_) => {
@@ -595,7 +595,7 @@ async fn call_mcp_effect(
         if received {
             // Retain a late acknowledgment for the operator. Only a worker
             // that still holds the lease can continue the tool loop.
-            store.mcp_effect_to_reconcile(&held, now_ms())
+            store.dispatch_to_reconcile(&held, now_ms())
         } else {
             Ok(None)
         }
@@ -889,7 +889,7 @@ where
         if uses_mcp && effectful && tool != "mcp_call" {
             let held = claim.clone();
             let pending = stored(store, move |store| {
-                store.mcp_effect_to_reconcile(&held, now_ms())
+                store.dispatch_to_reconcile(&held, now_ms())
             })
             .await;
             match pending {

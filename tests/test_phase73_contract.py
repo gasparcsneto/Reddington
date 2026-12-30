@@ -33,12 +33,14 @@ class Phase73ContractTests(unittest.TestCase):
 
     def test_a_response_too_large_is_not_a_passing_fault(self):
         http = read("src/workflow_http.rs")
-        self.assertIn("Sent::TooLarge => (Failure::InvalidOutput, Some(TOO_LARGE)),", http)
+        oversize = http[http.index("Err(Sent::TooLarge) => ("):http.index("Err(Sent::FileTooLarge) => (")]
+        self.assertIn("Err((Failure::InvalidOutput, Some(TOO_LARGE)))", oversize)
         self.assertIn('== Some("HTTP response exceeds the size limit")', http)
         self.assertNotIn("if !status.success() || output.len() > MAX_REPLY_BYTES {\n        return Err(Failure::Transient);", http)
         self.assertIn('crate::model::fit_payload(&mut input, &["body_json_or_text"]);', http)
         main = read("src/main.rs")
-        self.assertIn("reddington::workflow_http::dispatch_explained(&request).await", main)
+        self.assertIn("workflow_http::dispatch_explained(request).await", main)
+        self.assertIn("workflow_http::dispatch_with_outcome(request).await", main)
         self.assertIn("s.fail_with_reason(&claim, failure, &reason, now_ms())", main)
         helper = read("integrations/http_request.py")
         self.assertIn('json.dumps(answer, ensure_ascii=False).encode("utf-8", "replace")', helper)

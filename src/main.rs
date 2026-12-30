@@ -2056,6 +2056,74 @@ async fn work(store: Store, id: String) {
     }
 }
 
+async fn dispatch_http_page(
+    store: &Store,
+    claim: &model::Claim,
+    request: &reddington::workflow_http::PreparedHttp,
+    workspace: Option<&str>,
+    position: u32,
+) -> Result<reddington::workflow_http::HttpResponse, reddington::workflow_http::HttpFailure> {
+    use reddington::dispatch_receipts::{EffectAdmission, EffectOrigin, EffectOutcome};
+    use reddington::workflow_http;
+
+    if !request.method.mutating() {
+        return workflow_http::dispatch_explained(request).await;
+    }
+    let Some(workspace) = workspace.map(str::to_owned) else {
+        return Err((
+            Failure::Stopped,
+            Some("HTTP dispatch workspace was not prepared"),
+        ));
+    };
+    let held = claim.clone();
+    let admitted = db(store.clone(), move |store| {
+        store.begin_dispatch(
+            &held,
+            EffectOrigin::Http {
+                workspace: &workspace,
+                position,
+            },
+            now_ms(),
+        )
+    })
+    .await;
+    let operation = match admitted {
+        Ok(EffectAdmission::Dispatch(id)) => id,
+        Ok(EffectAdmission::Reconcile(_)) => return Err((Failure::Stopped, None)),
+        Err(error) if matches!(error.0, model::Error::Forbidden) => {
+            return Err((
+                Failure::Stopped,
+                Some("HTTP workflow changed workspace before dispatch"),
+            ));
+        }
+        Err(_) => {
+            return Err((
+                Failure::Stopped,
+                Some("HTTP dispatch admission could not be recorded"),
+            ));
+        }
+    };
+    let (response, outcome) = workflow_http::dispatch_with_outcome(request).await;
+    let held = claim.clone();
+    let settled = db(store.clone(), move |store| {
+        store.settle_dispatch(&held, &operation, outcome, now_ms())?;
+        if matches!(outcome, EffectOutcome::Acknowledged) {
+            Ok(store.dispatch_to_reconcile(&held, now_ms())?.is_none())
+        } else {
+            Ok(true)
+        }
+    })
+    .await;
+    if matches!(settled, Ok(true)) {
+        response
+    } else {
+        Err((
+            Failure::Stopped,
+            Some("HTTP dispatch could not be settled under the current lease"),
+        ))
+    }
+}
+
 async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
     match claimed {
         Ok(Some(claim)) if claim.node.kind == NodeKind::Agent => {
@@ -2063,8 +2131,8 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 let held = claim.clone();
                 db(store.clone(), move |s| {
                     let now = now_ms();
-                    if let Some(id) = s.mcp_effect_to_reconcile(&held, now)? {
-                        let reason = reddington::mcp_effect_receipts::reconciliation_reason(&id);
+                    if let Some(id) = s.dispatch_to_reconcile(&held, now)? {
+                        let reason = reddington::dispatch_receipts::reconciliation_reason(&id);
                         s.fail_with_reason(&held, Failure::Stopped, &reason, now)?;
                         return Ok(false);
                     }
@@ -2791,11 +2859,17 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 let input = claim.input.clone();
                 db(store.clone(), move |s| {
                     let view = s.run(run_id)?;
+                    let scope = node
+                        .http
+                        .as_ref()
+                        .filter(|binding| binding.method.mutating())
+                        .map(|_| s.workflow_workspace_id(&view.workflow_id))
+                        .transpose()?;
                     let request = s.prepare_http_for_run(run_id, &node, &input)?;
                     // Where a response kept as a file will go is settled
                     // before the request leaves.
                     let workspace = s.response_file_workspace(&view.workflow_id, &request)?;
-                    Ok((request, workspace))
+                    Ok((request, workspace, scope))
                 })
                 .await
             };
@@ -2809,10 +2883,25 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             // is no longer this worker's to settle.
             let outcome = match (prepared, pagination) {
                 // Page after page, each sent as one request is.
-                (Ok((request, _)), Some(pagination)) => {
+                (Ok((request, _, scope)), Some(pagination)) => {
                     let budget = reddington::http_pagination::items_budget(&claim.input);
-                    match reddington::http_pagination::dispatch_paged(&request, &pagination, budget)
-                        .await
+                    let mut position = 0;
+                    let store_ref = &store;
+                    let held = &claim;
+                    let workspace = scope.as_deref();
+                    match reddington::http_pagination::read_pages(
+                        &request,
+                        &pagination,
+                        budget,
+                        |page| {
+                            position += 1;
+                            let current = position;
+                            async move {
+                                dispatch_http_page(store_ref, held, &page, workspace, current).await
+                            }
+                        },
+                    )
+                    .await
                     {
                         Ok(paged) => {
                             reddington::http_pagination::apply_pages(claim.input.clone(), paged)
@@ -2822,8 +2911,8 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                         Err(failure) => Err(failure),
                     }
                 }
-                (Ok((request, workspace)), None) => {
-                    match reddington::workflow_http::dispatch_explained(&request).await {
+                (Ok((request, workspace, scope)), None) => {
+                    match dispatch_http_page(&store, &claim, &request, scope.as_deref(), 1).await {
                         Ok(response) => match response.saved.clone() {
                             // A response kept as a file is stored and its
                             // step settled in one database call: a step
@@ -2917,8 +3006,8 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
             }
         }
         Ok(Some(claim)) if claim.node.kind == NodeKind::McpTool => {
-            use reddington::mcp_effect_receipts::{
-                McpEffectAdmission, McpEffectOrigin, reconciliation_reason,
+            use reddington::dispatch_receipts::{
+                EffectAdmission, EffectOrigin, reconciliation_reason,
             };
             let prepared = {
                 let claim = claim.clone();
@@ -2934,12 +3023,12 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                     {
                         let held = claim.clone();
                         match db(store.clone(), move |s| {
-                            s.begin_mcp_effect(&held, McpEffectOrigin::Workflow, now_ms())
+                            s.begin_dispatch(&held, EffectOrigin::Workflow, now_ms())
                         })
                         .await
                         {
-                            Ok(McpEffectAdmission::Dispatch(id)) => Some(id),
-                            Ok(McpEffectAdmission::Reconcile(id)) => {
+                            Ok(EffectAdmission::Dispatch(id)) => Some(id),
+                            Ok(EffectAdmission::Reconcile(id)) => {
                                 let reason = reconciliation_reason(&id);
                                 let _ = db(store.clone(), move |s| {
                                     s.fail_with_reason(&claim, Failure::Stopped, &reason, now_ms())

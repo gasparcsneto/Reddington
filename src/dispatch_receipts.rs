@@ -1,17 +1,17 @@
-//! Durable admission and settlement for leased MCP tool calls.
+//! Durable admission and settlement for leased outbound operations.
 
-use crate::model::{Claim, Error, NodeKind, Result, valid_id};
+use crate::model::{Claim, Error, Node, NodeKind, Result, valid_id};
 use crate::sqlite::{SqliteStore, valid_lease};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use sha2::{Digest, Sha256};
 
 #[derive(Debug, PartialEq, Eq)]
-pub enum McpEffectAdmission {
+pub enum EffectAdmission {
     Dispatch(String),
     Reconcile(String),
 }
 
-pub enum McpEffectOrigin<'a> {
+pub enum EffectOrigin<'a> {
     Agent {
         workspace: &'a str,
         agent: &'a str,
@@ -20,11 +20,31 @@ pub enum McpEffectOrigin<'a> {
         tool: &'a str,
     },
     Workflow,
+    Http {
+        workspace: &'a str,
+        position: u32,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub enum EffectOutcome {
+    Acknowledged,
+    Indeterminate,
+    NotSent,
+}
+
+pub fn protected(node: &Node) -> bool {
+    matches!(node.kind, NodeKind::Agent | NodeKind::McpTool)
+        || (node.kind == NodeKind::Http
+            && node
+                .http
+                .as_ref()
+                .is_some_and(|binding| binding.method.mutating()))
 }
 
 pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     tx.execute_batch(
-        "CREATE TABLE IF NOT EXISTS mcp_effect_receipts (
+        "CREATE TABLE IF NOT EXISTS workflow_dispatch_receipts (
             operation_id TEXT PRIMARY KEY,
             run_id INTEGER NOT NULL,
             node_id TEXT NOT NULL,
@@ -35,17 +55,32 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
             epoch INTEGER NOT NULL,
             attempt INTEGER NOT NULL,
             position INTEGER NOT NULL,
-            tool TEXT NOT NULL CHECK(tool = 'mcp_call'),
+            tool TEXT NOT NULL CHECK(tool IN ('mcp_call','http_request')),
             connector_ref TEXT,
             tool_ref TEXT,
-            state TEXT NOT NULL CHECK(state IN ('started','acknowledged','indeterminate')),
+            state TEXT NOT NULL CHECK(state IN ('started','acknowledged','indeterminate','not_sent')),
             started_ms INTEGER NOT NULL,
             settled_ms INTEGER,
             UNIQUE(run_id, node_id, epoch, position)
         ) STRICT;",
     )?;
-    // Earlier Phase 201 candidates already created the table. Keep those
-    // receipts fencing recovery even though their target detail is unavailable.
+    let legacy: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='mcp_effect_receipts')",
+        [],
+        |row| row.get(0),
+    )?;
+    if legacy {
+        copy_mcp_receipts(tx)?;
+    }
+    tx.execute_batch(
+        "CREATE VIEW IF NOT EXISTS mcp_effect_receipts AS
+         SELECT * FROM workflow_dispatch_receipts WHERE tool='mcp_call';",
+    )?;
+    Ok(())
+}
+
+fn copy_mcp_receipts(tx: &Transaction<'_>) -> Result<()> {
+    // The first MCP pilot recorded no target detail.
     for (column, sql) in [
         (
             "connector_ref",
@@ -65,6 +100,15 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
             tx.execute_batch(sql)?;
         }
     }
+    tx.execute_batch(
+        "INSERT INTO workflow_dispatch_receipts
+           (operation_id,run_id,node_id,workflow_id,workspace_id,revision,agent_id,
+            epoch,attempt,position,tool,connector_ref,tool_ref,state,started_ms,settled_ms)
+         SELECT operation_id,run_id,node_id,workflow_id,workspace_id,revision,agent_id,
+                epoch,attempt,position,tool,connector_ref,tool_ref,state,started_ms,settled_ms
+         FROM mcp_effect_receipts;
+         DROP TABLE mcp_effect_receipts;",
+    )?;
     Ok(())
 }
 
@@ -85,7 +129,12 @@ pub fn target_ref(identifier: &str) -> String {
 }
 
 pub fn reconciliation_reason(operation: &str) -> String {
-    format!("operator reconciliation required for MCP effect {operation}")
+    let transport = if operation.starts_with("http-") {
+        "HTTP"
+    } else {
+        "MCP"
+    };
+    format!("operator reconciliation required for {transport} effect {operation}")
 }
 
 pub(crate) fn pending(
@@ -96,8 +145,8 @@ pub(crate) fn pending(
 ) -> Result<Option<String>> {
     Ok(conn
         .query_row(
-            "SELECT operation_id FROM mcp_effect_receipts
-             WHERE run_id=?1 AND node_id=?2 AND
+            "SELECT operation_id FROM workflow_dispatch_receipts
+             WHERE run_id=?1 AND node_id=?2 AND state!='not_sent' AND
                (?3 IS NULL OR epoch!=?3 OR state IN ('started','indeterminate'))
              ORDER BY (state!='acknowledged') DESC, epoch DESC, position DESC LIMIT 1",
             params![run, node, current_epoch],
@@ -113,7 +162,7 @@ pub(crate) fn interrupt(
     now: i64,
 ) -> Result<()> {
     tx.execute(
-        "UPDATE mcp_effect_receipts SET state='indeterminate', settled_ms=?3
+        "UPDATE workflow_dispatch_receipts SET state='indeterminate', settled_ms=?3
          WHERE run_id=?1 AND (?2 IS NULL OR node_id=?2) AND state='started'",
         params![run, node, now],
     )?;
@@ -121,7 +170,7 @@ pub(crate) fn interrupt(
 }
 
 impl SqliteStore {
-    pub fn mcp_effect_to_reconcile(&self, claim: &Claim, now: i64) -> Result<Option<String>> {
+    pub fn dispatch_to_reconcile(&self, claim: &Claim, now: i64) -> Result<Option<String>> {
         valid_lease(&self.connection, claim, now)?;
         pending(
             &self.connection,
@@ -133,14 +182,14 @@ impl SqliteStore {
 
     /// Called only after the tool policy admits the request. A new lease must
     /// reconcile any prior dispatch in this step before it may send another.
-    pub fn begin_mcp_effect(
+    pub fn begin_dispatch(
         &mut self,
         claim: &Claim,
-        origin: McpEffectOrigin<'_>,
+        origin: EffectOrigin<'_>,
         now: i64,
-    ) -> Result<McpEffectAdmission> {
-        let (workspace, agent, position, connector, tool) = match origin {
-            McpEffectOrigin::Agent {
+    ) -> Result<EffectAdmission> {
+        let (workspace, agent, position, kind, prefix, connector, target) = match origin {
+            EffectOrigin::Agent {
                 workspace,
                 agent,
                 position,
@@ -152,9 +201,17 @@ impl SqliteStore {
                 && !tool.is_empty()
                 && (1..=crate::agent_tools::MAX_ITERATIONS).contains(&position) =>
             {
-                (Some(workspace), Some(agent), position, connector, tool)
+                (
+                    Some(workspace),
+                    Some(agent),
+                    position,
+                    "mcp_call",
+                    "mcp",
+                    Some(target_ref(connector)),
+                    target_ref(tool),
+                )
             }
-            McpEffectOrigin::Workflow if claim.node.kind == NodeKind::McpTool => {
+            EffectOrigin::Workflow if claim.node.kind == NodeKind::McpTool => {
                 let binding = claim
                     .node
                     .mcp_tool
@@ -164,9 +221,43 @@ impl SqliteStore {
                     .tool_name
                     .as_deref()
                     .ok_or_else(|| Error::Invalid("missing MCP effect tool".into()))?;
-                (None, None, 1, binding.connector_id.as_str(), tool)
+                (
+                    None,
+                    None,
+                    1,
+                    "mcp_call",
+                    "mcp",
+                    Some(target_ref(&binding.connector_id)),
+                    target_ref(tool),
+                )
             }
-            _ => return Err(Error::Invalid("invalid MCP effect identity".into())),
+            EffectOrigin::Http {
+                workspace,
+                position,
+            } if claim.node.kind == NodeKind::Http => {
+                let binding = claim
+                    .node
+                    .http
+                    .as_ref()
+                    .ok_or_else(|| Error::Invalid("missing HTTP effect binding".into()))?;
+                let pages = binding
+                    .pagination
+                    .as_ref()
+                    .map_or(1, |pagination| pagination.max_pages);
+                if !binding.method.mutating() || !(1..=pages).contains(&position) {
+                    return Err(Error::Invalid("invalid HTTP effect position".into()));
+                }
+                (
+                    Some(workspace),
+                    None,
+                    position,
+                    "http_request",
+                    "http",
+                    None,
+                    binding.method.as_str().to_owned(),
+                )
+            }
+            _ => return Err(Error::Invalid("invalid outbound effect identity".into())),
         };
         let tx = self.write()?;
         valid_lease(&tx, claim, now)?;
@@ -181,8 +272,8 @@ impl SqliteStore {
         }
         let prior: Option<(String, i64)> = tx
             .query_row(
-                "SELECT operation_id, epoch FROM mcp_effect_receipts
-             WHERE run_id=?1 AND node_id=?2 AND
+                "SELECT operation_id, epoch FROM workflow_dispatch_receipts
+             WHERE run_id=?1 AND node_id=?2 AND state!='not_sent' AND
                (epoch!=?3 OR position=?4 OR state IN ('started','indeterminate'))
              ORDER BY (state!='acknowledged') DESC, epoch DESC, position DESC LIMIT 1",
                 params![claim.run_id, claim.node.id, claim.epoch, position],
@@ -192,24 +283,24 @@ impl SqliteStore {
         if let Some((id, previous_epoch)) = prior {
             if previous_epoch != claim.epoch {
                 tx.execute(
-                    "UPDATE mcp_effect_receipts SET state='indeterminate', settled_ms=?4
+                    "UPDATE workflow_dispatch_receipts SET state='indeterminate', settled_ms=?4
                      WHERE run_id=?1 AND node_id=?2 AND epoch!=?3 AND state='started'",
                     params![claim.run_id, claim.node.id, claim.epoch, now],
                 )?;
             }
             tx.commit()?;
-            return Ok(McpEffectAdmission::Reconcile(id));
+            return Ok(EffectAdmission::Reconcile(id));
         }
 
         let id = format!(
-            "mcp-{}.{}.{}.{}",
+            "{prefix}-{}.{}.{}.{}",
             claim.run_id, claim.node.id, claim.epoch, position
         );
         tx.execute(
-            "INSERT INTO mcp_effect_receipts
+            "INSERT INTO workflow_dispatch_receipts
              (operation_id,run_id,node_id,workflow_id,workspace_id,revision,agent_id,
               epoch,attempt,position,tool,connector_ref,tool_ref,state,started_ms)
-             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,'mcp_call',?11,?12,'started',?13)",
+             VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,'started',?14)",
             params![
                 id,
                 claim.run_id,
@@ -221,13 +312,14 @@ impl SqliteStore {
                 claim.epoch,
                 claim.attempt,
                 position,
-                target_ref(connector),
-                target_ref(tool),
+                kind,
+                connector,
+                target,
                 now
             ],
         )?;
         tx.commit()?;
-        Ok(McpEffectAdmission::Dispatch(id))
+        Ok(EffectAdmission::Dispatch(id))
     }
 
     /// Only the worker attempt that wrote this receipt may describe its
@@ -239,13 +331,28 @@ impl SqliteStore {
         acknowledged: bool,
         now: i64,
     ) -> Result<()> {
-        let state = if acknowledged {
-            "acknowledged"
+        let outcome = if acknowledged {
+            EffectOutcome::Acknowledged
         } else {
-            "indeterminate"
+            EffectOutcome::Indeterminate
+        };
+        self.settle_dispatch(claim, operation, outcome, now)
+    }
+
+    pub fn settle_dispatch(
+        &mut self,
+        claim: &Claim,
+        operation: &str,
+        outcome: EffectOutcome,
+        now: i64,
+    ) -> Result<()> {
+        let state = match outcome {
+            EffectOutcome::Acknowledged => "acknowledged",
+            EffectOutcome::Indeterminate => "indeterminate",
+            EffectOutcome::NotSent => "not_sent",
         };
         let changed = self.connection.execute(
-            "UPDATE mcp_effect_receipts SET state=?5, settled_ms=?6
+            "UPDATE workflow_dispatch_receipts SET state=?5, settled_ms=?6
              WHERE operation_id=?1 AND run_id=?2 AND node_id=?3 AND epoch=?4
                AND (state='started' OR (state='indeterminate' AND ?5='acknowledged'))",
             params![
@@ -259,7 +366,7 @@ impl SqliteStore {
         )?;
         if changed != 1 {
             return Err(Error::Conflict(
-                "MCP effect receipt cannot be settled".into(),
+                "outbound effect receipt cannot be settled".into(),
             ));
         }
         Ok(())

@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 202: recover a mutating HTTP workflow step
+
+Use the HTTP Request node in Canvas or a workflow linked from Chat. The runtime records each mutating dispatch before it goes to the peer. A paginated POST records the page position before each send. If the runtime loses the response, the failed step gives the operation ID. An operator can use it to locate the method and attempt in SQLite and check the external service before starting a separate run.
+
+Local failures proven to happen before sending can still retry when the step has no already-sent pages. A response received under the original lease still supplies its status, body, or saved file to the workflow. GET pagination and retries use their existing paths.
+
 ## Phase 201: recover a workflow step after an MCP dispatch
 
 A saved workflow can call an MCP tool through an Agent node with `mcp_call` permission or through a dedicated MCP Tool node. Canvas runs and linked Chat runs use the same workflow engine. The leased step writes an operation ID in SQLite before contacting the connector. A recovered Agent step checks for a prior dispatch before starting a model turn. A timeout or missing response stops the current workflow for reconciliation before it can run another tool, accept a final answer, or continue through an error branch.
