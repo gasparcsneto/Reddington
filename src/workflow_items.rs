@@ -101,6 +101,7 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 | NodeKind::Code
                 | NodeKind::Loop
                 | NodeKind::Transform
+                | NodeKind::Http
         ) || node.disabled
             || crate::workflow_pin::is_pinned(node)
             || node.output_schema.is_some()
@@ -122,6 +123,11 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
             return Err(Error::Invalid(
                 "item mode supports templates that use their own item and workflow variables"
                     .into(),
+            ));
+        }
+        if node.kind == NodeKind::Http && !crate::workflow_http::supports_item_read(node) {
+            return Err(Error::Invalid(
+                "item-mode HTTP requires Execute Once with GET, without a body, pagination or a saved file".into(),
             ));
         }
         if node.kind == NodeKind::Batch
@@ -298,6 +304,24 @@ pub(crate) fn execute(
         }
     }
     pack(items).map_err(|_| Failure::InvalidOutput)
+}
+
+pub(crate) fn single_input(input: &Payload) -> Result<Option<Payload>> {
+    validate_payload(input)?;
+    let mut items = unpack(input.clone())?;
+    if items.len() > 1 {
+        return Err(Error::Storage("expected one item input at most".into()));
+    }
+    Ok(items.pop().map(|item| item.json))
+}
+
+pub(crate) fn replace_single(input: &Payload, output: Payload) -> Result<Payload> {
+    let mut items = unpack(input.clone())?;
+    let [item] = items.as_mut_slice() else {
+        return Err(Error::Storage("expected the dispatched item".into()));
+    };
+    item.json = output;
+    pack(items)
 }
 
 pub(crate) fn transform(

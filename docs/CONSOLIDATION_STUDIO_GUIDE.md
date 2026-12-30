@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 211: read HTTP for the first item
+
+With item mode enabled, turn on **Execute Once** in an HTTP GET node. Its URL and other request fields read the first item using the workflow's normal authorization and network policy. **Always Output Data** can emit an empty item when the input list is empty, with no request. An eligible imported GET retains the settings in a Plan. Requests with bodies, pagination, saved response files or mutating methods use legacy mode.
+
 ## Phase 210: run converted templates per item
 
 A compatible Set expansion imports **Execute Once** on its first action and **Always Output Data** on its final action. The template uses the current item and the workflow variables. If an action fails after retries, the converted error branch receives the linked failure items. Preview the import in Plan and publish an executable revision when ready.

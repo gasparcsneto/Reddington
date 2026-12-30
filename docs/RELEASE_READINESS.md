@@ -356,6 +356,11 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - First produced input applies to schema 32 legacy Joins. It selects the first successfully produced payload in declared port order. Synthesized Joins cover enabled Set and Template chains within the existing eight-port and graph limits.
 - Unsupported mappings stay visible in the conversion report. An ambiguous external effect continues to stop before normal error routing. Phase 210 adapts compatible templates.
 
+### Limits of HTTP reads on the first item (Phase 211)
+
+- Item-mode HTTP uses the existing network policy, timeout and read dispatch path. It requires Execute Once, GET without a request body, pagination or saving a response to the workspace. A retry follows the saved retry policy. An empty input does not dispatch.
+- Multi-item HTTP, mutating methods and saved response files still require their own item-mode contracts. Legacy HTTP and its existing effect receipts preserve their behavior.
+
 ### Limits of item settings on expanded templates (Phase 210)
 
 - The adapter evaluates templates against their current item and workflow variables. Cross-node scope and Transform operations such as Respond still use the legacy payload contract.

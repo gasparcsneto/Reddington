@@ -2867,10 +2867,35 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                 .await;
                 return;
             }
+            let input = match reddington::workflow_http::claim_request_input(&claim) {
+                Ok(Some(input)) => input,
+                Ok(None) => {
+                    let finished = db(store.clone(), move |s| {
+                        s.finish(&claim, &claim.input, now_ms())
+                    })
+                    .await;
+                    if finished.is_err() {
+                        eprintln!("worker could not settle an empty HTTP item step");
+                    }
+                    return;
+                }
+                Err(error) => {
+                    let _ = db(store.clone(), move |s| {
+                        s.fail_with_reason(
+                            &claim,
+                            Failure::InvalidOutput,
+                            &error.to_string(),
+                            now_ms(),
+                        )
+                    })
+                    .await;
+                    return;
+                }
+            };
             let prepared = {
                 let run_id = claim.run_id;
                 let node = claim.node.clone();
-                let input = claim.input.clone();
+                let input = input.clone();
                 db(store.clone(), move |s| {
                     let view = s.run(run_id)?;
                     let scope = node
@@ -2958,10 +2983,8 @@ async fn settle_claim(store: Store, claimed: ApiResult<Option<model::Claim>>) {
                                     )),
                                 }
                             }
-                            None => reddington::workflow_http::apply_kept_response(
-                                claim.input.clone(),
-                                response,
-                                None,
+                            None => reddington::workflow_http::apply_claim_response(
+                                &claim, input, response,
                             )
                             .map(Some)
                             .map_err(|error| (Failure::InvalidOutput, Some(error.to_string()))),
