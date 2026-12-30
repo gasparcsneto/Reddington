@@ -98,7 +98,9 @@ fn item_mode_keeps_empty_batches_and_refuses_unadapted_effects() {
     let path = Database::new();
     let mut store = path.open();
     let mut invalid = item_graph();
-    invalid["nodes"][1] = json!({"id":"left","kind":"http","http":{"url":"http://localhost"}});
+    invalid["nodes"][1] = json!({
+        "id":"left", "kind":"http", "http":{"method":"POST", "url":"https://example.invalid"}
+    });
     assert!(matches!(
         store.publish(publication(invalid, None)),
         Err(Error::Invalid(_))
