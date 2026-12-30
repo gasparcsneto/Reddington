@@ -357,6 +357,24 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The same path check applies to numeric, text and conditional operands. The runtime reads only the current input and rejects sensitive field names before lookup. Integer division refuses out-of-range integer results without coercing them to floating point.
 - Reused the text operand, signed division and input path safeguards from the preserved candidate chain, with a new combined validation. [Text operands](https://github.com/gasparcsneto/Reddington/commit/058acedc6ab54eafaea8a4a7973cdc111f47c35f) · [Signed division](https://github.com/gasparcsneto/Reddington/commit/db95a86495e22665926e050e0e97593c1ff98a59) · [Path safeguards](https://github.com/gasparcsneto/Reddington/commit/9192d69cfd057540887a2dec01137249498e7a24)
 
+### Limits of Merge Lists in item mode (Phase 225)
+
+- Both lists belong to the current item. The existing merge modes compare the full key values and preserve the original order of matching rows. They do not join lists across different items.
+- Each result array is limited to 10,000 rows and a 64 KiB byte budget during construction. The step also checks the encoded output, including item lineage and other payload fields. The array guard is based on the preserved bounds change. [Preserved candidate](https://github.com/gasparcsneto/Reddington/commit/061d72e590660d8f38e96a62d1f6c318c33c61e1)
+- The SQL merge mode and independent wait URL remain open in N15.
+
+On the same Codex Cloud instance, a pure debug-build benchmark with Rust 1.92.0 joined 1,200 rows on each side with 150 exact matches. Each run used three warm-ups and 21 timed calls. The baseline is the Phase 224 tree and the candidate is the Phase 225 tree. The serialized outputs matched byte for byte. The process CPU totals include the warm-ups.
+
+| Metric | Phase 224 | Phase 225 |
+| --- | ---: | ---: |
+| Median | 65.18 ms | 7.06 ms |
+| p95 | 80.23 ms | 7.33 ms |
+| p99 | 101.78 ms | 7.37 ms |
+| User CPU | 1,685.50 ms | 222.41 ms |
+| Peak RSS | 10,112 KiB | 10,112 KiB |
+
+The harness calls `apply_transform` directly. Build each revision with `cargo build --locked`, link the harness with that revision's `libreddington.rlib` and `libserde_json` using `rustc --edition 2024 -C opt-level=0`, and pass a file path for the serialized result. This measures the transform within one process. [Benchmark harness](../tests/benchmarks/item_merge.rs)
+
 ### Limits of error routing for expanded imports (Phase 209)
 
 - First produced input applies to schema 32 legacy Joins. It selects the first successfully produced payload in declared port order. Synthesized Joins cover enabled Set and Template chains within the existing eight-port and graph limits.
