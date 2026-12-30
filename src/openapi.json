@@ -555,30 +555,71 @@
         }
       }
     },
-    "/api/runs/{run}/waits/{node}/webhook-grant": {
-      "parameters": [
-        {"name": "run", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}},
-        {"name": "node", "in": "path", "required": true, "schema": {"type": "string"}}
-      ],
+    "/api/runs/{id}/waits/{node_id}/webhook-grant": {
       "put": {
+        "operationId": "grantWaitWebhook",
+        "tags": ["Runs"],
+        "security": [{"studio": []}],
         "summary": "Create a one-time loopback webhook grant for a signal wait",
         "description": "An authenticated operator supplies the SHA-256 verifier of a caller-generated 32-byte credential. Only the expiry is returned. The endpoint exists only in local workflow webhook mode.",
-        "responses": {"201": {"description": "Grant created"}, "403": {"description": "Operator authorization required"}, "409": {"description": "The wait or grant is unavailable"}}
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
+          {"name": "node_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "required": ["workspace_id", "verifier", "ttl_ms"],
+            "properties": {"workspace_id": {"type": "string"}, "verifier": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "ttl_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000}},
+            "additionalProperties": false}}}
+        },
+        "responses": {
+          "201": {"description": "Grant created", "content": {"application/json": {"schema": {"type": "object", "required": ["expires_ms"], "properties": {"expires_ms": {"type": "integer"}}, "additionalProperties": false}}}},
+          "400": {"description": "Invalid verifier or duration", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "401": {"description": "Studio sign-in required", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "403": {"description": "Operator authorization required", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "409": {"description": "The wait or grant is unavailable", "content": {"application/json": {"schema": {"type": "object"}}}}
+        }
       },
       "delete": {
+        "operationId": "revokeWaitWebhook",
+        "tags": ["Runs"],
+        "security": [{"studio": []}],
         "summary": "Revoke a wait webhook grant",
-        "responses": {"204": {"description": "Grant revoked"}, "403": {"description": "Operator authorization required"}, "404": {"description": "No active grant"}}
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
+          {"name": "node_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {"application/json": {"schema": {"type": "object", "required": ["workspace_id"],
+            "properties": {"workspace_id": {"type": "string"}}, "additionalProperties": false}}}
+        },
+        "responses": {
+          "204": {"description": "Grant revoked"},
+          "401": {"description": "Studio sign-in required", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "403": {"description": "Operator authorization required", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "404": {"description": "No active grant", "content": {"application/json": {"schema": {"type": "object"}}}}
+        }
       }
     },
-    "/api/webhooks/local/v1/waits/{run}/{node}": {
-      "parameters": [
-        {"name": "run", "in": "path", "required": true, "schema": {"type": "integer", "format": "int64"}},
-        {"name": "node", "in": "path", "required": true, "schema": {"type": "string"}}
-      ],
+    "/api/webhooks/local/v1/waits/{id}/{node_id}": {
       "post": {
+        "operationId": "deliverWaitWebhook",
+        "tags": ["Runs"],
+        "security": [{"waitWebhook": []}],
         "summary": "Resume one signal wait using its local webhook grant",
         "description": "Send the credential as a Bearer header and a JSON object as the request body. An accepted call returns an empty receipt. Only a loopback client may use this route.",
-        "responses": {"204": {"description": "Wait resumed"}, "400": {"description": "Invalid request"}, "401": {"description": "Missing, expired or no longer valid grant"}, "413": {"description": "Body exceeds the limit"}}
+        "parameters": [
+          {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
+          {"name": "node_id", "in": "path", "required": true, "schema": {"type": "string"}}
+        ],
+        "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
+        "responses": {
+          "204": {"description": "Wait resumed"},
+          "400": {"description": "Invalid request", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "401": {"description": "Missing, expired or no longer valid grant", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "413": {"description": "Body exceeds the limit", "content": {"application/json": {"schema": {"type": "object"}}}}
+        }
       }
     },
     "/api/runs/{id}/waits/{node_id}/resume": {
@@ -1799,6 +1840,11 @@
         "type": "http",
         "scheme": "bearer",
         "description": "With sign-in on: a session token from `POST /api/session`, or an API key made with `reddington api-key <name> <editor|viewer>`. Without sign-in: nothing."
+      },
+      "waitWebhook": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "A one-time credential for a signal wait. Only the client's SHA-256 verifier is registered in the management API."
       },
       "publication": {
         "type": "http",

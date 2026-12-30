@@ -123,7 +123,8 @@ class Phase175Contract(unittest.TestCase):
         row = next(line for line in matrix.splitlines() if line.startswith("| Merge (append, combine, SQL) and Wait"))
         self.assertIn("| Partial |", row)
         self.assertIn("Phase 175", row)
-        self.assertIn("A resume address with its own token and the source response settings remain open", row)
+        self.assertIn("an opt-in local resume address with a one-time, expiring and revocable credential", row)
+        self.assertIn("Remotely hosted resume addresses and the source response settings remain open", row)
         self.assertIn("Phase 226 adds a durable wait without a node deadline", row)
         self.assertNotIn("no webhook resume", row)
 

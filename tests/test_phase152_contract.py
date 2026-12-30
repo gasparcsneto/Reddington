@@ -44,13 +44,15 @@ class Phase152ContractTests(unittest.TestCase):
             where = f"{method} {path}"
             self.assertNotIn(operation["operationId"], names, where)
             names.add(operation["operationId"])
-            self.assertIn(operation["security"], ([], [{"studio": []}], [{"publication": []}, {}]), where)
+            self.assertIn(operation["security"], ([], [{"studio": []}], [{"publication": []}, {}], [{"waitWebhook": []}]), where)
             self.assertTrue(operation["summary"] and operation["tags"], where)
             self.assertTrue(any(status.startswith("2") for status in operation["responses"]), where)
             if operation["security"] == [{"studio": []}]:
                 # With sign-in on, a call without a token is refused before the route.
                 self.assertIn("401", operation["responses"], where)
-        self.assertEqual(len(names), 26)
+        self.assertEqual(len(names), 29)
+        wait = self.document["paths"]["/api/webhooks/local/v1/waits/{id}/{node_id}"]["post"]
+        self.assertEqual(wait["security"], [{"waitWebhook": []}])
 
     def test_a_published_endpoint_never_asks_for_the_studios_key(self):
         for method, path, operation in self.operations():

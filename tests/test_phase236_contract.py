@@ -29,8 +29,8 @@ class WaitWebhookContract(unittest.TestCase):
 
     def test_api_and_browser_acceptance_are_registered(self):
         api = json.loads((ROOT / "src/openapi.json").read_text())["paths"]
-        self.assertIn("put", api["/api/runs/{run}/waits/{node}/webhook-grant"])
-        self.assertIn("204", api["/api/webhooks/local/v1/waits/{run}/{node}"]["post"]["responses"])
+        self.assertIn("put", api["/api/runs/{id}/waits/{node_id}/webhook-grant"])
+        self.assertIn("204", api["/api/webhooks/local/v1/waits/{id}/{node_id}"]["post"]["responses"])
         ci = (ROOT / ".github/workflows/phase-0.yml").read_text()
         self.assertIn("python3 tests/studio_phase236_wait_webhook_smoke.py --browser", ci)
         self.assertIn("node --input-type=module --check < web/wait-webhook.js", ci)

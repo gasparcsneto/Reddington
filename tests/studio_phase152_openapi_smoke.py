@@ -11,6 +11,7 @@ document does not claim to list every route, and this does not check that.
 """
 import json
 import os
+import secrets
 import sys
 import threading
 import time
@@ -25,7 +26,7 @@ from studio_phase102_completion_stream_smoke import REPLY, Model
 from studio_phase107_api_keys_smoke import cli
 
 ROOT = Path(__file__).resolve().parents[1]
-KEY = "p152-publication-key-0123456789"
+KEY = secrets.token_urlsafe(32)
 METHODS = ("get", "post", "put", "patch", "delete")
 
 
@@ -369,9 +370,38 @@ def every_operation(api, base, peer_url):
     assert none == [], none
 
 
+def check_wait_webhook_contract(api, base, owner, reader):
+    from studio_phase226_signal_wait_smoke import signal_flow
+    from studio_phase236_wait_webhook_smoke import issue, until
+
+    workflow_id = "p152-signal"
+    api.call(base, "saveWorkflow", token=owner, body={"workflow": signal_flow(workflow_id)}, expect=201)
+    _, admitted = api.call(base, "startRun", token=owner, body={"workflow_id": workflow_id}, expect=202)
+    run = admitted["run_id"]
+    until(base, run, owner, "sleeping")
+    path = {"id": run, "node_id": "pause"}
+    token, digest = issue()
+    grant = {"workspace_id": "default", "verifier": digest, "ttl_ms": 30_000}
+    revoke = {"workspace_id": "default"}
+    api.call(base, "grantWaitWebhook", path=path, token=reader, body=grant, expect=403)
+    api.call(base, "revokeWaitWebhook", path=path, token=reader, body=revoke, expect=403)
+    api.call(base, "grantWaitWebhook", path=path, token=owner, body={**grant, "verifier": "fixture"}, expect=400)
+    api.call(base, "grantWaitWebhook", path=path, token=owner, body=grant, expect=201)
+    api.call(base, "grantWaitWebhook", path=path, token=owner, body=grant, expect=409)
+    api.call(base, "revokeWaitWebhook", path=path, token=owner, body=revoke, expect=204)
+    api.call(base, "revokeWaitWebhook", path=path, token=owner, body=revoke, expect=404)
+    api.call(base, "deliverWaitWebhook", path=path, token=token, body={}, expect=401)
+    token, digest = issue()
+    api.call(base, "grantWaitWebhook", path=path, token=owner, body={**grant, "verifier": digest}, expect=201)
+    api.call(base, "deliverWaitWebhook", path=path, token=token, raw=b'{"a":1,"a":2}', expect=400)
+    api.call(base, "deliverWaitWebhook", path=path, token=token, raw=b'{}' + b' ' * (60 * 1024), expect=413)
+    api.call(base, "deliverWaitWebhook", path=path, token=token, body={"value": 7}, expect=204)
+
+
 def with_sign_in(api, binary, tmp, peer_url):
     auth = Path(tmp) / "members.json"
     os.environ["REDDINGTON_AUTH_FILE"] = str(auth)
+    os.environ["REDDINGTON_WORKFLOW_WEBHOOKS"] = "local"
     try:
         olga = cli(binary, "auth-entry", "olga", "owner", "--write")["token"]
         builder = cli(binary, "api-key", "builder", "editor", "--write")["token"]
@@ -401,6 +431,7 @@ def with_sign_in(api, binary, tmp, peer_url):
             api.call(base, "openApiDocument", token=reader, expect=200)
             api.call(base, "listWorkflows", token=reader, expect=200)
             api.call(base, "systemHealth", token=reader, expect=200)
+            check_wait_webhook_contract(api, base, owner, reader)
             model_provider(base, peer_url, owner)
             document = workflow("p152-model")
             api.call(base, "saveWorkflow", token=reader, body={"workflow": document, "expected_revision": None}, expect=403)
@@ -430,11 +461,13 @@ def with_sign_in(api, binary, tmp, peer_url):
             api.call(base, "unpublishWorkflow", path={"id": "p152-desk"}, token=owner, expect=204)
     finally:
         os.environ.pop("REDDINGTON_AUTH_FILE", None)
+        os.environ.pop("REDDINGTON_WORKFLOW_WEBHOOKS", None)
 
 
 def main():
-    saved = {name: os.environ.get(name) for name in ("P152_PUBLICATION_KEY", "REDDINGTON_AUTH_FILE")}
+    saved = {name: os.environ.get(name) for name in ("P152_PUBLICATION_KEY", "REDDINGTON_AUTH_FILE", "REDDINGTON_WORKFLOW_WEBHOOKS")}
     os.environ.pop("REDDINGTON_AUTH_FILE", None)
+    os.environ.pop("REDDINGTON_WORKFLOW_WEBHOOKS", None)
     os.environ["P152_PUBLICATION_KEY"] = KEY
     api = Document(json.loads((ROOT / "src" / "openapi.json").read_text()))
     peer = ThreadingHTTPServer(("127.0.0.1", 0), Model)

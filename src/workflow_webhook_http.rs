@@ -61,7 +61,7 @@ pub fn management_routes(enabled: bool) -> Router<Store> {
             post(change).layer(DefaultBodyLimit::max(4096)),
         )
         .route(
-            "/api/runs/{run}/waits/{node}/webhook-grant",
+            "/api/runs/{id}/waits/{node_id}/webhook-grant",
             put(grant_wait)
                 .delete(revoke_wait)
                 .layer(DefaultBodyLimit::max(1024)),
@@ -80,7 +80,7 @@ pub fn delivery_routes(enabled: bool) -> Router<Store> {
     Router::new()
         .route(&format!("{DELIVERY_PREFIX}{{endpoint}}"), post(deliver))
         .route(
-            &format!("{DELIVERY_PREFIX}waits/{{run}}/{{node}}"),
+            "/api/webhooks/local/v1/waits/{id}/{node_id}",
             post(deliver_wait),
         )
         .layer(Extension(Arc::new(Semaphore::new(MAX_IN_FLIGHT))))
