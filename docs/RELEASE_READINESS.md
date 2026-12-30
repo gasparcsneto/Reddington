@@ -340,14 +340,16 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - Retry waits the same time between every two attempts; there is no
   growing wait for a node with a retry setting, and no retry only for
   some kinds of error.
-- "Always Output Data" and "Execute Once" are not switches here. Where an
-  n8n workflow used Execute Once to take the first of several items, the
-  converted workflow does not do that by itself; the report says so.
-- An n8n error output (`continueErrorOutput`) is not converted into an
-  error branch; the report says the node stops the run until one is drawn.
+- Phase 207 adds the item-mode switches and directly mapped error ports where compatible. The converter reports item settings and unresolved error branches for operator review.
 - The retry timing was checked against a local stand-in that hangs up
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
+
+### Limits of item-mode node settings (Phase 207)
+
+- Execute Once selects one incoming item before any action or batch slice. Always Output Data creates an unpaired empty object on the primary output. Both are explicit options for supported item-mode action nodes. Legacy graphs and previously published revisions keep their saved settings.
+- Item errors settle at the step level after retries. Continue and Route error reshape that step's inputs into annotated items. An oversized rejected batch retains bounded failure information. These options do not give external effects permission to retry.
+- n8n conversion keeps its plan default. The operator checks item-mode compatibility before applying the two item switches. Error output from a placeholder, fan-out expansion or ambiguous mapping requires review.
 
 ### Limits of item lineage (Phase 206)
 

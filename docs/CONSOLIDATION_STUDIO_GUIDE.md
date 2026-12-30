@@ -2,6 +2,12 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 207: configure what a node emits
+
+With **Track paired workflow items** enabled, open an action node and choose **Execute Once** to take the first input item in connection order. Enable **Always Output Data** to emit an empty object when the step would produce zero items. The object has no source link. An empty condition emits the synthetic item on its first output (**True**). Save the graph to apply these options in Canvas and workflow Chat.
+
+Set **On error** to stop, keep going through the primary output, or take a connected **error** output. The error path runs after configured retries and includes sanitized failure information. An n8n import keeps a directly mapped wired error output. The conversion report calls out item settings to apply after checking that the graph supports item mode.
+
 ## Phase 206: track the sources of workflow items
 
 Enable **Track paired workflow items** in the workflow menu. Run it with `{"items":[{"id":1},{"id":2}]}`. A single ordinary JSON object also works as one item. A condition routes items individually. In the Join editor, append inputs in port order or merge by position. A positional merge preserves each originating link. Later ports supply values for conflicting keys, and unmatched items pass through.

@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Item-mode node settings (Phase 207)
+
+- Set Execute Once and Always Output Data in the node editor. The shared runtime preserves the first input link and emits an unpaired empty item when requested. Item workflows can continue or route a sanitized error after retries. Direct n8n error branches retain their port when converted.
+
 ### Item lineage (Phase 206)
 
 - Enable item mode per workflow to preserve paired links through conditions, joins, batches, Code and local loops. Canvas Replay shows links to contributing nodes and ports. Existing workflows keep the same payload contract.

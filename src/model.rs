@@ -97,6 +97,10 @@ pub struct Node {
     pub inputs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub item_merge_by_index: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub execute_once: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub always_output_data: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item_path: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

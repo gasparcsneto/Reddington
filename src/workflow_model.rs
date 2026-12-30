@@ -615,6 +615,8 @@ mod tests {
             wait_ms: None,
             inputs: None,
             item_merge_by_index: false,
+            execute_once: false,
+            always_output_data: false,
             item_path: None,
             batch_size: None,
             model: Some(ModelBinding {

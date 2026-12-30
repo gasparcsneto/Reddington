@@ -1476,7 +1476,9 @@ impl SqliteStore {
     ) -> Result<()> {
         let mut validated = output.clone();
         let item_ports = if claim.item_mode {
-            match crate::workflow_items::resolved_ports(&claim.node, output) {
+            let ports = crate::workflow_items::ensure_output(&claim.node, &mut validated)
+                .and_then(|()| crate::workflow_items::resolved_ports(&claim.node, &validated));
+            match ports {
                 Ok(ports) => Some(ports),
                 Err(error) => {
                     return self.fail_with_reason(
@@ -1780,7 +1782,7 @@ pub(crate) fn finish_step(
     finish_step_with_ports(tx, run, node, output, None, now)
 }
 
-fn finish_step_with_ports(
+pub(crate) fn finish_step_with_ports(
     tx: &Transaction<'_>,
     run: i64,
     node: &str,

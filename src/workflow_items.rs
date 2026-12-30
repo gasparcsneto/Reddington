@@ -64,6 +64,15 @@ struct Item {
 }
 
 pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
+    for node in &workflow.nodes {
+        if (node.execute_once || node.always_output_data)
+            && (!workflow.item_mode || crate::workflow_nodes::node_is_root(node.kind))
+        {
+            return Err(Error::Invalid(
+                "Execute Once and Always Output Data require an item-mode action node".into(),
+            ));
+        }
+    }
     if !workflow.item_mode {
         return Ok(());
     }
@@ -88,7 +97,6 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
         ) || node.disabled
             || crate::workflow_pin::is_pinned(node)
             || node.output_schema.is_some()
-            || node.on_error.is_some()
             || crate::permission::is_plan(crate::permission::effective_mode(workflow, node))
         {
             return Err(Error::Invalid(format!(
@@ -238,6 +246,9 @@ pub(crate) fn claim_input(
             }
         }
     }
+    if node.execute_once {
+        items.truncate(1);
+    }
     // The incoming envelopes are still bounded. An oversized fan-in is sent
     // to the worker as a failed batch rather than clogging the ready queue.
     let items =
@@ -267,6 +278,67 @@ pub(crate) fn execute(
         }
     }
     pack(items).map_err(|_| Failure::InvalidOutput)
+}
+
+pub(crate) fn ensure_output(node: &Node, output: &mut Payload) -> Result<()> {
+    if node.always_output_data
+        && output
+            .get("items")
+            .and_then(Value::as_array)
+            .is_some_and(Vec::is_empty)
+    {
+        *output = pack(vec![Item {
+            json: Payload::new(),
+            paired: Vec::new(),
+            port: primary_port(node),
+        }])?;
+    }
+    Ok(())
+}
+
+fn primary_port(node: &Node) -> Option<Port> {
+    (node.kind == NodeKind::Condition).then_some(Port::True)
+}
+
+pub(crate) fn continued_output(
+    node: &Node,
+    input: &Payload,
+    failure: &str,
+    routed: bool,
+) -> Result<Payload> {
+    let mut details = Payload::from_iter([
+        ("error".into(), Value::Bool(true)),
+        (
+            "error_code".into(),
+            Value::String(crate::workflow_resilience::redact_summary(failure)),
+        ),
+    ]);
+    let port = if routed {
+        details.insert("routed_port".into(), Value::String("error".into()));
+        Some(Port::parse("error")?)
+    } else {
+        details.insert("continued".into(), Value::Bool(true));
+        primary_port(node)
+    };
+    // A rejected batch may itself exceed the storage bound. Preserve its
+    // failure without attempting to write the same oversized payload again.
+    if let Ok(mut items) = unpack(input.clone())
+        && !items.is_empty()
+        && items.len() <= MAX_ITEMS
+    {
+        for item in &mut items {
+            item.json.extend(details.clone());
+            item.port.clone_from(&port);
+        }
+        if let Ok(output) = pack(items) {
+            return Ok(output);
+        }
+    }
+    pack(vec![Item {
+        json: details,
+        paired: Vec::new(),
+        port,
+    }])
 }
 
 pub(crate) fn resolved_ports(node: &Node, output: &Payload) -> Result<Vec<Port>> {

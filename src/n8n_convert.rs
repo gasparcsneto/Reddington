@@ -2003,6 +2003,7 @@ struct NodeSettings {
     retry: Option<Value>,
     /// The run goes on after an error of this node.
     carry_on: bool,
+    route_error: bool,
 }
 
 /// Reads Retry On Fail, On Error and the note of an n8n node, and says in
@@ -2050,13 +2051,14 @@ fn node_settings(source: &Value, name: &str, kind: &str, pending: &mut Vec<Value
     }
     match source.get("onError").and_then(Value::as_str) {
         Some("continueRegularOutput") => settings.carry_on = true,
-        Some("continueErrorOutput") => say(
-            "this node sent its errors to a second output in n8n; that output is not carried: an error of this node stops the run until an error branch is drawn (On error: Route error branch)".into(),
-        ),
+        Some("continueErrorOutput") => settings.route_error = true,
         _ => settings.carry_on = source.get("continueOnFail") == Some(&json!(true)),
     }
     if source.get("executeOnce") == Some(&json!(true)) {
-        say("Execute Once made this node run for the first item only in n8n; here a step runs once on the whole payload".into());
+        say("Execute Once made this node run for the first item only in n8n; review item-mode compatibility and set Execute Once manually".into());
+    }
+    if source.get("alwaysOutputData") == Some(&json!(true)) {
+        say("Always Output Data is available in item mode; review item-mode compatibility and set it manually".into());
     }
     settings
 }
@@ -2246,6 +2248,7 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
     let mut has_parent = BTreeSet::new();
     let mut dropped = BTreeSet::new();
     let mut placeholders = 0;
+    let mut error_routes = BTreeMap::new();
     // What n8n connected under its AI nodes (a model, tools, a memory) is
     // read with the node it belongs to and has no place of its own.
     let attached = ai::Attached::read(source, nodes);
@@ -2349,6 +2352,14 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         if ids.len() > 1 {
             entry["nodes"] = json!(ids);
         }
+        if settings.route_error {
+            let direct = ids.len() == 1
+                && !piece.placeholder
+                && head.is_some_and(|node| {
+                    !matches!(node["kind"].as_str(), Some("manual" | "trigger" | "join"))
+                });
+            error_routes.insert(original, (last.clone(), kind, direct));
+        }
         mapped.push(entry);
         pieces.insert(original, (first, last, piece.ports));
     }
@@ -2368,7 +2379,11 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
             continue;
         };
         for (index, targets) in outputs(source, from).into_iter().enumerate() {
-            let port = ports.get(index).map_or("main", String::as_str);
+            let port = if error_routes.contains_key(from) && index == ports.len().max(1) {
+                "error"
+            } else {
+                ports.get(index).map_or("main", String::as_str)
+            };
             let mut found = Vec::new();
             for target in targets {
                 reach(source, target, &dropped, &mut BTreeSet::new(), &mut found);
@@ -2455,6 +2470,20 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         known.contains(edge["from"].as_str().unwrap_or(""))
             && known.contains(edge["to"].as_str().unwrap_or(""))
     });
+    for (original, (id, kind, direct)) in error_routes {
+        let wired = edges
+            .iter()
+            .any(|edge| edge["from"] == id && edge["from_port"] == "error");
+        if direct
+            && wired
+            && let Some(node) = converted.iter_mut().find(|node| node["id"] == id)
+        {
+            node["on_error"] = json!("route_error");
+        } else {
+            pending.push(json!({ "node": original, "type": kind,
+                "reason": "this node sent its errors to a second output in n8n; it needs a directly mapped node with an error branch (On error: Route error branch)" }));
+        }
+    }
     let mut workflow = json!({
         "schema_version": needed_schema(&converted),
         "id": slug(name),

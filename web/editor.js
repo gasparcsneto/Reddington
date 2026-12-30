@@ -1610,6 +1610,9 @@ function renderInspector() {
   byId('node-max-retries').value = selected?.retry?.max_retries ?? ''
   byId('node-backoff-ms').value = selected?.retry?.backoff_ms ?? ''
   byId('node-on-error').value = selected?.on_error ?? 'fail'
+  byId('node-item-settings').hidden = !state.doc?.item_mode
+  byId('node-execute-once').checked = !!selected?.execute_once
+  byId('node-always-output-data').checked = !!selected?.always_output_data
   resilience.renderInspector(selected?.id)
   if (selected?.kind === 'agent') {
     fillAgentSelects()
@@ -2691,6 +2694,18 @@ function storeResilience() {
     markDirty()
   }
   if (node.retry || node.on_error) bumpSchema(12)
+  if (state.doc.item_mode) {
+    for (const [id, field] of [
+      ['node-execute-once', 'execute_once'],
+      ['node-always-output-data', 'always_output_data'],
+    ]) {
+      const enabled = byId(id).checked
+      if (enabled === !!node[field]) continue
+      if (enabled) node[field] = true
+      else delete node[field]
+      markDirty()
+    }
+  }
 }
 
 function storeNodePermission() {
@@ -5415,7 +5430,9 @@ for (const id of ['node-notes', 'node-notes-in-flow']) {
     draw()
   })
 }
-for (const id of ['node-max-retries', 'node-backoff-ms', 'node-on-error']) {
+for (const id of [
+  'node-max-retries', 'node-backoff-ms', 'node-on-error', 'node-execute-once', 'node-always-output-data',
+]) {
   byId(id).onchange = action(() => {
     storeInspector()
     draw()
@@ -5439,6 +5456,10 @@ byId('workflow-item-mode').onchange = action(() => {
     bumpSchema(32)
     state.doc.item_mode = true
   } else {
+    if (state.doc.nodes.some(node => node.execute_once || node.always_output_data)) {
+      byId('workflow-item-mode').checked = true
+      throw new Error('Turn off Execute Once and Always Output Data on each node before disabling item mode.')
+    }
     delete state.doc.item_mode
   }
   markDirty()

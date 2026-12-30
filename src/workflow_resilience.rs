@@ -668,17 +668,25 @@ pub(crate) fn settle_node_failure(
     match on_error(node) {
         OnError::Fail => Ok(false),
         OnError::Continue => {
-            let mut output = input.clone();
-            output.insert("error".into(), Value::Bool(true));
-            output.insert("error_code".into(), Value::String(redact_summary(failure)));
-            output.insert("continued".into(), Value::Bool(true));
+            let output = if workflow.item_mode {
+                crate::workflow_items::continued_output(node, input, failure, false)?
+            } else {
+                let mut output = input.clone();
+                output.insert("error".into(), Value::Bool(true));
+                output.insert("error_code".into(), Value::String(redact_summary(failure)));
+                output.insert("continued".into(), Value::Bool(true));
+                output
+            };
             tx.execute(
                 "UPDATE steps SET state='succeeded',output=?3,failure=?4,worker=NULL,deadline_ms=NULL,chosen_branch='continue'
                  WHERE run_id=?1 AND node_id=?2",
                 params![run, node.id, encode(&output)?, redact_summary(failure)],
             )?;
             event(tx, run, Some(&node.id), "step.continued", now)?;
-            if crate::workflow_join::enabled(tx, run)? {
+            if workflow.item_mode {
+                let ports = crate::workflow_items::resolved_ports(node, &output)?;
+                crate::workflow_join::resolve_ports(tx, run, &node.id, Some(&ports), now)?;
+            } else if crate::workflow_join::enabled(tx, run)? {
                 crate::workflow_join::resolve(tx, run, &node.id, None, now)?;
             } else {
                 tx.execute(
@@ -704,10 +712,15 @@ pub(crate) fn settle_node_failure(
             if error_targets.is_empty() {
                 return Ok(false);
             }
-            let mut output = input.clone();
-            output.insert("error".into(), Value::Bool(true));
-            output.insert("error_code".into(), Value::String(redact_summary(failure)));
-            output.insert("routed_port".into(), Value::String("error".into()));
+            let output = if workflow.item_mode {
+                crate::workflow_items::continued_output(node, input, failure, true)?
+            } else {
+                let mut output = input.clone();
+                output.insert("error".into(), Value::Bool(true));
+                output.insert("error_code".into(), Value::String(redact_summary(failure)));
+                output.insert("routed_port".into(), Value::String("error".into()));
+                output
+            };
             tx.execute(
                 "UPDATE steps SET state='succeeded',output=?3,failure=?4,worker=NULL,deadline_ms=NULL,chosen_branch='error'
                  WHERE run_id=?1 AND node_id=?2",

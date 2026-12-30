@@ -60,10 +60,11 @@ class Phase65ContractTests(unittest.TestCase):
         run = function(editor, "function drawRun(run) {")
         self.assertIn("holdInspector = typingInNodeEditor()", run)
         self.assertIn("try { draw() } finally { holdInspector = false }", run)
-        for control in ("for (const id of ['node-max-retries', 'node-backoff-ms', 'node-on-error']) {",
-                        "byId('node-permission-mode').onchange = action(() => {"):
-            body = editor[editor.index(control):]
-            self.assertLess(body.index("storeInspector()"), body.index("draw()"), control)
+        retry_control = editor.index("'node-max-retries', 'node-backoff-ms', 'node-on-error'")
+        resilience_handler = editor[retry_control:editor.index("function syncRunLabel()", retry_control)]
+        permission_handler = editor[editor.index("byId('node-permission-mode').onchange = action(() => {"):]
+        for handler in (resilience_handler, permission_handler):
+            self.assertLess(handler.index("storeInspector()"), handler.index("draw()"))
         self.assertIn("try { commit?.() } catch {", read("web/edge-insert.js"))
 
     def test_errors_and_the_menu_are_in_sight_over_the_node_editor(self):
