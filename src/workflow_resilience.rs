@@ -750,15 +750,7 @@ pub(crate) fn settle_node_failure(
 }
 
 fn complete_if_idle(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()> {
-    let complete = tx.execute(
-        "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1
-         AND NOT EXISTS(SELECT 1 FROM steps WHERE run_id=?1 AND state NOT IN ('succeeded','skipped'))",
-        params![run, now],
-    )?;
-    if complete != 0 {
-        event(tx, run, None, "run.succeeded", now)?;
-    }
-    Ok(())
+    crate::workflow_static_data::complete_if_idle(tx, run, now)
 }
 
 pub fn reject_secrets(value: &Value) -> Result<()> {

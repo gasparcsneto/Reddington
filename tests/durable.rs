@@ -1557,3 +1557,5 @@ mod agent_mcp_effects;
 mod agent_toolsets;
 #[path = "durable/http_dispatch_effects.rs"]
 mod http_dispatch_effects;
+#[path = "durable/workflow_static_data.rs"]
+mod workflow_static_data;

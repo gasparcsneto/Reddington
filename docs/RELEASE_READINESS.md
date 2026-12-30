@@ -349,6 +349,11 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of workflow static data (Phase 205)
+
+- Opt in per graph Code node. The Python sandbox receives at most 4 KiB of JSON per scope. The workflow and node scopes belong to the saved workflow in its workspace. Code previews, manual runs, workflow Chat and replays get scratch objects that are discarded.
+- SQLite stages updates under the step lease and commits them with a successful live trigger run. When two runs change the same scope, one can receive a terminal state conflict. Outbound effects already settled during the workflow keep their existing receipts and reconciliation rules. The original n8n interface uses its JavaScript Code node. [Documented reference behavior](https://docs.n8n.io/code/cookbook/builtin/get-workflow-static-data/)
+
 ### Limits of named toolsets (Phase 204)
 
 - A workspace can store up to 64 named sets. A set has up to 16 distinct native catalog tools. It is an editing aid and does not grant tool rights or pin external integrations.

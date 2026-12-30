@@ -51,7 +51,8 @@ class Phase163ContractTests(unittest.TestCase):
         self.assertIn('"UPDATErunsSETidempotency_domain=?2WHEREid=?1"', admit)
         self.assertLess(admit.index("UPDATErunsSETidempotency_domain"), admit.index("tx.commit()?;self.refresh_delegation_traces"))
         # Every other way of starting a run has no domain.
-        self.assertEqual(store.count("Some(domain))"), 1)
+        self.assertEqual(store.count("self.submit_run(request,now,None,None,Some(domain),None)"), 1)
+        self.assertIn("self.submit_run(request,now,None,None,None,Some((source,live)))", store)
         self.assertIn("crate::published_apps::migrate_idempotency(&tx)?;", store)
         apps = squash(read("src/published_apps.rs"))
         self.assertIn("WHEREworkflow_id=?1ANDidempotency_key=?2ANDidempotency_domain=?3", apps)

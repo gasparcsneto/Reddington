@@ -62,7 +62,9 @@ class Phase63ContractTests(unittest.TestCase):
         renew = body_of(read("src/sqlite.rs"), "pub fn renew_step_lease(")
         for part in ("epoch=?3", "worker=?4", "state='leased'", "deadline_ms>?5"):
             self.assertIn(part, renew)
-        finish = body_of(read("src/sqlite.rs"), "fn finish_with_clock(")
+        store = read("src/sqlite.rs")
+        self.assertIn("self.finish_claim(claim, output, clock, None)", body_of(store, "fn finish_with_clock("))
+        finish = body_of(store, "fn finish_claim(")
         self.assertIn("Failure::InvalidOutput", finish)
         self.assertLess(finish.index("Failure::InvalidOutput"), finish.index("valid_lease(&tx, claim, now)?"))
         attach = body_of(read("src/run_agent_steps.rs"), "pub fn attach_agent_steps(")

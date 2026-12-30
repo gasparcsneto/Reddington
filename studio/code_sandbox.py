@@ -351,7 +351,7 @@ def clamp_timeout(timeout_ms) -> int:
     return max(100, min(MAX_TIMEOUT_MS, value))
 
 
-def execute(script: str, payload, variables, timeout_ms: int):
+def execute(script: str, payload, variables, timeout_ms: int, static_data=None):
     tree = validate_script(script)
     compiled = compile(tree, "<studio-code>", "exec")
     frozen_input = freeze(payload if isinstance(payload, dict) else {"value": payload})
@@ -367,6 +367,8 @@ def execute(script: str, payload, variables, timeout_ms: int):
         "datetime": MODULES["datetime"],
         "print": lambda *args, **kwargs: print(*args, file=stdout, **kwargs),
     }
+    if static_data is not None:
+        namespace["static_data"] = static_data
     started = time.perf_counter()
     deadline = started + (timeout_ms / 1000.0)
 
@@ -403,13 +405,21 @@ def execute(script: str, payload, variables, timeout_ms: int):
     captured = stdout.getvalue()
     if len(captured) > MAX_STDOUT:
         captured = captured[:MAX_STDOUT]
-    return {
+    response = {
         "ok": True,
         "result": json.loads(encoded),
         "stdout": captured,
         "duration_ms": duration_ms,
         "timeout_ms": timeout_ms,
     }
+    if static_data is not None:
+        if set(static_data) != {"workflow", "node"} or any(not isinstance(scope, dict) for scope in static_data.values()):
+            raise SandboxError("runtime", "static data requires workflow and node objects")
+        for scope in static_data.values():
+            if len(json.dumps(scope, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode("utf-8")) > 4096:
+                raise SandboxError("runtime", "static data exceeds 4096 bytes per scope")
+        response["static_data"] = static_data
+    return response
 
 
 def main() -> int:
@@ -439,6 +449,7 @@ def main() -> int:
             request.get("input") or {},
             request.get("vars") or {},
             timeout_ms,
+            request.get("static_data"),
         )
         json.dump(outcome, sys.stdout)
         return 0

@@ -133,6 +133,7 @@ pub mod workflow_resilience;
 pub mod workflow_router;
 pub mod workflow_run_keep;
 pub mod workflow_schedule;
+mod workflow_static_data;
 pub mod workflow_stop_after;
 pub mod workflow_subworkflow;
 pub mod workflow_switch;
