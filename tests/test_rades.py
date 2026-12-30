@@ -1,13 +1,14 @@
 import concurrent.futures
 import csv
 import json
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
 
-from rades.ledger import validate_plan
+from rades.ledger import MAX_LEASE_SECONDS, checkpoint, validate_plan
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -84,6 +85,39 @@ class LedgerTest(unittest.TestCase):
             [e["kind"] for e in self.run_cli("status")["events"]],
             ["start", "checkpoint", "recover", "start", "done"],
         )
+
+    def test_checkpoint_renewal_preserves_owner_and_attempt_limit(self):
+        claim = self.run_cli("start", "Validate pinned candidate", "--seconds", 30)
+        lease = claim["lease"]
+        with sqlite3.connect(self.db) as db:
+            db.row_factory = sqlite3.Row
+            start = db.execute("SELECT timestamp FROM event WHERE kind='start'").fetchone()[0]
+            with self.assertRaisesRegex(ValueError, "unexpired lease"):
+                checkpoint(db, "A", "wrong", "CI in progress", start + 1, renew_seconds=60)
+            with self.assertRaisesRegex(ValueError, "extend"):
+                checkpoint(db, "A", lease, "CI in progress", start + 1, renew_seconds=1)
+            with self.assertRaisesRegex(ValueError, "86400"):
+                checkpoint(db, "A", lease, "CI in progress", start + 1, renew_seconds=MAX_LEASE_SECONDS)
+            renewed = checkpoint(db, "A", lease, "CI in progress on the same candidate",
+                                 start + 1, renew_seconds=59)
+            self.assertEqual(renewed["previous_lease_until"], start + 30)
+            self.assertEqual(renewed["lease_until"], start + 60)
+            checkpoint(db, "A", lease, "Still waiting", start + 40)
+            with self.assertRaisesRegex(ValueError, "unexpired lease"):
+                checkpoint(db, "A", lease, "Cannot resurrect an expired lease", start + 60,
+                           renew_seconds=60)
+        status = self.run_cli("status")
+        self.assertIsNone(status["next"])
+        self.assertEqual(status["tasks"][0]["attempts"], 1)
+        self.assertEqual(status["tasks"][0]["lease_until"], start + 60)
+        self.assertNotIn(lease, json.dumps(status))
+
+    def test_checkpoint_cli_can_record_an_extended_deadline(self):
+        claim = self.run_cli("start", "Wait for CI", "--seconds", 30)
+        result = self.run_cli("checkpoint", "A", "CI pending at candidate SHA",
+                              "--lease", claim["lease"], "--renew-seconds", 60)
+        self.assertIn("lease_until", result)
+        self.assertNotIn(claim["lease"], json.dumps(result))
 
     def test_three_attempts_and_distinct_hypotheses(self):
         for attempt in range(3):
