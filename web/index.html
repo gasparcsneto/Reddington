@@ -1893,8 +1893,19 @@
         <label for="wait-mode">Resume
           <select id="wait-mode">
             <option value="duration">After a duration</option>
-            <option value="signal">When an editor resumes</option>
+            <option value="date">At a UTC date and time</option>
+            <option value="signal">When resumed by a signal</option>
           </select>
+        </label>
+        <label id="wait-signal-limit-control" for="wait-signal-limit" hidden>Signal deadline
+          <select id="wait-signal-limit">
+            <option value="none">No deadline</option>
+            <option value="duration">After a duration</option>
+            <option value="date">At a UTC date and time</option>
+          </select>
+        </label>
+        <label id="wait-until-control" for="wait-until" hidden>Wait until (UTC)
+          <input id="wait-until" type="datetime-local" min="1970-01-01T00:00:00.001" max="9999-12-31T23:59:59.999" step="0.001">
         </label>
         <label id="wait-duration-control" for="wait-duration">Wait duration (milliseconds)
           <input id="wait-duration" type="number" min="1" max="86400000" step="1" inputmode="numeric" required>
@@ -1996,6 +2007,7 @@
           <option value="">From saved settings</option>
           <option value="1">Version 1</option>
           <option value="2">Version 2</option>
+          <option value="3">Version 3</option>
         </select>
       </label>
       <section id="http-fields" hidden>

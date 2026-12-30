@@ -39,6 +39,12 @@ pub(crate) fn require_not_continuation(connection: &Connection, run: i64) -> Res
             "A checkpoint continuation cannot be replayed from the beginning; this would repeat restored side effects.",
         ));
     }
+
+    if crate::workflow_partial_run::used_saved_inputs(connection, run)? {
+        return Err(refusal(
+            "A partial run using saved inputs cannot be replayed from the beginning.",
+        ));
+    }
     Ok(())
 }
 
@@ -159,6 +165,48 @@ fn prefix(
     Ok(outputs)
 }
 
+pub(crate) fn restore_outputs(
+    tx: &rusqlite::Transaction<'_>,
+    new_run: i64,
+    workflow: &Workflow,
+    outputs: Vec<(String, Payload)>,
+    now: i64,
+) -> Result<()> {
+    for (id, output) in outputs {
+        if tx.execute(
+                "UPDATE steps SET state='succeeded',output=?3 WHERE run_id=?1 AND node_id=?2 AND state='ready' AND attempt=0",
+                params![new_run, id, encode(&output)?],
+            )? != 1 {
+                return Err(refusal("Cannot restore an unexpected step state."));
+            }
+        event(tx, new_run, Some(&id), RESTORED, now)?;
+        event(
+            tx,
+            new_run,
+            Some(&id),
+            crate::workflow_stop_after::NOT_RUN,
+            now,
+        )?;
+        if workflow.schema_version >= crate::workflow_join::IR_VERSION {
+            let selected = workflow
+                .edges
+                .iter()
+                .any(|edge| {
+                    edge.from == id && edge.from_port.as_ref().map(Port::as_str) == Some("error")
+                })
+                .then_some(Port::Main);
+            crate::workflow_join::resolve(tx, new_run, &id, selected, now)?;
+        } else {
+            tx.execute(
+                "UPDATE steps SET state='ready',ready_ms=?3
+                 WHERE run_id=?1 AND parent_id=?2 AND state='waiting'",
+                params![new_run, id, now],
+            )?;
+        }
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     /// One continuation per checkpoint, with an atomic frontier restore.
     /// No prior approval, lease, usage receipt, or side-effect record is
@@ -265,23 +313,7 @@ impl SqliteStore {
         }
         let new_run = seed_run(&tx, &request, &selected, &input, now, Some(run_id))?;
         event(&tx, new_run, Some(node), RESUMED, now)?;
-        for (id, output) in restored {
-            if tx.execute(
-                "UPDATE steps SET state='succeeded',output=?3 WHERE run_id=?1 AND node_id=?2 AND state='ready' AND attempt=0",
-                params![new_run, id, encode(&output)?],
-            )? != 1 {
-                return Err(refusal("Cannot restore an unexpected step state."));
-            }
-            event(&tx, new_run, Some(&id), RESTORED, now)?;
-            event(
-                &tx,
-                new_run,
-                Some(&id),
-                crate::workflow_stop_after::NOT_RUN,
-                now,
-            )?;
-            crate::workflow_join::resolve(&tx, new_run, &id, None, now)?;
-        }
+        restore_outputs(&tx, new_run, &selected.workflow, restored, now)?;
         crate::permission::settle_run(&tx, new_run, now)?;
         crate::workflow_resilience::refresh_run_telemetry(&tx, new_run, now)?;
         tx.commit()?;

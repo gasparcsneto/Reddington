@@ -97,6 +97,7 @@ jobs:
           node --input-type=module --check < web/run-annotations.js
           node --input-type=module --check < web/wait-webhook.js
           node --input-type=module --check < web/workflow-drafts.js
+          node --input-type=module --check < web/partial-run.js
           node --input-type=module --check < web/dispatch-receipts.js
           node --input-type=module --check < web/chat-snippets.js
           node --input-type=module --check < web/credential-profiles.js
@@ -434,6 +435,8 @@ jobs:
           python3 tests/studio_phase235_calendar_cron_smoke.py --browser
           python3 tests/studio_phase236_wait_webhook_smoke.py --browser
           python3 tests/studio_phase237_workflow_drafts_smoke.py --browser
+          python3 tests/studio_phase238_partial_run_smoke.py --browser
+          python3 tests/studio_phase239_wait_deadlines_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
           python3 tests/studio_phase199_workflow_favorites_smoke.py --browser

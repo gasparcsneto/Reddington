@@ -114,11 +114,11 @@ export function waitWebhookButton({ request, runId, workspaceId, knownNode, isCu
     status.textContent = 'Loading waiting steps…'
     try {
       const run = knownNode
-        ? { steps: [{ node_id: knownNode, state: 'sleeping' }] }
+        ? { steps: [{ node_id: knownNode, state: 'sleeping', wait_for_signal: true }] }
         : await request(`/api/runs/${runId}`, undefined, 'GET')
       if (!dialog.open || !isCurrent()) return
       for (const step of run.steps) {
-        if (step.state === 'sleeping' && step.wake_ms == null) node.append(option(step.node_id))
+        if (step.state === 'sleeping' && step.wait_for_signal) node.append(option(step.node_id))
       }
       status.textContent = node.options.length ? '' : 'No step is waiting for an external signal.'
     } catch (error) {

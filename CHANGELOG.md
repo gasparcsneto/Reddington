@@ -4,6 +4,14 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 239 — Absolute and bounded waits
+
+Wait nodes can use a UTC instant or limit how long an editor or local webhook signal is accepted. Timeout and callback admission share the existing durable timer, and the result records what resumed the run.
+
+## Phase 238 — Reuse compatible inputs for partial runs
+
+Canvas and workflow Chat inspect retained inputs before executing a selected step. The runtime restores compatible pure prerequisites while recording which steps ran and applying the selected step's normal authorization.
+
 ## Phase 237 — Workflow drafts and explicit trigger publication
 
 The Studio saves private drafts in SQLite and can reopen them after restart. Publishing triggers pins the selected saved workflow revision, and unpublishing suspends new trigger admissions.

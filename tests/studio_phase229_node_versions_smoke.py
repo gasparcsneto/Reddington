@@ -30,7 +30,7 @@ def incompatible_versions(base):
     for node, version in (
         ({**timed(), "node_version": 0}, 32),
         ({**signal(), "node_version": 1}, 32),
-        ({**timed(), "node_version": 3}, 32),
+        ({**timed(), "node_version": 4}, 32),
         (timed(), 31),
         ({**after("pause"), "node_version": 2}, 32),
     ):

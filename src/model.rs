@@ -97,6 +97,8 @@ pub struct Node {
     pub predicate: Option<crate::workflow_conditions::Predicate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_until_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub wait_for_signal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -322,14 +324,25 @@ pub(crate) fn payload_at_path<'a>(
 }
 
 impl Node {
+    pub(crate) fn execution_shape(&self) -> Self {
+        let mut shape = self.clone();
+        shape.position = None;
+        shape.notes = None;
+        shape.notes_in_flow = false;
+        shape
+    }
+
     /// Unversioned revisions retain the behavior selected by their saved settings.
     pub(crate) fn effective_version(&self) -> u16 {
-        self.node_version
-            .unwrap_or(if self.kind == NodeKind::Wait && self.wait_for_signal {
-                2
-            } else {
-                1
-            })
+        self.node_version.unwrap_or(match self.kind {
+            NodeKind::Wait if self.wait_requires_v3() => 3,
+            NodeKind::Wait if self.wait_for_signal => 2,
+            _ => 1,
+        })
+    }
+
+    fn wait_requires_v3(&self) -> bool {
+        self.wait_until_ms.is_some() || (self.wait_for_signal && self.wait_ms.is_some())
     }
 
     fn validate_node_version(&self, schema_version: u32) -> Result<()> {
@@ -339,8 +352,9 @@ impl Node {
             ));
         }
         let supported = match (self.kind, self.effective_version()) {
-            (NodeKind::Wait, 1) => !self.wait_for_signal,
-            (NodeKind::Wait, 2) | (_, 1) => true,
+            (NodeKind::Wait, 1) => !self.wait_for_signal && !self.wait_requires_v3(),
+            (NodeKind::Wait, 2) => !self.wait_requires_v3(),
+            (NodeKind::Wait, 3) | (_, 1) => true,
             _ => false,
         };
         if !supported {
@@ -570,9 +584,24 @@ impl Workflow {
             crate::workflow_disabled::validate_node(node, self.schema_version)?;
             crate::workflow_node_notes::validate_node(node, self.schema_version)?;
             crate::workflow_output_schema::validate_node(node, self.schema_version)?;
-            if node.wait_for_signal && (node.kind != NodeKind::Wait || node.wait_ms.is_some()) {
+            if node.wait_for_signal && node.kind != NodeKind::Wait {
                 return Err(Error::Invalid(
-                    "wait_for_signal requires a wait node without a duration".into(),
+                    "wait_for_signal requires a wait node".into(),
+                ));
+            }
+            if let Some(until) = node.wait_until_ms
+                && (node.kind != NodeKind::Wait
+                    || node.wait_ms.is_some()
+                    || !(1..=crate::workflow_wait::MAX_UTC_MS).contains(&until))
+            {
+                return Err(Error::Invalid(
+                    "wait_until_ms requires a valid UTC instant on a wait node without a duration"
+                        .into(),
+                ));
+            }
+            if node.wait_requires_v3() && expected_version < 32 {
+                return Err(Error::Invalid(
+                    "wait deadlines require workflow schema_version 32".into(),
                 ));
             }
             match (
@@ -628,7 +657,8 @@ impl Workflow {
                     if expected_version >= 4
                         && (1..=crate::workflow_wait::MAX_DURATION_MS).contains(&duration) => {}
                 (NodeKind::Wait, None, None, None, None, None)
-                    if expected_version >= 32 && node.wait_for_signal => {}
+                    if expected_version >= 32
+                        && (node.wait_for_signal || node.wait_until_ms.is_some()) => {}
                 (NodeKind::Join, None, None, None, None, Some(inputs)) if expected_version >= 5 => {
                     if !(2..=8).contains(&inputs.len())
                         || inputs.iter().any(|port| !valid_id(port))
@@ -1026,10 +1056,10 @@ pub struct StepView {
     pub state: String,
     /// The step was outside what the run was asked for (`stop_after`): it
     /// handed on what it received and its node did not run. Also set for
-    /// a checkpoint continuation's restored prefix.
+    /// a prefix restored by a checkpoint continuation or compatible partial run.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub not_run: bool,
-    /// Saved output restored by a checkpoint continuation, not new work.
+    /// Output loaded from a saved execution without running the node again.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub restored: bool,
     pub attempt: u32,
@@ -1043,6 +1073,10 @@ pub struct StepView {
     pub wake_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer_state: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait_for_signal: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait_until_ms: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub batch: Option<BatchProgress>,
 }
@@ -1071,6 +1105,8 @@ pub struct RunView {
     /// The checkpoint node after which this new run continues.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resume_after: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub used_saved_inputs: bool,
     /// When the run's keep time removed its input and outputs, if it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expired_ms: Option<i64>,
@@ -1091,11 +1127,19 @@ pub struct RunView {
 
 impl RunView {
     pub fn awaiting_signal(&self) -> bool {
+        self.waiting_on(|step| step.wait_for_signal)
+    }
+
+    pub fn parked_in_chat(&self) -> bool {
+        self.waiting_on(|step| step.wait_for_signal || step.wait_until_ms.is_some())
+    }
+
+    fn waiting_on(&self, matches: impl Fn(&StepView) -> bool) -> bool {
         self.state == "running"
             && self.steps.iter().any(|step| {
                 step.state == "sleeping"
                     && step.timer_state.as_deref() == Some("pending")
-                    && step.wake_ms.is_none()
+                    && matches(step)
             })
             && !self
                 .steps

@@ -10,7 +10,7 @@ class NodeVersionContract(unittest.TestCase):
     def test_node_pin_is_optional_and_reported_in_openapi(self):
         api = json.loads((ROOT / "src/openapi.json").read_text())
         schema = api["components"]["schemas"]["Node"]
-        self.assertEqual(schema["properties"]["node_version"]["enum"], [1, 2])
+        self.assertEqual(schema["properties"]["node_version"]["enum"], [1, 2, 3])
         self.assertNotIn("node_version", schema["required"])
 
     def test_gate_runs_browser_smoke_after_install(self):

@@ -29,10 +29,10 @@ def check_pending(view):
 
 def check_invalid_waits(base):
     ambiguous = signal_flow("signal-invalid-duration")
-    ambiguous["nodes"][1]["wait_ms"] = 1000
+    ambiguous["nodes"][1].update(wait_ms=1000, node_version=2)
     invalid = call(base, "/api/workflows", method="POST", status=400,
                    payload={"workflow": ambiguous, "expected_revision": None})
-    assert "wait_for_signal requires a wait node without a duration" in invalid["message"]
+    assert "does not support version 2 with its current settings" in invalid["message"]
     legacy = signal_flow("signal-invalid-schema")
     legacy["schema_version"] = 31
     call(base, "/api/workflows", method="POST", status=400,
@@ -54,7 +54,8 @@ def restore_timed_schema(database):
                 PRIMARY KEY (run_id,node_id),
                 FOREIGN KEY (run_id,node_id) REFERENCES steps(run_id,node_id)
             );
-            INSERT INTO workflow_wait_timers SELECT * FROM waits_nullable;
+            INSERT INTO workflow_wait_timers(run_id,node_id,epoch,armed_ms,wake_ms,state)
+            SELECT run_id,node_id,epoch,armed_ms,wake_ms,state FROM waits_nullable;
             DROP TABLE waits_nullable;
             CREATE INDEX workflow_wait_due ON workflow_wait_timers(wake_ms,run_id,node_id)
               WHERE state='pending';

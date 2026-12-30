@@ -648,7 +648,7 @@ async fn execute_workflow_turn(
         if matches!(
             view.state.as_str(),
             "succeeded" | "dead_letter" | "cancelled" | "failed"
-        ) || view.awaiting_signal()
+        ) || view.parked_in_chat()
             || Instant::now() >= deadline
         {
             let reply = {
@@ -957,7 +957,7 @@ async fn stream_workflow_turn(
             _ = tokio::time::sleep(Duration::from_millis(40)) => false,
         };
         let mut view = db(store.clone(), move |store| store.run(run_id)).await?;
-        if !stop && view.awaiting_signal() {
+        if !stop && view.parked_in_chat() {
             break view;
         }
         if stop || (!cancelled && Instant::now() >= deadline) {
