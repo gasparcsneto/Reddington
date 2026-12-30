@@ -349,6 +349,11 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of named toolsets (Phase 204)
+
+- A workspace can store up to 64 named sets. A set has up to 16 distinct native catalog tools. It is an editing aid and does not grant tool rights or pin external integrations.
+- Versions of workflows and saved profiles contain the copied allow-list. Saving, editing or deleting a named toolset does not republish existing workflow revisions. Concurrent management changes use the saved toolset revision.
+
 ### Limits of inspecting effect receipts (Phase 203)
 
 - Only the instance owner can use the receipt route. It requires a workspace matching the current workflow and omits receipts recorded before a workspace transfer. Response payloads, request arguments, credentials and endpoint URLs are outside the projection.

@@ -9,11 +9,24 @@ use reddington::agent_profiles::{
     AgentProfile, AgentProfileDraft, AgentProfileResolution, AgentProfileUpdate, DelegationTrace,
     ResolvedRoute,
 };
+use reddington::agent_toolsets::{AgentToolset, ToolsetChange};
 use reddington::model::Error;
 use serde::Deserialize;
 
 pub fn routes() -> Router<Store> {
     Router::new()
+        .route(
+            "/api/agent-toolsets",
+            get(list_toolsets)
+                .post(create_toolset)
+                .layer(DefaultBodyLimit::max(8 * 1024)),
+        )
+        .route(
+            "/api/agent-toolsets/{id}",
+            axum::routing::put(update_toolset)
+                .delete(remove_toolset)
+                .layer(DefaultBodyLimit::max(8 * 1024)),
+        )
         .route(
             "/api/agent-profiles",
             get(list)
@@ -37,6 +50,73 @@ pub fn routes() -> Router<Store> {
             "/api/workflows/{id}/agent-nodes/{node}/plan",
             post(plan_node).layer(DefaultBodyLimit::max(4 * 1024)),
         )
+}
+
+async fn list_toolsets(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Vec<AgentToolset>>> {
+    operator(&access, &identity)?;
+    let workspace = crate::studio_live_api::query_workspace(query.as_deref())?;
+    Ok(Json(
+        db(store, move |store| store.agent_toolsets(&workspace)).await?,
+    ))
+}
+
+async fn create_toolset(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
+    Json(draft): Json<ToolsetChange>,
+) -> ApiResult<(StatusCode, Json<AgentToolset>)> {
+    operator(&access, &identity)?;
+    let workspace = crate::studio_live_api::query_workspace(query.as_deref())?;
+    let saved = db(store, move |store| {
+        store.save_agent_toolset(&workspace, None, draft)
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(saved)))
+}
+
+async fn update_toolset(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
+    Json(draft): Json<ToolsetChange>,
+) -> ApiResult<Json<AgentToolset>> {
+    operator(&access, &identity)?;
+    let workspace = crate::studio_live_api::query_workspace(query.as_deref())?;
+    Ok(Json(
+        db(store, move |store| {
+            store.save_agent_toolset(&workspace, Some(id), draft)
+        })
+        .await?,
+    ))
+}
+
+async fn remove_toolset(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<StatusCode> {
+    operator(&access, &identity)?;
+    let workspace = crate::studio_live_api::query_workspace(query.as_deref())?;
+    let revision = crate::studio_live_api::query_value(query.as_deref(), "revision")
+        .and_then(|revision| revision.parse::<i64>().ok())
+        .filter(|revision| *revision > 0)
+        .ok_or_else(|| Error::Invalid("toolset revision is required".into()))?;
+    db(store, move |store| {
+        store.delete_agent_toolset(&workspace, id, revision)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn operator(access: &Access, identity: &identity::Config) -> Result<String, Error> {

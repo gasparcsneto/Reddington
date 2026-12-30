@@ -227,6 +227,7 @@ jobs:
           python3 tests/studio_phase194_database_capacity_smoke.py
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py
           python3 tests/studio_phase203_dispatch_receipts_smoke.py
+          python3 tests/studio_phase204_named_agent_toolsets_smoke.py
           python3 tests/studio_phase202_http_dispatch_receipts_smoke.py
           python3 tests/studio_phase201_mcp_effect_receipt_smoke.py
           python3 tests/studio_phase200_native_context_smoke.py
@@ -395,6 +396,7 @@ jobs:
           python3 tests/studio_phase192_run_annotations_smoke.py
           python3 tests/studio_phase192_run_annotations_smoke.py --browser
           python3 tests/studio_phase203_dispatch_receipts_smoke.py --browser
+          python3 tests/studio_phase204_named_agent_toolsets_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
           python3 tests/studio_phase199_workflow_favorites_smoke.py --browser

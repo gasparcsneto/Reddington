@@ -19,7 +19,7 @@ pub const DEFAULT_TIMEOUT_MS: i64 = 40_000;
 const MAX_NAME: usize = 120;
 const MAX_INSTRUCTIONS: usize = 4_096;
 const MAX_SKILLS: usize = 16;
-const MAX_TOOLS: usize = 16;
+pub(crate) const MAX_TOOLS: usize = 16;
 const MAX_SUMMARY: usize = 2_048;
 /// What an agent answers is kept whole up to here, like a router's reply.
 const MAX_REPLY: usize = 8_192;

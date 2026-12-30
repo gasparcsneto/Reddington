@@ -73,7 +73,6 @@ import { n8nShell } from './n8n-shell.js'
 import { workflowFavorites } from './workflow-favorites.js'
 
 const byId = (id) => document.getElementById(id)
-const nodeAgentTools = agentToolSelection(byId('agent-node-tool-preset'), byId('agent-node-tools'), { canInherit: true })
 const goals = profileGoals(request)
 const kanban = profileKanban(request)
 const routines = profileRoutines(request)
@@ -84,6 +83,8 @@ const providers = modelProviders(request)
 const agents = agentProfiles(request)
 let live
 const scoped = path => live ? live.withWorkspace(path) : path
+const nodeAgentTools = agentToolSelection(byId('agent-node-tool-preset'), byId('agent-node-tools'),
+  { canInherit: true, request, scoped })
 const favorites = workflowFavorites(() => JSON.stringify([
   session?.principal?.role ?? 'local',
   session?.principal?.id ?? null,

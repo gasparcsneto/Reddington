@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 204: save named sets of agent tools
+
+In an Agent node or in the agent profile creation form, choose the permitted tools and open **Manage named toolsets**. Enter a name and use **Save as toolset**. A named selection copies the IDs into the editable list. Use **Update selected toolset** or **Delete selected toolset** to manage that workspace's reusable choices.
+
+The workflow revision or agent profile keeps the tool IDs you save. Later changes to the preset take effect only when you apply them to the configuration and save again. A Chat linked to the workflow runs with the same saved configuration. Workflow and tool authorization continue to govern the execution.
+
 ## Phase 203: inspect HTTP and MCP receipts
 
 As an instance owner, open a workflow run in **Replay in Canvas**, select an HTTP, MCP Tool or Agent step, and expand **Effect receipts**. In a Chat linked to a workflow, the same disclosure is available on a response with a recorded run. Start with the latest 25 receipts and use **Load earlier receipts** when the run or step has more.

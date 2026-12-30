@@ -31,8 +31,8 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 92 | 20 | 60 | 9 | 3 | 0 |
 | Cloudroom | 59 | 5 | 34 | 16 | 4 | 0 |
-| Hermes Agent | 90 | 20 | 43 | 24 | 2 | 1 |
-| Total | 241 | 45 | 137 | 49 | 9 | 1 |
+| Hermes Agent | 90 | 21 | 42 | 24 | 2 | 1 |
+| Total | 241 | 46 | 136 | 49 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -288,7 +288,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 
 | Capability | Status | Evidence in Reddington | Gap or note |
 | --- | --- | --- | --- |
-| Toolsets and presets | Partial | `web/agent-profiles.js`, `src/agent_runtime.rs`, `tests/studio_phase198_agent_tool_presets_smoke.py` | Built-in Calculator, Attempt checklist, and No tools presets in profile creation and Agent nodes. No registry for named custom lists |
+| Toolsets and presets | Has | `web/agent-profiles.js`, `src/agent_toolsets.rs`, `src/agent_runtime.rs`, `tests/studio_phase204_named_agent_toolsets_smoke.py` | Built-in presets and workspace-scoped named lists with create, update and delete. Agent nodes and profiles copy catalog tool IDs. Saved workflow revisions and linked Chat keep using their saved allow-lists and runtime permissions. |
 | Terminal, background processes, remote backends | Partial | `src/agent_tools.rs` | `shell_run`: foreground, local, 1–60 s, off by default |
 | File tools and LSP diagnostics | Partial | `src/agent_tools.rs` | list, read, write; Phase 131 rejects resolved symbolic aliases into the private session directory; Phase 132 checks ownership and multiply linked files along lexical and resolved sandbox paths (`src/sandbox.rs`); Phase 133 adds `fs_search` for one bounded text file (line numbers only); Phase 134 adds `fs_patch` for one exact literal replacement with a unique occurrence; Phase 138 bounds and scopes listing and reading; Phase 139 bounds final append size, checks credential-shaped append boundaries and refuses hard-linked/special-mode writes; no unified diff, recursive search or diagnostics |
 | Web extract | Has | `src/workflow_web_extract.rs` | Also the agent tool `web_fetch`; Phase 90 removes hidden inline HTML and pinned model replies from both research templates; Phase 148 uses run-local templates and retains the exact prepared request for extraction settlement |
