@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Map prior node output from the inspector input pane (Phase 232)
+
+- Search the Schema and Table views for saved upstream outputs, then drag a reference into a mapping field or click to insert it. The JSON view shows the same bounded previews. Protected values stay masked.
+
 ### Accept compound durations and calendar phrases (Phase 230)
 
 - Workflow triggers and routines accept durations such as `1h30m`, recurrence phrases such as `weekdays at 9am`, and one-shot aliases such as `in 90m`. A change to an equivalent one-shot spelling preserves the deadline and its execution receipt.

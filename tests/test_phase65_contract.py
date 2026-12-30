@@ -93,8 +93,11 @@ class Phase65ContractTests(unittest.TestCase):
 
     def test_a_field_pill_goes_into_the_field_being_edited(self):
         shell = read("web/n8n-shell.js")
-        self.assertIn("if (shown(lastField) && pane?.contains(lastField)) return lastField", shell)
+        self.assertIn("if (pane?.contains(lastField) && mapper?.canMapField(lastField)) return lastField", shell)
         self.assertIn("inspector?.addEventListener('focusin', (event) => {", shell)
+        self.assertIn("if (getMapper?.()?.canMapField(event.target)) lastField = event.target", shell)
+        picker = read("web/expression-picker.js")
+        self.assertIn("canMapField: field => shown(field) && FIELD_IDS.includes(field.id)", picker)
 
     def test_requests_use_the_method_and_the_session_the_server_expects(self):
         hub = read("web/integrations-hub.js")

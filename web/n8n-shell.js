@@ -30,7 +30,7 @@ function clickId(id) {
   byId(id)?.click()
 }
 
-export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, views, commit, message, runUpTo } = {}) {
+export function n8nShell({ request, getMapper, getWorkflow, getSelected, getWorkspaceId, views, commit, message, runUpTo } = {}) {
   // Runs the selected node and what leads to it, and nothing after it.
   const runSelected = () => {
     const node = getSelected?.()
@@ -48,7 +48,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
   const overflow = byId('header-overflow-menu')
   const inspector = document.querySelector('.inspector')
   const logsBar = byId('canvas-logs-bar')
-  const state = { connectFrom: null, pane: 'parameters' }
+  const state = { connectFrom: null, pane: 'parameters', inputTab: 'schema', inputCatalog: null, previewRequest: null }
 
   function setPanel(panel) {
     if (!layout) return
@@ -103,6 +103,10 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     if (!inspector) return
     inspector.hidden = false
     inspector.dataset.open = 'true'
+    state.inputCatalog = null
+    state.previewRequest = null
+    lastField = null
+    byId('node-editor-input-search').value = ''
     refreshEditorPanes()
   }
 
@@ -117,6 +121,10 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
       return false
     }
     inspector.dataset.open = 'false'
+    state.inputCatalog = null
+    state.previewRequest = null
+    lastField = null
+    byId('node-editor-input-fields')?.replaceChildren()
     return true
   }
 
@@ -124,37 +132,104 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     return document.querySelector('.graph-node[data-primary-selected="true"]')
   }
 
+  function catalogCurrent(catalog) {
+    return inspector?.dataset.open === 'true' && state.inputCatalog === catalog &&
+      catalog?.key === getMapper?.()?.contextKey()
+  }
+
+  async function loadInputFields() {
+    const mapper = getMapper?.()
+    const key = mapper?.contextKey()
+    if (!key || state.inputCatalog?.key === key) return
+    const catalog = { key, data: null, status: 'Loading input fields…' }
+    state.inputCatalog = catalog
+    renderInputFields()
+    try {
+      const data = await mapper.loadCatalog()
+      if (!catalogCurrent(catalog)) return
+      catalog.data = data
+      catalog.status = 'Run the workflow or pin an upstream output to see fields.'
+    } catch {
+      if (!catalogCurrent(catalog)) return
+      catalog.status = 'Input fields are unavailable. Save a revision with this node to inspect it.'
+    }
+    renderInputFields()
+  }
+
+  function catalogRows(data) {
+    const rows = new Map()
+    for (const field of data?.input ?? []) {
+      if (field.path.startsWith('input.')) rows.set(field.token, field)
+    }
+    for (const node of data?.upstream_nodes ?? []) {
+      for (const field of node.fields) {
+        if (field.token.startsWith('{{$node.')) rows.set(field.token, field)
+      }
+    }
+    const query = byId('node-editor-input-search')?.value.trim().toLowerCase()
+    return [...rows.values()].filter(field => !query || field.path.toLowerCase().includes(query))
+  }
+
+  function renderInputFields() {
+    const host = byId('node-editor-input-fields')
+    const catalog = state.inputCatalog
+    if (!host || !catalogCurrent(catalog)) return
+    host.replaceChildren()
+    const rows = catalogRows(catalog.data)
+    if (!rows.length) {
+      const empty = document.createElement('p')
+      empty.className = 'explorer-empty'
+      empty.textContent = catalog.data && byId('node-editor-input-search')?.value.trim()
+        ? 'No matching input fields.' : catalog.status
+      host.append(empty)
+      return
+    }
+    if (state.inputTab === 'json') {
+      const sample = document.createElement('pre')
+      sample.textContent = JSON.stringify(Object.fromEntries(rows.map(field => [field.path, field.preview])), null, 2)
+      host.append(sample)
+      return
+    }
+    let body = host
+    if (state.inputTab === 'table') {
+      const table = document.createElement('table')
+      table.className = 'input-catalog-table'
+      const headings = table.createTHead().insertRow()
+      for (const text of ['Field', 'Preview']) {
+        const column = document.createElement('th')
+        column.scope = 'col'
+        column.textContent = text
+        headings.append(column)
+      }
+      body = table.createTBody()
+      host.append(table)
+    }
+    for (const field of rows) {
+      const masked = field.preview === '***'
+      const label = document.createElement(masked ? 'span' : 'button')
+      label.className = 'expression-pill'
+      label.textContent = field.path
+      if (!masked) {
+        label.type = 'button'
+        label.dataset.inputToken = field.token
+        getMapper?.()?.wireDrag(label, field.token, () => catalogCurrent(catalog))
+        label.addEventListener('click', () => {
+          if (catalogCurrent(catalog) && label.isConnected) insertExpression(field.token)
+        })
+      }
+      if (state.inputTab === 'table') {
+        const row = body.insertRow()
+        row.insertCell().append(label)
+        row.insertCell().textContent = field.preview
+      } else body.append(label)
+    }
+  }
+
   async function refreshEditorPanes() {
-    const workflow = getWorkflow?.()
     const node = getSelected?.()
-    const inputHost = byId('node-editor-input-fields')
     const outputHost = byId('node-editor-output-body')
     const title = byId('node-editor-center-title')
     if (title) title.textContent = node?.id ? `${node.id} · ${node.kind}` : 'Node'
-    if (inputHost) {
-      inputHost.replaceChildren()
-      const incoming = (workflow?.edges ?? []).filter(edge => edge.to === node?.id)
-      const pills = []
-      pills.push({ label: 'Variables and context', token: '{{vars.}}' })
-      pills.push({ label: 'input', token: '{{input}}' })
-      for (const edge of incoming) {
-        pills.push({ label: `${edge.from} output`, token: `{{nodes.${edge.from}}}` })
-      }
-      if (!incoming.length) {
-        const empty = document.createElement('p')
-        empty.className = 'explorer-empty'
-        empty.textContent = 'Connect an upstream node to inspect fields.'
-        inputHost.append(empty)
-      }
-      for (const pill of pills) {
-        const button = document.createElement('button')
-        button.type = 'button'
-        button.className = 'expression-pill'
-        button.textContent = `T  ${pill.label}`
-        button.addEventListener('click', () => insertExpression(pill.token))
-        inputHost.append(button)
-      }
-    }
     if (outputHost) {
       const result = byId('result')?.textContent?.trim()
       if (result && !result.startsWith('Select a run')) {
@@ -163,27 +238,34 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
         outputHost.textContent = 'Execute this node to view data or set mock data'
       }
     }
-    await previewActiveExpression()
+    await Promise.all([loadInputFields(), previewActiveExpression()])
   }
 
   // Clicking a pill takes the focus away from the field it is meant for, so the
   // last field that had it is remembered. A hidden field is never the target.
   let lastField = null
-  const shown = (field) => Boolean(field?.isConnected && !field.disabled && field.getClientRects().length)
 
   function activeField() {
     const pane = document.querySelector('.node-editor-pane[data-pane="center"]')
     const focused = pane?.querySelector('textarea:focus, input:focus')
-    if (focused) return focused
-    if (shown(lastField) && pane?.contains(lastField)) return lastField
-    return [...(pane?.querySelectorAll('textarea, input[type="text"], input:not([type])') ?? [])].find(shown) ?? null
+    const mapper = getMapper?.()
+    if (mapper?.canMapField(focused)) return focused
+    if (pane?.contains(lastField) && mapper?.canMapField(lastField)) return lastField
+    return null
   }
 
   function insertExpression(token) {
     const field = activeField()
-    if (!field) return
+    if (!field) {
+      message?.('Select a mapping field before inserting a reference.', true)
+      return
+    }
     const start = field.selectionStart ?? field.value.length
     const end = field.selectionEnd ?? field.value.length
+    if (field.maxLength >= 0 && field.value.length - (end - start) + token.length > field.maxLength) {
+      message?.('The reference exceeds this field’s maximum length.', true)
+      return
+    }
     field.value = `${field.value.slice(0, start)}${token}${field.value.slice(end)}`
     field.dispatchEvent(new Event('input', { bubbles: true }))
     field.dispatchEvent(new Event('change', { bubbles: true }))
@@ -197,21 +279,31 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     const field = activeField()
     const workflow = getWorkflow?.()
     const node = getSelected?.()
+    const context = getMapper?.()?.contextKey()
     if (!preview) return
-    if (!field || !workflow || !String(field.value || '').includes('{{')) {
+    if (!field || !workflow || !context || inspector?.dataset.open !== 'true' || !field.value.includes('{{')) {
+      state.previewRequest = null
       preview.textContent = 'Result preview appears when a parameter uses {{ ... }}.'
       return
     }
+    const template = field.value
+    const key = JSON.stringify([context, field.id, template])
+    if (state.previewRequest?.key === key) return
+    const pending = { key }
+    state.previewRequest = pending
+    preview.textContent = 'Rendering preview…'
+    const current = () => state.previewRequest === pending && inspector?.dataset.open === 'true' &&
+      getMapper?.()?.contextKey() === context && activeField() === field && field.value === template
     try {
       const result = await request?.('/api/expressions/preview', {
-        template: field.value,
+        template,
         workflow_id: workflow.id,
         node_id: node?.id,
         workspace_id: getWorkspaceId?.() ?? 'default',
       })
-      preview.textContent = result?.rendered || 'Preview appears here.'
-    } catch (error) {
-      preview.textContent = error.message
+      if (current()) preview.textContent = result?.rendered || 'Preview appears here.'
+    } catch {
+      if (current()) preview.textContent = 'Preview is unavailable for this field.'
     }
   }
 
@@ -372,7 +464,7 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     })
 
     inspector?.addEventListener('focusin', (event) => {
-      if (event.target.matches?.('textarea, input[type="text"], input:not([type])')) lastField = event.target
+      if (getMapper?.()?.canMapField(event.target)) lastField = event.target
     })
     // The node editor covers the canvas: whatever the header or the rail opens goes
     // behind it, so opening one of them leaves the editor first.
@@ -403,11 +495,14 @@ export function n8nShell({ request, getWorkflow, getSelected, getWorkspaceId, vi
     }
     for (const tab of document.querySelectorAll('[data-input-tab]')) {
       tab.addEventListener('click', () => {
+        state.inputTab = tab.dataset.inputTab
         for (const other of document.querySelectorAll('[data-input-tab]')) {
           other.setAttribute('aria-pressed', String(other === tab))
         }
+        renderInputFields()
       })
     }
+    byId('node-editor-input-search')?.addEventListener('input', renderInputFields)
 
     document.querySelector('.node-editor-pane[data-pane="center"]')?.addEventListener('input', () => {
       previewActiveExpression()

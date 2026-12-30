@@ -66,17 +66,35 @@ function applyFunction(field, usage) {
   return true
 }
 
-export function expressionPicker({ request, scoped, getWorkflow, getSelected, getWorkspaceId, message }) {
+export function expressionPicker({ request, scoped, getWorkflow, getSelected, getWorkspaceId, getDataVersion, message }) {
   const popover = byId('expression-picker')
   const search = byId('expression-picker-search')
   const groups = byId('expression-picker-groups')
   const preview = byId('expression-picker-preview')
   const state = { field: null, catalog: null, functions: null, context: null, generation: 0, previewGeneration: 0, drag: null }
+  let pendingCatalog = null
 
   function contextKey() {
     const workflow = getWorkflow?.()
     const node = getSelected?.()
-    return workflow && node ? JSON.stringify([workflow.id, node.id, getWorkspaceId?.() ?? 'default']) : null
+    return workflow && node
+      ? JSON.stringify([workflow.id, node.id, getWorkspaceId?.() ?? 'default', getDataVersion?.() ?? null])
+      : null
+  }
+
+  function loadCatalog() {
+    const workflow = getWorkflow?.()
+    const node = getSelected?.()
+    const key = contextKey()
+    if (!key || !workflow || !node) return Promise.resolve(null)
+    if (pendingCatalog?.key === key) return pendingCatalog.result
+    const pending = { key, result: null }
+    pending.result = request(
+      scoped(`/api/workflows/${encodeURIComponent(workflow.id)}/nodes/${encodeURIComponent(node.id)}/upstream-fields`),
+      undefined, 'GET',
+    ).finally(() => { if (pendingCatalog === pending) pendingCatalog = null })
+    pendingCatalog = pending
+    return pending.result
   }
 
   const shown = field => Boolean(field?.isConnected && !field.disabled && !field.readOnly && field.getClientRects().length)
@@ -95,23 +113,25 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
     state.context = null
   }
 
-  // Only a drag we started in this picker, from this workflow/node/workspace,
+  // Only a drag we started on a catalog control in this workflow/node/workspace
   // is admissible. Do not treat arbitrary text or external drags as tokens.
   function canDrop(event, field) {
-    return current() && shown(field) && state.drag?.context === state.context &&
-      state.drag?.generation === state.generation && Array.from(event.dataTransfer?.types ?? []).includes(TOKEN_MIME)
+    const drag = state.drag
+    return Boolean(drag && shown(field) && drag.context === contextKey() && drag.button.isConnected &&
+      drag.isCurrent() && drag.generation === state.generation && Array.from(event.dataTransfer?.types ?? []).includes(TOKEN_MIME))
   }
 
-  function wireDrag(button, token) {
+  function wireDrag(button, token, isCurrent = current) {
     button.draggable = true
     button.title = 'Drag to a mapping field, or click to insert'
     button.addEventListener('dragstart', event => {
-      if (!current() || !event.dataTransfer) {
+      const context = contextKey()
+      if (!context || !button.isConnected || !isCurrent() || !event.dataTransfer) {
         event.preventDefault()
         return
       }
       clearDrag()
-      state.drag = { token, context: state.context, generation: state.generation }
+      state.drag = { token, context, button, isCurrent, generation: state.generation }
       event.dataTransfer.setData(TOKEN_MIME, token)
       event.dataTransfer.effectAllowed = 'copy'
     })
@@ -140,10 +160,12 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
     if (!field || !workflow || !current()) return
     const generation = state.generation
     const previewGeneration = ++state.previewGeneration
-    const stillCurrent = () => current() && state.generation === generation && state.previewGeneration === previewGeneration
+    const template = field.value
+    const stillCurrent = () => current() && state.field === field && field.value === template &&
+      state.generation === generation && state.previewGeneration === previewGeneration
     try {
       const result = await request('/api/expressions/preview', {
-        template: field.value,
+        template,
         workflow_id: workflow.id,
         node_id: node?.id,
         workspace_id: getWorkspaceId?.() ?? 'default',
@@ -253,11 +275,7 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
     if (search) search.value = ''
     if (groups) groups.textContent = 'Loading fields…'
     try {
-      const catalog = await request(
-        scoped(`/api/workflows/${encodeURIComponent(workflow.id)}/nodes/${encodeURIComponent(node.id)}/upstream-fields`),
-        undefined,
-        'GET',
-      )
+      const catalog = await loadCatalog()
       if (!stillCurrent()) return
       state.catalog = catalog
       state.functions ??= await request('/api/expressions/functions', undefined, 'GET').catch(() => null)
@@ -292,7 +310,8 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
           return
         }
         // A different target appends instead of deleting an unrelated selection.
-        const sameField = field === state.field
+        const inPicker = current()
+        const sameField = inPicker && field === state.field
         const start = sameField ? (field.selectionStart ?? field.value.length) : field.value.length
         const end = sameField ? (field.selectionEnd ?? field.value.length) : field.value.length
         if (field.maxLength >= 0 && field.value.length - (end - start) + token.length > field.maxLength) {
@@ -301,10 +320,10 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
           return
         }
         field.setSelectionRange(start, end)
-        state.field = field
+        if (inPicker) state.field = field
         clearDrag()
         insertAtCursor(field, token)
-        refreshPreview()
+        if (inPicker) refreshPreview()
       })
       const wrap = document.createElement('div')
       wrap.className = 'expression-field'
@@ -337,5 +356,6 @@ export function expressionPicker({ request, scoped, getWorkflow, getSelected, ge
     if (event.key === 'Escape' && popover && !popover.hidden) close()
   })
 
-  return { attach, close, refreshPreview }
+  return { attach, close, refreshPreview, loadCatalog, contextKey, wireDrag,
+    canMapField: field => shown(field) && FIELD_IDS.includes(field.id) }
 }

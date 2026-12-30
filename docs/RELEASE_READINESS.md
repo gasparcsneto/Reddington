@@ -4,7 +4,13 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Schedule durability
+
 Schedule edits read the deadline under SQLite's write reservation. A routine reserves its due slot before dispatch, and an equivalent edit preserves the consumed state across restart. There is still a failure window between reserving a slot and recording a run in the queue.
+
+## Input mapping scope
+
+The inspector previews a saved workflow's latest run input and available upstream outputs. Its JSON view lists field previews, with up to 160 characters per value. The catalog limits nesting, list indices and entries per source. Protected previews stay masked. Workflow execution reads the values from the current run. Arbitrary JavaScript, Luxon and JMESPath remain outside the expression runtime.
 
 ## What is checked on every pull request
 
