@@ -848,6 +848,12 @@ The answer is `{"bundle": {"format": "reddington.workflow", "workflow": {...}}}`
 
 A link to a file's page on a code host answers with a page, not with the file: use the raw address.
 
+## Phase 203: inspect HTTP and MCP receipts
+
+As an instance owner, open a workflow run in **Replay in Canvas**, select an HTTP, MCP Tool or Agent step, and expand **Effect receipts**. In a Chat linked to a workflow, the same disclosure is available on a response with a recorded run. Start with the latest 25 receipts and use **Load earlier receipts** when the run or step has more.
+
+Use the operation ID, method or tool, attempt and status when checking the external service. The receipt metadata is read-only. A receipt from the workflow's previous workspace is omitted after a move. Changing the selected workspace clears the open receipt view.
+
 ## Phase 202: recover a mutating HTTP workflow step
 
 Use the HTTP Request node in Canvas or a workflow linked from Chat. The runtime records each mutating dispatch before it goes to the peer. A paginated POST records the page position before each send. If the runtime loses the response, the failed step gives the operation ID. An operator can use it to locate the method and attempt in SQLite and check the external service before starting a separate run.

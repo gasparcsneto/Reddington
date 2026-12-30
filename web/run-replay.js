@@ -1,3 +1,5 @@
+import { dispatchReceipts } from './dispatch-receipts.js'
+
 function preview(value) {
   if (value == null) return '—'
   if (typeof value === 'string') return value
@@ -107,6 +109,10 @@ export function runReplay({
           schemaPanel.replaceChildren()
         }
         snapshot.append(io)
+        if (['agent', 'http', 'mcp_tool'].includes(step.node_kind)) {
+          const receipts = dispatchReceipts(request, state.timeline.run_id, step.node_id)
+          if (receipts) snapshot.append(receipts)
+        }
         const loopPanel = document.getElementById('loop-results-replay')
         if (loopPanel) {
           const results = step.results ?? step.output_preview?.results

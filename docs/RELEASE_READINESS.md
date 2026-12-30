@@ -349,6 +349,11 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
   (two attempts 1.5 s apart; five attempts); the five-second wait itself
   was not waited out in a test.
 
+### Limits of inspecting effect receipts (Phase 203)
+
+- Only the instance owner can use the receipt route. It requires a workspace matching the current workflow and omits receipts recorded before a workspace transfer. Response payloads, request arguments, credentials and endpoint URLs are outside the projection.
+- Canvas replay and workflow-backed Chat show up to 25 receipts at a time. The view records no reconciliation decision and offers no retry, approval or compensation action. A standalone Chat conversation has no workflow receipts.
+
 ### Limits of durable HTTP receipts (Phase 202)
 
 - The shared SQLite receipt covers POST, PUT, PATCH and DELETE in HTTP nodes, including each paginated POST request. It stores the method and position, with no URL, headers, body, credentials or external result. Earlier MCP receipts move into the shared store and remain visible through the existing read view.
