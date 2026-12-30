@@ -767,6 +767,22 @@ fn switch(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
     }
 }
 
+fn item_switch_compatible(parameters: &Value) -> bool {
+    parameters
+        .pointer("/options/allMatchingOutputs")
+        .is_none_or(|value| value == &Value::Bool(false))
+        && parameters
+            .pointer("/options/fallbackOutput")
+            .is_none_or(|value| matches!(value.as_str(), Some("none" | "extra")))
+        && list(parameters, "/rules/values").iter().all(|rule| {
+            rule.pointer("/conditions/options/caseSensitive")
+                .is_none_or(|value| value == &Value::Bool(true))
+                && rule
+                    .pointer("/conditions/options/typeValidation")
+                    .is_none_or(|value| value.as_str() == Some("strict"))
+        })
+}
+
 /// Fixed values become a `set` node; each field read from the payload becomes a template step.
 fn set(id: &str, parameters: &Value, notes: &mut Notes) -> Piece {
     let mut entries: Vec<&Value> = list(parameters, "/assignments/assignments")
@@ -2080,7 +2096,7 @@ fn apply_item_settings(
             nodes.iter().all(|node| {
                 matches!(
                     node["kind"].as_str(),
-                    Some("manual" | "trigger" | "set" | "condition" | "http")
+                    Some("manual" | "trigger" | "set" | "condition" | "switch" | "http")
                 ) || node["transform"]["operation"] == "template"
                     || node["join_first_produced"] == json!(true)
             })
@@ -2361,6 +2377,7 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
     let mut placeholders = 0;
     let mut error_routes = BTreeMap::new();
     let mut item_settings = Vec::new();
+    let mut compatible_item_switches = true;
     // What n8n connected under its AI nodes (a model, tools, a memory) is
     // read with the node it belongs to and has no place of its own.
     let attached = ai::Attached::read(source, nodes);
@@ -2411,11 +2428,17 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         let settings = node_settings(source_node, original, kind, &mut pending);
         let once = source_node.get("executeOnce") == Some(&json!(true));
         let always = source_node.get("alwaysOutputData") == Some(&json!(true));
+        let imported_switch = kind.rsplit('.').next() == Some("switch");
+        if imported_switch {
+            compatible_item_switches &=
+                item_switch_compatible(source_node.get("parameters").unwrap_or(&Value::Null));
+        }
         let compatible_settings = !piece.placeholder
             && !off
             && piece.nodes.iter().all(|node| {
                 matches!(node["kind"].as_str(), Some("set" | "condition" | "http"))
                     || node["transform"]["operation"] == "template"
+                    || (imported_switch && !always && node["kind"] == "switch")
             });
         let mut ids = Vec::new();
         let native_start = converted.len();
@@ -2683,7 +2706,8 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
                 zone.chars().take(64).collect::<String>()) })),
         None => {}
     }
-    let direct_graph = placeholders == 0
+    let direct_graph = compatible_item_switches
+        && placeholders == 0
         && orphans.is_empty()
         && !unresolved_error
         && dropped.iter().all(|node| folded.contains(node));
@@ -5075,7 +5099,7 @@ mod tests {
                 ai(
                     "lmChatOpenAi",
                     "OpenAI Chat Model",
-                    json!({"model": {"__rl": true, "value": "gpt-4o-mini", "mode": "list"}}),
+                    json!({"model": {"__rl": true, "value": "fixture-cloud-instruct", "mode": "list"}}),
                 ),
                 ai("toolHttpRequest", "Look up order", json!({})),
                 ai("memoryBufferWindow", "Window", json!({})),
@@ -5111,7 +5135,7 @@ mod tests {
         assert_eq!(
             find(&converted, "helper"),
             &json!({"id": "helper", "kind": "llm", "model": {
-                "provider_id": "llama-local",
+                "provider_id": PLACE_PROVIDER,
                 "prompt": "You answer about orders.\n\n{{input.prompt}}",
                 "output_field": "output"}})
         );
@@ -5124,8 +5148,11 @@ mod tests {
             json!("{{input.output}}")
         );
         let noted = reasons(&converted);
+        let fallback_notice = format!(
+            "n8n used the model `fixture-cloud-instruct` (lmChatOpenAi); no provider here serves it: `{PLACE_PROVIDER}` was written as its place"
+        );
         for expected in [
-            "n8n used the model `gpt-4o-mini` (lmChatOpenAi); no provider here serves it: `llama-local` was written as its place",
+            fallback_notice.as_str(),
             "the system message was written at the start of the prompt",
             "the reply is written to `output`, where n8n wrote it",
             "1 tool(s) connected in n8n (Look up order) are not called by an llm node",
@@ -5139,8 +5166,8 @@ mod tests {
         let known = Models {
             chosen: None,
             known: vec![
-                ("local".into(), "llama3".into()),
-                ("openai-main".into(), "gpt-4o-mini".into()),
+                ("local".into(), "fixture-small-local".into()),
+                ("openai-main".into(), "fixture-cloud-instruct".into()),
             ],
         };
         let matched = convert_n8n_with(&chat_agent(), &known).unwrap();
@@ -5194,15 +5221,15 @@ mod tests {
             vec![ai(
                 "lmChatOllama",
                 "Model",
-                json!({"model": "llama3.2:latest"}),
+                json!({"model": "fixture-local.1:tag"}),
             )],
         );
         assert_eq!(
             chain["model"],
-            json!({"provider_id": "llama-local", "prompt": "Be brief.\n\nSummarise {{input.text}}", "output_field": "text"})
+            json!({"provider_id": PLACE_PROVIDER, "prompt": "Be brief.\n\nSummarise {{input.text}}", "output_field": "text"})
         );
         assert!(
-            noted.contains("`llama3.2:latest` (lmChatOllama)"),
+            noted.contains("`fixture-local.1:tag` (lmChatOllama)"),
             "{noted}"
         );
         assert!(
@@ -5251,7 +5278,7 @@ mod tests {
             ai(
                 "openAi",
                 "Ask",
-                json!({"modelId": {"value": "gpt-4o"}, "messages": {"values": [
+                json!({"modelId": {"value": "fixture-cloud-translate"}, "messages": {"values": [
                     {"role": "system", "content": "Answer in Portuguese."},
                     {"content": "=Translate {{ $json.text }}"},
                     {"role": "assistant", "content": "Claro."}]}}),
@@ -5261,10 +5288,10 @@ mod tests {
         );
         assert_eq!(
             message["model"],
-            json!({"provider_id": "llama-local", "prompt": "Answer in Portuguese.\n\nTranslate {{input.text}}", "output_field": "content"})
+            json!({"provider_id": PLACE_PROVIDER, "prompt": "Answer in Portuguese.\n\nTranslate {{input.text}}", "output_field": "content"})
         );
         assert!(
-            noted.contains("`gpt-4o` (openAi)")
+            noted.contains("`fixture-cloud-translate` (openAi)")
                 && noted.contains("n8n had it under `message.content`"),
             "{noted}"
         );

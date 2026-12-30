@@ -238,6 +238,7 @@ jobs:
           python3 tests/studio_phase212_http_batch_smoke.py
           python3 tests/studio_phase214_http_item_receipt_smoke.py
           python3 tests/studio_phase216_http_item_recovery_smoke.py
+          python3 tests/studio_phase220_item_switch_import_smoke.py
           python3 tests/studio_phase202_http_dispatch_receipts_smoke.py
           python3 tests/studio_phase201_mcp_effect_receipt_smoke.py
           python3 tests/studio_phase200_native_context_smoke.py
