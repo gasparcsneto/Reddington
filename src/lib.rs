@@ -6,6 +6,7 @@ pub mod agent_memory;
 pub mod agent_profiles;
 pub mod agent_todo;
 pub mod agent_tools;
+pub mod agent_toolsets;
 pub mod answer_stream;
 pub mod approvals_inbox;
 pub mod backup;

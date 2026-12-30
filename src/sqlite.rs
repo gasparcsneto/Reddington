@@ -396,6 +396,7 @@ impl SqliteStore {
         crate::workflow_notify::migrate_email_channel(&tx)?;
         crate::notify_receipts::migrate(&tx)?;
         crate::dispatch_receipts::migrate(&tx)?;
+        crate::agent_toolsets::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;

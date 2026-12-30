@@ -19,4 +19,4 @@ class AgentToolPresetsContract(unittest.TestCase):
         steps = [line.strip() for line in (ROOT / ".github/workflows/phase-0.yml").read_text().splitlines()]
         self.assertIn(smoke, steps)
         self.assertIn(smoke + " --browser", steps)
-        self.assertIn("| Toolsets and presets | Partial |", (ROOT / "docs/PARITY_MATRIX.md").read_text())
+        self.assertIn("| Toolsets and presets | Has |", (ROOT / "docs/PARITY_MATRIX.md").read_text())

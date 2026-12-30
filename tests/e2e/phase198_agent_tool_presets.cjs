@@ -65,7 +65,7 @@ async function main() {
     await page.locator('#header-overflow-toggle').click()
     await page.locator('#toggle-explorer').click()
     await page.locator('#explorer-tabs').getByRole('button', { name: 'Agents', exact: true }).click()
-    await page.locator('#agent-create-panel summary').click()
+    await page.locator('#agent-create-panel > summary').click()
     await page.locator('#agent-create-id').fill('browser-preset')
     await page.locator('#agent-create-name').fill('Browser preset')
     await page.locator('#agent-create-harness').selectOption('openai_compatible')

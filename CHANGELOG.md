@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Named agent toolsets (Phase 204)
+
+- Save and manage named sets of native tools within a workspace. The node editor and profile setup copy the selected set into the existing allow-list. Editing or deleting a preset leaves previously saved profiles and workflow revisions as they were.
+
 ### Inspect effect receipts from Canvas and Chat (Phase 203)
 
 - Instance owners can inspect the HTTP and MCP operation receipts in the existing Canvas replay panel or in a workflow Chat response. The view loads metadata on demand and stays in the selected workspace.

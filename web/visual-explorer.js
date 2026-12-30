@@ -49,7 +49,7 @@ export function visualExplorer({ request, scoped = path => path, favorites, onFa
   const status = document.getElementById('explorer-status')
   const createForm = document.getElementById('agent-create')
   const profileTools = createForm && agentToolSelection(document.getElementById('agent-create-tool-preset'),
-    document.getElementById('agent-create-tools'))
+    document.getElementById('agent-create-tools'), { request, scoped })
   const createPanel = document.getElementById('agent-create-panel')
   const routinePanel = document.getElementById('routine-create-panel')
   const routineForm = document.getElementById('routine-create')
