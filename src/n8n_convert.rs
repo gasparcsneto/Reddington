@@ -2054,13 +2054,74 @@ fn node_settings(source: &Value, name: &str, kind: &str, pending: &mut Vec<Value
         Some("continueErrorOutput") => settings.route_error = true,
         _ => settings.carry_on = source.get("continueOnFail") == Some(&json!(true)),
     }
-    if source.get("executeOnce") == Some(&json!(true)) {
-        say("Execute Once made this node run for the first item only in n8n; review item-mode compatibility and set Execute Once manually".into());
-    }
-    if source.get("alwaysOutputData") == Some(&json!(true)) {
-        say("Always Output Data is available in item mode; review item-mode compatibility and set it manually".into());
-    }
     settings
+}
+
+struct ImportedItemSettings<'a> {
+    original: &'a str,
+    kind: &'a str,
+    node: Option<String>,
+    once: bool,
+    always: bool,
+}
+
+fn apply_item_settings(
+    workflow: &mut Value,
+    requested: &[ImportedItemSettings<'_>],
+    direct_graph: bool,
+    pending: &mut Vec<Value>,
+) {
+    if requested.is_empty() {
+        return;
+    }
+    // A template, placeholder or legacy Join can consume a different shape
+    // from the item envelope. Keep the existing conversion in those cases.
+    let compatible = direct_graph
+        && requested.iter().all(|setting| setting.node.is_some())
+        && workflow["nodes"].as_array().is_some_and(|nodes| {
+            nodes.iter().all(|node| {
+                matches!(
+                    node["kind"].as_str(),
+                    Some("manual" | "trigger" | "set" | "condition")
+                )
+            })
+        });
+    if compatible {
+        let mut candidate = workflow.clone();
+        candidate["schema_version"] = json!(MAX_SCHEMA);
+        candidate["item_mode"] = json!(true);
+        if let Some(nodes) = candidate["nodes"].as_array_mut() {
+            for setting in requested {
+                if let Some(node) = nodes
+                    .iter_mut()
+                    .find(|value| value["id"].as_str() == setting.node.as_deref())
+                {
+                    if setting.once {
+                        node["execute_once"] = json!(true);
+                    }
+                    if setting.always {
+                        node["always_output_data"] = json!(true);
+                    }
+                }
+            }
+        }
+        if serde_json::from_value::<Workflow>(candidate.clone())
+            .is_ok_and(|parsed| parsed.validate_manual().is_ok())
+        {
+            *workflow = candidate;
+            return;
+        }
+    }
+    for setting in requested {
+        if setting.once {
+            pending.push(json!({ "node": setting.original, "type": setting.kind,
+                "reason": "Execute Once made this node run for the first item only in n8n; review item-mode compatibility and set Execute Once manually" }));
+        }
+        if setting.always {
+            pending.push(json!({ "node": setting.original, "type": setting.kind,
+                "reason": "Always Output Data requires a compatible item-mode graph; review item-mode compatibility and set it manually" }));
+        }
+    }
 }
 
 /// The schema the converted nodes need: 26 unless a newer feature is used.
@@ -2249,6 +2310,7 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
     let mut dropped = BTreeSet::new();
     let mut placeholders = 0;
     let mut error_routes = BTreeMap::new();
+    let mut item_settings = Vec::new();
     // What n8n connected under its AI nodes (a model, tools, a memory) is
     // read with the node it belongs to and has no place of its own.
     let attached = ai::Attached::read(source, nodes);
@@ -2297,6 +2359,20 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         // kind can be: otherwise it would run here, so the report says so.
         let off = source_node.get("disabled") == Some(&json!(true));
         let settings = node_settings(source_node, original, kind, &mut pending);
+        let once = source_node.get("executeOnce") == Some(&json!(true));
+        let always = source_node.get("alwaysOutputData") == Some(&json!(true));
+        if once || always {
+            let direct = !piece.placeholder
+                && piece.nodes.len() == 1
+                && matches!(piece.nodes[0]["kind"].as_str(), Some("set" | "condition"));
+            item_settings.push(ImportedItemSettings {
+                original,
+                kind,
+                node: direct.then(|| id.clone()),
+                once,
+                always,
+            });
+        }
         let mut ids = Vec::new();
         for (step, mut value) in piece.nodes.into_iter().enumerate() {
             let root = matches!(value["kind"].as_str(), Some("manual" | "trigger"));
@@ -2470,6 +2546,7 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         known.contains(edge["from"].as_str().unwrap_or(""))
             && known.contains(edge["to"].as_str().unwrap_or(""))
     });
+    let mut unresolved_error = false;
     for (original, (id, kind, direct)) in error_routes {
         let wired = edges
             .iter()
@@ -2480,6 +2557,7 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         {
             node["on_error"] = json!("route_error");
         } else {
+            unresolved_error = true;
             pending.push(json!({ "node": original, "type": kind,
                 "reason": "this node sent its errors to a second output in n8n; it needs a directly mapped node with an error branch (On error: Route error branch)" }));
         }
@@ -2538,6 +2616,11 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
                 zone.chars().take(64).collect::<String>()) })),
         None => {}
     }
+    let direct_graph = placeholders == 0
+        && orphans.is_empty()
+        && !unresolved_error
+        && dropped.iter().all(|node| folded.contains(node));
+    apply_item_settings(&mut workflow, &item_settings, direct_graph, &mut pending);
     let validation = serde_json::from_value::<Workflow>(workflow.clone())
         .map_err(|error| error.to_string())
         .and_then(|parsed| {

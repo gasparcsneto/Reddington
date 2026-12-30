@@ -99,10 +99,12 @@ def test_converted_branch(base):
     result = call(base, "/api/integrations/n8n/convert", method="POST", payload={"workflow": export})
     assert result["report"]["valid"], result
     pending = json.dumps(result["report"]["pending"])
-    assert "Execute Once" in pending and "Always Output Data" in pending, pending
+    assert "Execute Once" not in pending and "Always Output Data" not in pending, pending
     flow = result["workflow"]
-    assert flow["permission_mode"] == "plan", flow
-    assert next(node for node in flow["nodes"] if node["id"] == "process")["on_error"] == "route_error", flow
+    assert flow["permission_mode"] == "plan" and flow["item_mode"], flow
+    process = next(node for node in flow["nodes"] if node["id"] == "process")
+    assert process["on_error"] == "route_error", flow
+    assert process["execute_once"] and process["always_output_data"], process
     assert {"from": "process", "from_port": "error", "to": "recover", "to_port": "main"} in flow["edges"]
     flow["permission_mode"] = "full_access"
     save(base, flow)

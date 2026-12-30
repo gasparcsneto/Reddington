@@ -770,6 +770,11 @@ pub(crate) fn seed_run(
     replay_of: Option<i64>,
 ) -> Result<i64> {
     if selected.workflow.item_mode {
+        if permission::is_plan(permission::workflow_mode(&selected.workflow)) {
+            return Err(Error::Invalid(
+                "preview this item-mode plan or publish an executable revision before starting a run".into(),
+            ));
+        }
         crate::workflow_items::validate_input(&request.input, request.stop_after.as_deref())?;
     }
     tx.execute(

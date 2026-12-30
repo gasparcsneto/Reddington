@@ -2,11 +2,15 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 208: import item settings safely
+
+Use **Preview conversion** in the Integrations panel to check the n8n export. A directly mapped graph of triggers, Set nodes and conditions carries the item switches into the imported Plan. Review the option in the node editor and use **Preview plan** to inspect the saved graph. Publish an executable revision before starting a run from Canvas or Chat. The conversion report lists flags that need manual review when the graph uses an unadapted node or an ambiguous error branch.
+
 ## Phase 207: configure what a node emits
 
 With **Track paired workflow items** enabled, open an action node and choose **Execute Once** to take the first input item in connection order. Enable **Always Output Data** to emit an empty object when the step would produce zero items. The object has no source link. An empty condition emits the synthetic item on its first output (**True**). Save the graph to apply these options in Canvas and workflow Chat.
 
-Set **On error** to stop, keep going through the primary output, or take a connected **error** output. The error path runs after configured retries and includes sanitized failure information. An n8n import keeps a directly mapped wired error output. The conversion report calls out item settings to apply after checking that the graph supports item mode.
+Set **On error** to stop, keep going through the primary output, or take a connected **error** output. The error path runs after configured retries and includes sanitized failure information. An n8n import keeps a directly mapped wired error output. See Phase 208 for item-mode imports.
 
 ## Phase 206: track the sources of workflow items
 

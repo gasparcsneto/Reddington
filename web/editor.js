@@ -5440,7 +5440,9 @@ for (const id of [
 }
 function syncRunLabel() {
   const plan = (byId('permission-mode').value || 'auto') === 'plan'
-  byId('run').textContent = plan ? 'Preview plan' : '▶ Execute workflow'
+  const run = byId('run')
+  run.textContent = plan ? 'Preview plan' : '▶ Execute workflow'
+  run.setAttribute('aria-label', plan ? 'Preview plan' : 'Run workflow')
 }
 byId('permission-mode').onchange = action(() => {
   if (!state.doc) return
