@@ -830,6 +830,11 @@ impl Workflow {
                 (4..=MAX_SCHEMA, NodeKind::Wait, Some(Port::Main))
                 | (5..=MAX_SCHEMA, NodeKind::Join, Some(Port::Main))
                 | (6..=MAX_SCHEMA, NodeKind::Batch, Some(Port::Main)) => true,
+                (12..=MAX_SCHEMA, _, Some(port))
+                    if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
+                {
+                    true
+                }
                 (11..=MAX_SCHEMA, NodeKind::Switch, Some(port)) => {
                     from.switch.as_ref().is_some_and(|binding| {
                         binding
@@ -837,11 +842,6 @@ impl Workflow {
                             .iter()
                             .any(|branch| branch == port.as_str())
                     })
-                }
-                (12..=MAX_SCHEMA, _, Some(port))
-                    if crate::workflow_resilience::error_port_allowed(from, port.as_str()) =>
-                {
-                    true
                 }
                 (1 | 2, _, None) => true,
                 _ => false,

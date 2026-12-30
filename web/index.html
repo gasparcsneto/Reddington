@@ -2962,6 +2962,13 @@
         <label for="switch-default">Default branch
           <input id="switch-default" maxlength="64" spellcheck="false" value="default">
         </label>
+        <label for="switch-item-routing" id="switch-item-routing-control" hidden>Item routing
+          <select id="switch-item-routing">
+            <option value="">Default branch receives empty results</option>
+            <option value="first_output">First branch receives empty results</option>
+            <option value="discard_unmatched">Discard unmatched items</option>
+          </select>
+        </label>
         <pre id="switch-node-trace" aria-label="Selected switch decision">Select a run to inspect this switch.</pre>
       </section>
       <section id="subworkflow-fields" hidden>

@@ -5,6 +5,7 @@ use crate::model::{
 use crate::ports::{Failure, NodeExecutor};
 use crate::sqlite::decode;
 use crate::workflow_conditions::Port;
+use crate::workflow_switch::ItemSwitchRouting;
 use rusqlite::{Transaction, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -67,6 +68,16 @@ struct Item {
 
 pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
     for node in &workflow.nodes {
+        if !workflow.item_mode
+            && node
+                .switch
+                .as_ref()
+                .is_some_and(|switch| switch.item_routing.is_some())
+        {
+            return Err(Error::Invalid(
+                "switch item routing requires item mode".into(),
+            ));
+        }
         if node
             .http
             .as_ref()
@@ -300,6 +311,11 @@ pub(crate) fn execute(
     if items.len() > MAX_ITEMS {
         return Err(Failure::InvalidOutput);
     }
+    let discard_unmatched = node.kind == NodeKind::Switch
+        && node
+            .switch
+            .as_ref()
+            .is_some_and(|switch| switch.item_routing == Some(ItemSwitchRouting::DiscardUnmatched));
     for item in &mut items {
         item.json = executor.execute(node, std::mem::take(&mut item.json))?;
         match node.kind {
@@ -313,11 +329,18 @@ pub(crate) fn execute(
             }
             NodeKind::Switch => {
                 let binding = node.switch.as_ref().ok_or(Failure::InvalidOutput)?;
-                let (branch, _) = binding.select(&item.json);
-                item.port = Some(Port::parse(&branch).map_err(|_| Failure::InvalidOutput)?);
+                let (branch, matched) = binding.select(&item.json);
+                item.port = if discard_unmatched && matched.is_none() {
+                    None
+                } else {
+                    Some(Port::parse(&branch).map_err(|_| Failure::InvalidOutput)?)
+                };
             }
             _ => {}
         }
+    }
+    if discard_unmatched {
+        items.retain(|item| item.port.is_some());
     }
     pack(items).map_err(|_| Failure::InvalidOutput)
 }
@@ -396,16 +419,36 @@ pub(crate) fn transform(
     output.finish()
 }
 
-pub(crate) fn ensure_output(node: &Node, output: &mut Payload) -> Result<()> {
+pub(crate) fn ensure_output(
+    node: &Node,
+    input: Option<&Payload>,
+    output: &mut Payload,
+) -> Result<()> {
     if node.always_output_data
         && output
             .get("items")
             .and_then(Value::as_array)
             .is_some_and(Vec::is_empty)
     {
+        let paired = if node
+            .switch
+            .as_ref()
+            .is_some_and(|switch| switch.item_routing.is_some())
+        {
+            let input =
+                input.ok_or_else(|| Error::Storage("switch item input is missing".into()))?;
+            let mut seen = BTreeSet::new();
+            unpack(input.clone())?
+                .into_iter()
+                .flat_map(|item| item.paired)
+                .filter(|link| seen.insert(link.clone()))
+                .collect()
+        } else {
+            Vec::new()
+        };
         *output = pack(vec![Item {
             json: Payload::new(),
-            paired: Vec::new(),
+            paired,
             port: primary_port(node)?,
         }])?;
     }
@@ -420,7 +463,16 @@ fn primary_port(node: &Node) -> Result<Option<Port>> {
                 .switch
                 .as_ref()
                 .ok_or_else(|| Error::Invalid("switch binding is missing".into()))?;
-            Ok(Some(Port::parse(&binding.default_branch)?))
+            let branch = if binding.item_routing.is_some() {
+                &binding
+                    .rules
+                    .first()
+                    .ok_or_else(|| Error::Invalid("switch requires a first rule".into()))?
+                    .branch
+            } else {
+                &binding.default_branch
+            };
+            Ok(Some(Port::parse(branch)?))
         }
         _ => Ok(None),
     }
@@ -473,7 +525,8 @@ pub(crate) fn resolved_ports(node: &Node, output: &Payload) -> Result<Vec<Port>>
         NodeKind::Switch => Some(
             node.switch
                 .as_ref()
-                .ok_or_else(|| Error::Invalid("switch binding is missing".into()))?,
+                .ok_or_else(|| Error::Invalid("switch binding is missing".into()))?
+                .branches(),
         ),
         _ => return Ok(vec![Port::Main]),
     };
@@ -481,14 +534,8 @@ pub(crate) fn resolved_ports(node: &Node, output: &Payload) -> Result<Vec<Port>>
     for item in unpack(output.clone())? {
         let port = item
             .port
-            .filter(|port| match switch {
-                Some(binding) => {
-                    binding.default_branch == port.as_str()
-                        || binding
-                            .rules
-                            .iter()
-                            .any(|rule| rule.branch == port.as_str())
-                }
+            .filter(|port| match &switch {
+                Some(branches) => branches.iter().any(|branch| branch == port.as_str()),
                 None => matches!(port, Port::True | Port::False),
             })
             .ok_or_else(|| Error::Invalid("item has no declared branch port".into()))?;

@@ -158,7 +158,7 @@ fn advance(
             "items".into(),
             Value::Array(batches.into_iter().flatten().collect()),
         )]);
-        crate::workflow_items::ensure_output(node, &mut output)?;
+        crate::workflow_items::ensure_output(node, None, &mut output)?;
         output
     } else {
         Payload::from_iter([

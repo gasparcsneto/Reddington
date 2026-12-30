@@ -2,9 +2,19 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 223: reconcile an interrupted HTTP item batch before replay
+
+If a mutating item batch was interrupted, inspect its receipts before replaying. An acknowledged or indeterminate effect on the unfinished source prevents single and bulk replay, and the error lists the operation ID to reconcile. A proven unsent receipt allows replay. The recovery worker keeps the earlier receipts and stops before dispatching any further item.
+
+## Phase 222: choose where a Switch sends an empty item result
+
+In an item-mode Switch, choose **First branch receives empty results** to keep the default branch for unmatched items and reserve the first port for a synthetic empty item. Choose **Discard unmatched items** to remove the default output. With **Always Output Data** enabled, both choices emit one empty item on the first port only when every port has no results. The synthetic item carries links to the inputs received after **Execute Once**. Canvas and workflow Chat use the saved setting. Older revisions still send synthetic items to their default branch.
+
+Connect a handler to **error** on a Switch with **On error → Route error branch**. This output runs when the Switch fails. A successful empty batch still follows the selected item routing.
+
 ## Phase 220: preserve Execute Once in a compatible Switch import
 
-Preview the conversion of a workflow with a first-match Switch. When its comparisons are strict and case-sensitive and the fallback mapping is compatible, the converter retains **Execute Once** in the saved Plan. Publish an executable revision after reviewing its routes. Multiple matching outputs, loose comparison and the original Switch's Always Output Data setting still require manual review.
+Preview the conversion of a workflow with a first-match Switch. When its comparisons are strict and case-sensitive and the fallback mapping is compatible, the converter retains **Execute Once** in the saved Plan. Publish an executable revision after reviewing its routes. Multiple matching outputs, loose comparison and the source Switch's Always Output Data setting still require manual review.
 
 ## Phase 219: set a ceiling for a mutating HTTP item batch
 

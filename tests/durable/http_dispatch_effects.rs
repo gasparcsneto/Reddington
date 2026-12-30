@@ -1,10 +1,10 @@
 use super::{Database, ExecutionQueue, Failure, Publication, StartRun, WorkflowStore, json};
 use reddington::dispatch_receipts::{EffectAdmission::Dispatch, EffectOrigin, EffectOutcome};
-use reddington::model::{Claim, Payload};
+use reddington::model::{Claim, Error, Payload};
 use reddington::sqlite::SqliteStore;
 
-fn claim_http(store: &mut SqliteStore) -> Claim {
-    let workflow = serde_json::from_value(json!({
+fn claim_http(store: &mut SqliteStore, item_batch: bool) -> Claim {
+    let mut workflow = json!({
         "schema_version": 32,
         "id": "http-fixture",
         "name": "HTTP fixture",
@@ -16,7 +16,17 @@ fn claim_http(store: &mut SqliteStore) -> Claim {
                      "pagination":{"mode":"page_number","param":"page","max_pages":2}}}
         ],
         "edges":[{"from":"start","from_port":"main","to":"http","to_port":"main"}]
-    })).unwrap();
+    });
+    let input = if item_batch {
+        workflow["item_mode"] = json!(true);
+        let binding = workflow["nodes"][1]["http"].as_object_mut().unwrap();
+        binding.remove("pagination");
+        binding.insert("max_mutating_items".into(), json!(3));
+        serde_json::from_value(json!({"items":[{}, {}, {}]})).unwrap()
+    } else {
+        Payload::new()
+    };
+    let workflow = serde_json::from_value(workflow).unwrap();
     store
         .publish(Publication {
             workflow,
@@ -31,13 +41,13 @@ fn claim_http(store: &mut SqliteStore) -> Claim {
                 revision: None,
                 idempotency_key: None,
                 stop_after: None,
-                input: Payload::new(),
+                input,
             },
             10,
         )
         .unwrap();
     let start = store.claim("worker", 10).unwrap().unwrap();
-    store.finish(&start, &Payload::new(), 11).unwrap();
+    store.finish(&start, &start.input, 11).unwrap();
     store.claim("worker", 12).unwrap().unwrap()
 }
 
@@ -62,7 +72,7 @@ fn start_page(store: &mut SqliteStore, claim: &Claim, position: u32, now: i64) -
 fn a_proven_unsent_first_request_can_retry() {
     let db = Database::new();
     let mut store = db.open();
-    let first = claim_http(&mut store);
+    let first = claim_http(&mut store, false);
     let receipt = start_page(&mut store, &first, 1, 13);
     store
         .settle_dispatch(&first, &receipt, EffectOutcome::NotSent, 14)
@@ -83,7 +93,7 @@ fn a_proven_unsent_first_request_can_retry() {
 fn a_local_failure_on_page_two_cannot_repeat_an_acknowledged_page() {
     let db = Database::new();
     let mut store = db.open();
-    let claim = claim_http(&mut store);
+    let claim = claim_http(&mut store, false);
     let first = start_page(&mut store, &claim, 1, 13);
     store
         .settle_dispatch(&claim, &first, EffectOutcome::Acknowledged, 14)
@@ -107,7 +117,7 @@ fn a_local_failure_on_page_two_cannot_repeat_an_acknowledged_page() {
 fn a_request_prepared_in_the_previous_workspace_cannot_dispatch() {
     let db = Database::new();
     let mut store = db.open();
-    let claim = claim_http(&mut store);
+    let claim = claim_http(&mut store, false);
     let workspace = serde_json::from_value(json!({"id":"other","name":"Other"})).unwrap();
     store.create_studio_workspace(workspace, 13).unwrap();
     store
@@ -133,4 +143,61 @@ fn a_request_prepared_in_the_previous_workspace_cannot_dispatch() {
         )
         .unwrap();
     assert_eq!(receipts, 0);
+}
+
+#[test]
+fn cancelling_between_items_preserves_the_first_receipt_and_fences_the_second() {
+    let db = Database::new();
+    let mut store = db.open();
+    let claim = claim_http(&mut store, true);
+    let first = start_page(&mut store, &claim, 1, 13);
+    store
+        .settle_dispatch(&claim, &first, EffectOutcome::Acknowledged, 14)
+        .unwrap();
+    assert_eq!(store.cancel(claim.run_id, 15).unwrap().state, "cancelled");
+    assert!(matches!(
+        store.prepare_item_http(&claim, &Payload::new(), 16),
+        Err(Error::StaleLease)
+    ));
+    assert!(matches!(
+        store.begin_dispatch(
+            &claim,
+            EffectOrigin::Http {
+                workspace: "default",
+                position: 2
+            },
+            16,
+        ),
+        Err(Error::StaleLease)
+    ));
+    drop(store);
+    let mut reopened = db.open();
+    let page = reopened
+        .dispatch_receipt_page(claim.run_id, "default", None, None)
+        .unwrap();
+    let rows = serde_json::to_value(page).unwrap();
+    let receipts = rows["receipts"].as_array().unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert_eq!(receipts[0]["operation_id"], first);
+    assert_eq!(receipts[0]["position"], 1);
+    assert_eq!(receipts[0]["state"], "acknowledged");
+    assert!(matches!(
+        reopened.replay(claim.run_id, 17),
+        Err(Error::Conflict(reason)) if reason.ends_with(&first)
+    ));
+    assert!(reopened.claim("retry", 18).unwrap().is_none());
+}
+
+#[test]
+fn an_unfinished_item_batch_with_only_a_proven_unsent_receipt_can_replay() {
+    let db = Database::new();
+    let mut store = db.open();
+    let claim = claim_http(&mut store, true);
+    let first = start_page(&mut store, &claim, 1, 13);
+    store
+        .settle_dispatch(&claim, &first, EffectOutcome::NotSent, 14)
+        .unwrap();
+    store.cancel(claim.run_id, 15).unwrap();
+    let replay = store.replay(claim.run_id, 16).unwrap();
+    assert_ne!(replay.run_id, claim.run_id);
 }

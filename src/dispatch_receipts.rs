@@ -1,6 +1,6 @@
 //! Durable admission and settlement for leased outbound operations.
 
-use crate::model::{Claim, Error, Node, NodeKind, Result, valid_id};
+use crate::model::{Claim, Error, Node, NodeKind, Result, Workflow, valid_id};
 use crate::sqlite::{SqliteStore, valid_lease};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
@@ -174,6 +174,38 @@ pub(crate) fn pending(
             |row| row.get(0),
         )
         .optional()?)
+}
+
+pub(crate) fn check_item_batch_replay(
+    conn: &Connection,
+    source: i64,
+    workflow: &Workflow,
+) -> Result<()> {
+    let mut batches = workflow
+        .nodes
+        .iter()
+        .filter(|node| {
+            node.http
+                .as_ref()
+                .is_some_and(|binding| binding.max_mutating_items.is_some())
+        })
+        .peekable();
+    if batches.peek().is_none() {
+        return Ok(());
+    }
+    let completed: bool = conn.query_row(
+        "SELECT state='succeeded' FROM runs WHERE id=?1",
+        [source],
+        |row| row.get(0),
+    )?;
+    if !completed {
+        for node in batches {
+            if let Some(operation) = pending(conn, source, &node.id, None)? {
+                return Err(Error::Conflict(reconciliation_reason(&operation)));
+            }
+        }
+    }
+    Ok(())
 }
 
 pub(crate) fn interrupt(
