@@ -2021,6 +2021,11 @@
         <label for="http-timeout">Timeout ms
           <input id="http-timeout" type="number" min="100" max="30000" step="100" value="10000">
         </label>
+        <label id="http-max-mutating-items-row" for="http-max-mutating-items" hidden>
+          Maximum requests per item batch
+          <input id="http-max-mutating-items" type="number" min="2" max="16" step="1">
+          <span class="field-hint">Set a ceiling from 2 to 16 and turn off Execute Once to allow several requests. The node approval covers the batch up to this ceiling.</span>
+        </label>
         <label class="checkbox-row" for="http-allow-private">
           <input id="http-allow-private" type="checkbox">
           Allow private hosts

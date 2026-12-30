@@ -330,11 +330,17 @@ impl SqliteStore {
                     .http
                     .as_ref()
                     .ok_or_else(|| Error::Invalid("missing HTTP effect binding".into()))?;
-                let pages = binding
-                    .pagination
-                    .as_ref()
-                    .map_or(1, |pagination| pagination.max_pages);
-                if !binding.method.mutating() || !(1..=pages).contains(&position) {
+                let maximum = if claim.item_mode {
+                    let batch = claim
+                        .input
+                        .get("items")
+                        .and_then(serde_json::Value::as_array);
+                    let items = batch.map_or(0, Vec::len) as u32;
+                    items.min(binding.max_mutating_items.unwrap_or(1))
+                } else {
+                    binding.pagination.as_ref().map_or(1, |page| page.max_pages)
+                };
+                if !binding.method.mutating() || !(1..=maximum).contains(&position) {
                     return Err(Error::Invalid("invalid HTTP effect position".into()));
                 }
                 (

@@ -365,6 +365,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - GET dispatches sequentially under one timeout budget for the node's attempt, with a lease check before each request and the existing cancellation of the worker future. The worker measures each encoded result with its lineage and stops before the next request if the aggregate exceeds 64 KiB. Successful results are committed as a batch. A retry may repeat reads already made by the failed attempt, according to the saved retry policy.
 - GET bodies, pagination and saved response files still use the legacy contract. Phase 214 supports a mutating HTTP request on the first item.
 
+### Limits of mutating HTTP item batches (Phase 219)
+
+- The explicit ceiling is 2 to 16 requests. The full input count is checked before a request is sent. The node uses one approved run scope and checks the workspace and worker lease for each dispatch. Execute Once continues to use one item.
+- Requests are sequential. The worker gives each transport call the remaining batch budget. It lets an admitted transport outcome settle its receipt. An input preparation error before the first dispatch can follow the saved retry policy. A confirmed or indeterminate prefix prevents the batch from automatically repeating after failure, including on local output overflow. A new explicit run has its own receipt scope.
+- Pagination and saved responses still use the legacy HTTP contract. The local test exercises controlled HTTP peers and the existing receipt and approval paths.
+
 ### Limits of deactivation in item workflows (Phase 218)
 
 - Deactivation passes the existing inputs of a supported action. It creates no synthetic item for an empty input. Root nodes, conditions, Switch and Join keep their control semantics.
@@ -379,7 +385,7 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 - The loopback laboratory observed the request before cancellation and verified that the client closed the socket. After a process restart, both an explicitly cancelled run and a killed worker retained the same operation ID. The crash check advances the persisted lease deadline in the test database to shorten recovery.
 - An acknowledged response that exceeds the 64 KiB local output cap stops for reconciliation when a retry is configured. With zero retries, Continue reports the local failure. The peer saw one request in each case.
-- A three-second run ceiling closes a held request whose transport timeout is fifteen seconds. The indeterminate receipt survives restart. These checks cover Execute Once on a synthetic peer. Several mutating items still require separate qualification.
+- A three-second run ceiling closes a held request whose transport timeout is fifteen seconds. The indeterminate receipt survives restart. These checks cover Execute Once on a synthetic peer. Phase 219 qualifies a separate, bounded item batch path.
 
 ### Limits of local item transforms (Phase 215)
 
@@ -388,8 +394,8 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 
 ### Limits of HTTP receipts for the first item (Phase 214)
 
-- Mutating item-mode nodes require Execute Once. The existing approval and workspace checks apply. The driver persists the receipt at position one and settles it under its own transport timeout. It does not run under the outer timeout for read batches.
-- A lost acknowledgement leaves an indeterminate result and requires reconciliation before another dispatch. This validates one mutating item per attempt under the existing durable contract. Several mutating items, pagination and saved responses are outside this adapter.
+- With Execute Once, the existing approval and workspace checks apply. The driver persists the receipt at position one and settles it under its own transport timeout. It does not run under the outer timeout for read batches.
+- A lost acknowledgement leaves an indeterminate result and requires reconciliation before another dispatch. Phase 219 adds the explicit item batch path. Pagination and saved responses remain outside both item adapters.
 
 ### Limits of item settings on expanded templates (Phase 210)
 

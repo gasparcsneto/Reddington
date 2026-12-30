@@ -67,6 +67,16 @@ struct Item {
 
 pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
     for node in &workflow.nodes {
+        if node
+            .http
+            .as_ref()
+            .is_some_and(|binding| binding.max_mutating_items.is_some())
+            && (!workflow.item_mode || node.execute_once)
+        {
+            return Err(Error::Invalid(
+                "max_mutating_items requires item mode with Execute Once turned off".into(),
+            ));
+        }
         if (node.execute_once || node.always_output_data)
             && (!workflow.item_mode || crate::workflow_nodes::node_is_root(node.kind))
         {
@@ -125,7 +135,7 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
         }
         if node.kind == NodeKind::Http && !crate::workflow_http::supports_item_dispatch(node) {
             return Err(Error::Invalid(
-                "item-mode HTTP requires GET without a body or Execute Once for a mutating method; pagination and saved files are unavailable".into(),
+                "item-mode HTTP requires GET without a body or an explicit mutating mode (Execute Once or max_mutating_items); pagination and saved files are unavailable".into(),
             ));
         }
         if node.kind == NodeKind::Batch

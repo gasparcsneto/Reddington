@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 219: set a ceiling for a mutating HTTP item batch
+
+In an item workflow, turn off **Execute Once** on a mutating HTTP node and set **Maximum requests per item batch** to a value from 2 to 16. A batch exceeding this ceiling fails before sending a request. The node approval covers the batch up to that ceiling. Requests are sent in item order, with one recorded position per request, and share the node's timeout budget. If a dispatch may have occurred and the step fails, inspect the receipts for the completed prefix and reconcile them before starting another run. Workflow Chat uses the same saved limits.
+
 ## Phase 218: deactivate an action in an item workflow
 
 Use **Deactivate** on an action available in item mode. In Canvas and workflow Chat, the inactive action passes on all of its items with their origin links. Its **Execute Once** and **Always Output Data** settings take effect when the action is active. A deactivated HTTP action skips request preparation, approval and dispatch.
