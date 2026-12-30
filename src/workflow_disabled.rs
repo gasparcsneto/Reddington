@@ -1,7 +1,8 @@
 //! Deactivated nodes: kept in the workflow, skipped by a run. A deactivated
 //! node hands on what it received, unchanged, as if it were not there.
-use crate::model::{Error, Node, NodeKind, Payload, Result};
-use crate::sqlite::{decode, event, finish_step};
+use crate::model::{Error, Node, NodeKind, Payload, Result, validate_payload};
+use crate::sqlite::{decode, event, finish_step_with_ports};
+use crate::workflow_conditions::Port;
 use rusqlite::{OptionalExtension, Transaction, params};
 
 /// The workflow schema that introduced `disabled` on a node.
@@ -47,11 +48,12 @@ pub fn validate_node(node: &Node, schema_version: u32) -> Result<()> {
 pub(crate) fn settle_step(
     tx: &Transaction<'_>,
     run: i64,
-    node_id: &str,
+    node: &Node,
     parent: Option<&str>,
     now: i64,
+    item_mode: bool,
 ) -> Result<()> {
-    hand_on(tx, run, node_id, parent, "step.deactivated", now)
+    hand_on(tx, run, node, parent, "step.deactivated", now, item_mode)
 }
 
 /// Settles a ready step with what it received, without running its node, and
@@ -60,16 +62,37 @@ pub(crate) fn settle_step(
 pub(crate) fn hand_on(
     tx: &Transaction<'_>,
     run: i64,
-    node_id: &str,
+    node: &Node,
     parent: Option<&str>,
     kind: &str,
     now: i64,
+    item_mode: bool,
 ) -> Result<()> {
+    let node_id = &node.id;
     crate::workflow_resilience::mark_started(tx, run, node_id, now)?;
-    match received(tx, run, parent)? {
+    let input = if item_mode {
+        // Deactivation passes every input, even if the active node would
+        // have selected just one. Collect the same links a worker would use.
+        let mut skipped = node.clone();
+        skipped.execute_once = false;
+        crate::workflow_items::claim_input(tx, run, &skipped, "")
+            .ok()
+            .filter(|input| validate_payload(input).is_ok())
+    } else {
+        received(tx, run, parent)?
+    };
+    match input {
         Some(input) => {
             event(tx, run, Some(node_id), kind, now)?;
-            finish_step(tx, run, node_id, &input, now)
+            let ports = [Port::Main];
+            finish_step_with_ports(
+                tx,
+                run,
+                node_id,
+                &input,
+                item_mode.then_some(ports.as_slice()),
+                now,
+            )
         }
         // What the node before it wrote cannot be read: this run fails here.
         // Passed up, the error would fail the claim for every run.

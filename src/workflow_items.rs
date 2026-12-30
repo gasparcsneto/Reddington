@@ -105,8 +105,7 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                 | NodeKind::Loop
                 | NodeKind::Transform
                 | NodeKind::Http
-        ) || node.disabled
-            || crate::workflow_pin::is_pinned(node)
+        ) || crate::workflow_pin::is_pinned(node)
             || node.output_schema.is_some()
         {
             return Err(Error::Invalid(format!(

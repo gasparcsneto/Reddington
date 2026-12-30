@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Deactivate actions in item workflows (Phase 218)
+
+- A deactivated item action passes on every input and its origin link. The runtime handles deactivation before approving or dispatching an action, so a disabled HTTP step creates no request or receipt.
+
 ### Named Switch routes for workflow items (Phase 217)
 
 - Switch applies the first matching rule independently to each item and preserves its origin link. Execute Once selects a single input. Always Output Data sends an unpaired empty item to the configured fallback.

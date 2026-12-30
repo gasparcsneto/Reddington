@@ -37,11 +37,13 @@ class Phase82ContractTests(unittest.TestCase):
         engine = read("src/permission.rs")
         settle = engine[engine.index("pub(crate) fn settle_run("):]
         self.assertIn(".map(|node| crate::workflow_stop_after::scope(&workflow, &node));", settle)
-        off = settle.index("crate::workflow_disabled::settle_step(tx, run, &node_id, parent.as_deref(), now)?;")
+        off = settle.index("crate::workflow_disabled::settle_step(")
         outside = settle.index(".is_some_and(|scope| !scope.contains(&node_id))")
         gate = settle.index("let mode = effective_mode(&workflow, node);")
         # After a deactivated node is settled and before any permission gate.
         self.assertLess(off, outside)
+        disabled_call = "".join(settle[off:outside].split())
+        self.assertIn("settle_step(tx,run,node,parent.as_deref(),now,workflow.item_mode,)?;", disabled_call)
         self.assertLess(outside, gate)
         self.assertIn("&& crate::workflow_disabled::can_deactivate(node.kind)", settle[outside:gate])
         self.assertIn("crate::workflow_stop_after::NOT_RUN,", settle[outside:gate])
