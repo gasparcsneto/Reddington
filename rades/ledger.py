@@ -15,6 +15,7 @@ FAILURES = (
     "permission", "security", "licensing", "budget", "human",
 )
 MAX_ATTEMPTS = 3
+MAX_LEASE_SECONDS = 86_400
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS objective (
     id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -112,7 +113,7 @@ def record(db, task_id, kind, now, detail):
 
 
 def claim(db, hypothesis, seconds, now):
-    if not hypothesis.strip() or not 1 <= seconds <= 86400:
+    if not hypothesis.strip() or not 1 <= seconds <= MAX_LEASE_SECONDS:
         raise ValueError("Use a nonempty hypothesis and a lease of 1–86400 seconds")
     if db.execute("SELECT id FROM task WHERE state = 'running'").fetchone():
         raise ValueError("A task is running. Check its lease and recover if expired.")
@@ -166,7 +167,7 @@ def transition(db, task_id, action, now, *, lease=None, evidence=None, failure=N
     return {"id": task_id, "state": state}
 
 
-def checkpoint(db, task_id, lease, reference, now):
+def checkpoint(db, task_id, lease, reference, now, *, renew_seconds=None):
     task = db.execute(
         "SELECT lease_hash, lease_until FROM task WHERE id=? AND state='running'", (task_id,)
     ).fetchone()
@@ -176,7 +177,24 @@ def checkpoint(db, task_id, lease, reference, now):
         raise ValueError("Current, unexpired lease required")
     if not reference.strip():
         raise ValueError("Provide a checkpoint reference")
-    record(db, task_id, "checkpoint", now, {"reference": reference})
+    detail = {"reference": reference}
+    if renew_seconds is not None:
+        started = db.execute(
+            "SELECT timestamp FROM event WHERE task_id=? AND kind='start' ORDER BY seq DESC LIMIT 1",
+            (task_id,),
+        ).fetchone()
+        deadline = now + renew_seconds
+        if started is None or not task["lease_until"] < deadline <= started["timestamp"] + MAX_LEASE_SECONDS:
+            raise ValueError("A renewal must extend the lease within 86400 seconds of its start")
+        changed = db.execute(
+            "UPDATE task SET lease_until=? WHERE id=? AND state='running' AND lease_hash=? AND lease_until=?",
+            (deadline, task_id, task["lease_hash"], task["lease_until"]),
+        ).rowcount
+        if changed != 1:
+            raise ValueError("Lease changed before renewal")
+        detail.update(previous_lease_until=task["lease_until"], lease_until=deadline)
+    record(db, task_id, "checkpoint", now, detail)
+    return detail
 
 
 def status(db, *, include_events=True):
@@ -224,6 +242,8 @@ def cli():
             command.add_argument("--lease", required=True)
         if action == "fail":
             command.add_argument("--failure", required=True, choices=FAILURES)
+        if action == "checkpoint":
+            command.add_argument("--renew-seconds", type=int)
     args = parser.parse_args()
 
     os.umask(0o077)
@@ -248,8 +268,12 @@ def cli():
                 elif args.action == "start":
                     result = claim(db, args.hypothesis, args.seconds, now)
                 elif args.action == "checkpoint":
-                    checkpoint(db, args.task, args.lease, args.reference, now)
+                    detail = checkpoint(
+                        db, args.task, args.lease, args.reference, now, renew_seconds=args.renew_seconds
+                    )
                     result = {"id": args.task, "checkpoint": args.reference}
+                    if "lease_until" in detail:
+                        result["lease_until"] = detail["lease_until"]
                 else:
                     result = transition(
                         db, args.task, args.action, now, lease=getattr(args, "lease", None),
