@@ -4,7 +4,7 @@ This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26
 
 ## Phase 212: read HTTP in item order
 
-In item mode, a GET node reads its items in order with one timeout for the sequence. The runtime checks authorization and the worker lease at each request. Cancelling the run stops the sequence. Use **Execute Once** for the first item only and **Always Output Data** for an empty batch without a request.
+In item mode, a GET node reads its items in order with one timeout for the sequence. The runtime checks authorization and the worker lease at each request. Cancelling the run stops the sequence. If the combined output and its source links exceed the 64 KiB payload cap, the worker stops sending requests and reports the failure. Use **Execute Once** for the first item only and **Always Output Data** for an empty batch without a request.
 
 ## Phase 211: read HTTP for the first item
 

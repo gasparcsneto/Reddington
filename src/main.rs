@@ -2137,7 +2137,7 @@ async fn settle_http_items(store: Store, claim: model::Claim) -> ApiResult<()> {
     use reddington::workflow_http;
 
     let outcome = match workflow_http::claim_read_inputs(&claim) {
-        Ok(inputs) => {
+        Ok((inputs, mut outputs)) => {
             let timeout_ms = claim
                 .node
                 .http
@@ -2145,7 +2145,6 @@ async fn settle_http_items(store: Store, claim: model::Claim) -> ApiResult<()> {
                 .map_or(0, |binding| binding.timeout_ms);
             let remaining = claim.deadline_ms.saturating_sub(now_ms()).max(0) as u64;
             let batch = async {
-                let mut outputs = Vec::with_capacity(inputs.len());
                 for (index, input) in inputs.into_iter().enumerate() {
                     let request = {
                         let held = claim.clone();
@@ -2167,9 +2166,12 @@ async fn settle_http_items(store: Store, claim: model::Claim) -> ApiResult<()> {
                             .map_err(|(failure, reason)| (failure, reason.map(str::to_owned)))?;
                     let output = workflow_http::apply_kept_response(input, response, None)
                         .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))?;
-                    outputs.push(output);
+                    outputs
+                        .push(output)
+                        .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))?;
                 }
-                workflow_http::item_read_output(&claim, outputs)
+                outputs
+                    .finish()
                     .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))
             };
             tokio::time::timeout(Duration::from_millis(timeout_ms.min(remaining)), batch)

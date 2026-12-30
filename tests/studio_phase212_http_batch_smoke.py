@@ -37,6 +37,14 @@ def exercise(base, site):
         [{"node": "start", "port": "main", "index": index}] for index in range(3)
     ]
 
+    site.body_sizes = {path: 25_000 for path in ("/size-one", "/size-two", "/size-three")}
+    before = len(site.seen)
+    save(base, graph("http-items-size", url, 2000))
+    oversized = run_to_end(base, "http-items-size", items("size-one", "size-two", "size-three", "size-four"))
+    failure = step(oversized, "read")["failure"]
+    assert oversized["state"] == "dead_letter" and "64 KiB batch output limit" in failure, (failure, site.seen)
+    assert site.seen[before:] == ["/size-one", "/size-two", "/size-three"], site.seen
+
     site.delays = {"/time-one": 0.15, "/time-two": 0.55}
     before = len(site.seen)
     save(base, graph("http-items-timeout", url, 600))

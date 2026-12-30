@@ -15,7 +15,7 @@ class HttpItemReadContract(unittest.TestCase):
         self.assertIn("dispatch_http_page(&store, &claim", branch)
         items = main.split("async fn settle_http_items(", 1)[1].split("async fn settle_claim(", 1)[0]
         self.assertLess(items.index("prepare_item_http"), items.index("dispatch_http_page"))
-        self.assertIn("item_read_output", items)
+        self.assertRegex(items, r"outputs\s*\.push\(output\)")
 
     def test_server_check_is_in_ci(self):
         ci = (ROOT / ".github/workflows/phase-0.yml").read_text()

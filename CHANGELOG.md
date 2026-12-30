@@ -13,7 +13,7 @@ Each phase landed as one pull request with its own smoke test in
 
 ### Bounded HTTP read batches (Phase 212)
 
-- A GET node can read workflow items in order under one timeout budget. It checks the worker lease before each request, preserves each response's item lineage and reuses the worker's run cancellation. Execute Once still limits the read to the first item.
+- A GET node can read workflow items in order under one timeout budget. It checks the worker lease before each request, includes lineage in a running output size limit and reuses the worker's run cancellation. Execute Once still limits the read to the first item.
 
 ### HTTP reads on the first workflow item (Phase 211)
 

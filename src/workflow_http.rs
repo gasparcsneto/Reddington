@@ -227,15 +227,13 @@ pub(crate) fn supports_item_read(node: &Node) -> bool {
     })
 }
 
-pub fn claim_read_inputs(claim: &crate::model::Claim) -> Result<Vec<Payload>> {
+pub use crate::workflow_items::BoundedItemOutput;
+
+pub fn claim_read_inputs(claim: &crate::model::Claim) -> Result<(Vec<Payload>, BoundedItemOutput)> {
     if !claim.item_mode || !supports_item_read(&claim.node) {
         return Err(Error::Invalid("unsupported HTTP item dispatch".into()));
     }
-    crate::workflow_items::input_objects(&claim.input)
-}
-
-pub fn item_read_output(claim: &crate::model::Claim, outputs: Vec<Payload>) -> Result<Payload> {
-    crate::workflow_items::replace_outputs(&claim.input, outputs)
+    BoundedItemOutput::start(&claim.input)
 }
 
 /// How a response is kept as a file.

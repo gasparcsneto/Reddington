@@ -18,7 +18,11 @@ class Site(BaseHTTPRequestHandler):
         delay = getattr(self.server, "delays", {}).get(self.path, 0.0)
         if delay:
             time.sleep(delay)
-        body = json.dumps({"path": self.path}).encode()
+        payload = {"path": self.path}
+        size = getattr(self.server, "body_sizes", {}).get(self.path, 0)
+        if size:
+            payload["large"] = "v" * size
+        body = json.dumps(payload).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
