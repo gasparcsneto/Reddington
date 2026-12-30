@@ -233,6 +233,7 @@ jobs:
           python3 tests/studio_phase207_item_settings_smoke.py
           python3 tests/studio_phase208_item_import_smoke.py
           python3 tests/studio_phase209_expanded_errors_smoke.py
+          python3 tests/studio_phase210_item_template_smoke.py
           python3 tests/studio_phase202_http_dispatch_receipts_smoke.py
           python3 tests/studio_phase201_mcp_effect_receipt_smoke.py
           python3 tests/studio_phase200_native_context_smoke.py

@@ -354,7 +354,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 ### Limits of error routing for expanded imports (Phase 209)
 
 - First produced input applies to schema 32 legacy Joins. It selects the first successfully produced payload in declared port order. Synthesized Joins cover enabled Set and Template chains within the existing eight-port and graph limits.
-- Unsupported mappings stay visible in the conversion report. An ambiguous external effect continues to stop before normal error routing. Automatic item settings for expanded templates still require an item-mode adapter.
+- Unsupported mappings stay visible in the conversion report. An ambiguous external effect continues to stop before normal error routing. Phase 210 adapts compatible templates.
+
+### Limits of item settings on expanded templates (Phase 210)
+
+- The adapter evaluates templates against their current item and workflow variables. Cross-node scope and Transform operations such as Respond still use the legacy payload contract.
+- A compatible imported chain selects the first input before any action and synthesizes an unpaired empty item at its final action if requested. The converter preserves the Plan gate and keeps warning about item flags on graphs with unsupported nodes.
 
 ### Limits of item settings in imported plans (Phase 208)
 

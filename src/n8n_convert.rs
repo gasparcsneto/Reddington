@@ -2060,7 +2060,7 @@ fn node_settings(source: &Value, name: &str, kind: &str, pending: &mut Vec<Value
 struct ImportedItemSettings<'a> {
     original: &'a str,
     kind: &'a str,
-    node: Option<String>,
+    stages: Option<(String, String)>,
     once: bool,
     always: bool,
 }
@@ -2074,16 +2074,15 @@ fn apply_item_settings(
     if requested.is_empty() {
         return;
     }
-    // A template, placeholder or legacy Join can consume a different shape
-    // from the item envelope. Keep the existing conversion in those cases.
     let compatible = direct_graph
-        && requested.iter().all(|setting| setting.node.is_some())
+        && requested.iter().all(|setting| setting.stages.is_some())
         && workflow["nodes"].as_array().is_some_and(|nodes| {
             nodes.iter().all(|node| {
                 matches!(
                     node["kind"].as_str(),
                     Some("manual" | "trigger" | "set" | "condition")
-                )
+                ) || node["transform"]["operation"] == "template"
+                    || node["join_first_produced"] == json!(true)
             })
         });
     if compatible {
@@ -2091,16 +2090,23 @@ fn apply_item_settings(
         candidate["schema_version"] = json!(MAX_SCHEMA);
         candidate["item_mode"] = json!(true);
         if let Some(nodes) = candidate["nodes"].as_array_mut() {
-            for setting in requested {
-                if let Some(node) = nodes
-                    .iter_mut()
-                    .find(|value| value["id"].as_str() == setting.node.as_deref())
+            for node in nodes {
+                // Only the converter's Set-chain error collectors set this
+                // flag. They have one produced branch, so item append keeps
+                // exactly that branch's items and their source ports.
+                if node["join_first_produced"] == json!(true)
+                    && let Some(node) = node.as_object_mut()
                 {
-                    if setting.once {
-                        node["execute_once"] = json!(true);
-                    }
-                    if setting.always {
-                        node["always_output_data"] = json!(true);
+                    node.remove("join_first_produced");
+                }
+                for setting in requested {
+                    if let Some((first, last)) = &setting.stages {
+                        if setting.once && node["id"] == *first {
+                            node["execute_once"] = json!(true);
+                        }
+                        if setting.always && node["id"] == *last {
+                            node["always_output_data"] = json!(true);
+                        }
                     }
                 }
             }
@@ -2405,18 +2411,12 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         let settings = node_settings(source_node, original, kind, &mut pending);
         let once = source_node.get("executeOnce") == Some(&json!(true));
         let always = source_node.get("alwaysOutputData") == Some(&json!(true));
-        if once || always {
-            let direct = !piece.placeholder
-                && piece.nodes.len() == 1
-                && matches!(piece.nodes[0]["kind"].as_str(), Some("set" | "condition"));
-            item_settings.push(ImportedItemSettings {
-                original,
-                kind,
-                node: direct.then(|| id.clone()),
-                once,
-                always,
+        let compatible_settings = !piece.placeholder
+            && !off
+            && piece.nodes.iter().all(|node| {
+                matches!(node["kind"].as_str(), Some("set" | "condition"))
+                    || node["transform"]["operation"] == "template"
             });
-        }
         let mut ids = Vec::new();
         let native_start = converted.len();
         for (step, mut value) in piece.nodes.into_iter().enumerate() {
@@ -2467,6 +2467,15 @@ pub fn convert_n8n_with(source: &Value, models: &Models) -> Result<Value> {
         }
         let first = ids.first().cloned().unwrap_or_default();
         let last = ids.last().cloned().unwrap_or_default();
+        if once || always {
+            item_settings.push(ImportedItemSettings {
+                original,
+                kind,
+                stages: compatible_settings.then(|| (first.clone(), last.clone())),
+                once,
+                always,
+            });
+        }
         let head = converted.iter().find(|value| value["id"] == json!(first));
         let mut entry = json!({ "node": original, "type": kind, "id": first,
             "kind": head.map_or(Value::Null, |value| value["kind"].clone()), "placeholder": piece.placeholder });

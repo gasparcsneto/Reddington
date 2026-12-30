@@ -68,10 +68,14 @@ def plan_and_run(base, database):
 
 
 def incompatible(base):
-    result = imported(base, "Item Flags and Template", template=True)
+    export = source("Flags and HTTP")
+    export["nodes"][1]["type"] = "n8n-nodes-base.httpRequest"
+    export["nodes"][1]["parameters"] = {"method": "GET", "url": "https://example.invalid/data"}
+    result = call(base, "/api/integrations/n8n/convert", method="POST",
+                  payload={"workflow": export})
     flow = result["workflow"]
     assert result["report"]["valid"] and flow["permission_mode"] == "plan", result
-    assert any(node["kind"] == "transform" for node in flow["nodes"]), flow
+    assert any(node["kind"] == "http" for node in flow["nodes"]), flow
     assert not flow.get("item_mode"), flow
     assert all(not (node.get("execute_once") or node.get("always_output_data")) for node in flow["nodes"])
     pending = json.dumps(result["report"]["pending"])
@@ -86,7 +90,7 @@ if __name__ == "__main__":
                 script = Path(__file__).parent / "e2e" / "phase208_item_import.cjs"
                 subprocess.run(["node", str(script)], check=True, timeout=100, env={
                     **os.environ, "REDDINGTON_PHASE208_BASE": base,
-                    "REDDINGTON_PHASE208_SOURCE": json.dumps(source("Browser First Item")),
+                    "REDDINGTON_PHASE208_SOURCE": json.dumps(source("Browser First Item", template=True)),
                 })
             else:
                 plan_and_run(base, database)
