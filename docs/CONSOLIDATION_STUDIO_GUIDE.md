@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 225: merge two lists inside an item
+
+In an item-mode workflow, choose **Merge Lists** in a Transform node. Set both list paths and, for matching modes, the key fields. The transform reads both arrays from the current item and returns its usual result field and input link. Append, Combine, Enrich and the two filtering modes use the same settings in Canvas and workflow Chat. **Execute Once** selects the first item. **Always Output Data** emits one empty object when the input batch is empty.
+
 ## Phase 224: use exact text operands in mapped expressions
 
 Use `{{input.text | replace: input.old, input.new}}` to replace text with values from the current input. Split and Join accept mapped separator strings. The preview, Canvas and workflow Chat use the same parser. The runtime reads arguments once and applies the usual input and result limits. A replacement containing braces stays literal.
