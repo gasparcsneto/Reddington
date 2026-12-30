@@ -215,25 +215,40 @@ pub struct HttpBinding {
     pub response_file: Option<ResponseFile>,
 }
 
-pub(crate) fn supports_item_read(node: &Node) -> bool {
+pub(crate) fn supports_item_dispatch(node: &Node) -> bool {
     node.http.as_ref().is_some_and(|binding| {
-        binding.method == HttpMethod::Get
-            && binding.body_json.is_none()
+        if binding.pagination.is_some() || binding.response_file.is_some() {
+            return false;
+        }
+        if binding.method.mutating() {
+            return node.execute_once;
+        }
+        binding.body_json.is_none()
             && binding.body_text.is_none()
             && binding.body_form.is_empty()
             && binding.body_multipart.is_empty()
-            && binding.pagination.is_none()
-            && binding.response_file.is_none()
     })
 }
 
 pub use crate::workflow_items::BoundedItemOutput;
 
-pub fn claim_read_inputs(claim: &crate::model::Claim) -> Result<(Vec<Payload>, BoundedItemOutput)> {
-    if !claim.item_mode || !supports_item_read(&claim.node) {
+pub fn claim_item_inputs(claim: &crate::model::Claim) -> Result<(Vec<Payload>, BoundedItemOutput)> {
+    if !claim.item_mode || !supports_item_dispatch(&claim.node) {
         return Err(Error::Invalid("unsupported HTTP item dispatch".into()));
     }
-    BoundedItemOutput::start(&claim.input)
+    let (inputs, output) = BoundedItemOutput::start(&claim.input)?;
+    if claim
+        .node
+        .http
+        .as_ref()
+        .is_some_and(|binding| binding.method.mutating())
+        && inputs.len() > 1
+    {
+        return Err(Error::Invalid(
+            "mutating HTTP can dispatch only the first item".into(),
+        ));
+    }
+    Ok((inputs, output))
 }
 
 /// How a response is kept as a file.
@@ -1159,10 +1174,19 @@ impl SqliteStore {
         claim: &crate::model::Claim,
         input: &Payload,
         now: i64,
-    ) -> Result<PreparedHttp> {
+    ) -> Result<(PreparedHttp, Option<String>)> {
         crate::sqlite::valid_lease(&self.connection, claim, now)?;
         self.authorize_llm_dispatch(claim.run_id, &claim.node.id)?;
-        self.prepare_http_for_run(claim.run_id, &claim.node, input)
+        let request = self.prepare_http_for_run(claim.run_id, &claim.node, input)?;
+        let scope = request
+            .method
+            .mutating()
+            .then(|| {
+                let view = self.run(claim.run_id)?;
+                self.workflow_workspace_id(&view.workflow_id)
+            })
+            .transpose()?;
+        Ok((request, scope))
     }
 
     fn prepare_http_scoped(

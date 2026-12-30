@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### HTTP receipts for the first item (Phase 214)
+
+- A mutating HTTP node with Execute Once can dispatch the first item using the existing approval and receipt path. The worker settles the transport outcome before deciding the step result. An indeterminate outcome stops for reconciliation, even when a node has an error policy and retries configured.
+
 ### Bounded HTTP read batches (Phase 212)
 
 - A GET node can read workflow items in order under one timeout budget. It checks the worker lease before each request, includes lineage in a running output size limit and reuses the worker's run cancellation. Execute Once still limits the read to the first item.

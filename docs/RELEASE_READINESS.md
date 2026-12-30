@@ -363,7 +363,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 ### Limits of bounded HTTP read batches (Phase 212)
 
 - GET dispatches sequentially under one timeout budget for the node's attempt, with a lease check before each request and the existing cancellation of the worker future. The worker measures each encoded result with its lineage and stops before the next request if the aggregate exceeds 64 KiB. Successful results are committed as a batch. A retry may repeat reads already made by the failed attempt, according to the saved retry policy.
-- Request bodies, pagination, saved response files and mutating methods still use legacy mode and its existing effect receipts.
+- GET bodies, pagination and saved response files still use the legacy contract. Phase 214 supports a mutating HTTP request on the first item.
+
+### Limits of HTTP receipts for the first item (Phase 214)
+
+- Mutating item-mode nodes require Execute Once. The existing approval and workspace checks apply. The driver persists the receipt at position one and settles it under its own transport timeout. It does not run under the outer timeout for read batches.
+- A lost acknowledgement leaves an indeterminate result and requires reconciliation before another dispatch. This validates one mutating item per attempt under the existing durable contract. Several mutating items, pagination and saved responses are outside this adapter.
 
 ### Limits of item settings on expanded templates (Phase 210)
 

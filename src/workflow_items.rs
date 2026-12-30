@@ -127,9 +127,9 @@ pub(crate) fn validate_workflow(workflow: &Workflow) -> Result<()> {
                     .into(),
             ));
         }
-        if node.kind == NodeKind::Http && !crate::workflow_http::supports_item_read(node) {
+        if node.kind == NodeKind::Http && !crate::workflow_http::supports_item_dispatch(node) {
             return Err(Error::Invalid(
-                "item-mode HTTP requires GET without a body, pagination or a saved file".into(),
+                "item-mode HTTP requires GET without a body or Execute Once for a mutating method; pagination and saved files are unavailable".into(),
             ));
         }
         if node.kind == NodeKind::Batch

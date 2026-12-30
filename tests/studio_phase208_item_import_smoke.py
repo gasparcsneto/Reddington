@@ -70,6 +70,7 @@ def plan_and_run(base, database):
 def incompatible(base):
     export = source("Flags and HTTP")
     export["nodes"][1]["type"] = "n8n-nodes-base.httpRequest"
+    export["nodes"][1]["executeOnce"] = False
     export["nodes"][1]["parameters"] = {"method": "POST", "url": "https://example.invalid/data"}
     result = call(base, "/api/integrations/n8n/convert", method="POST",
                   payload={"workflow": export})
@@ -79,7 +80,7 @@ def incompatible(base):
     assert not flow.get("item_mode"), flow
     assert all(not (node.get("execute_once") or node.get("always_output_data")) for node in flow["nodes"])
     pending = json.dumps(result["report"]["pending"])
-    assert "Execute Once" in pending and "Always Output Data" in pending, pending
+    assert "Always Output Data" in pending, pending
 
 
 if __name__ == "__main__":
