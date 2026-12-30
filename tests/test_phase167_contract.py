@@ -73,10 +73,10 @@ class Phase167ContractTests(unittest.TestCase):
         self.assertIn("## Phase 167: what a node has under its settings", read("docs/CONSOLIDATION_STUDIO_GUIDE.md"))
         self.assertIn("### Limits of what a node has under its settings (Phase 167)", read("docs/RELEASE_READINESS.md"))
         matrix = read("docs/PARITY_MATRIX.md")
-        # Three of the five are here; the row is not `Has` while two have no equivalent.
+        # Native settings exist. Conversion still requires explicit review for some settings.
         row = next(line for line in matrix.splitlines() if line.startswith("| Per-node settings: Retry On Fail,"))
         self.assertIn("Always Output Data, Execute Once, notes | Partial |", row)
-        for gap in ("Always Output Data and Execute Once have no equivalent", "continueErrorOutput"):
+        for gap in ("Automatic translation of item settings", "error routes expanded into multiple native nodes"):
             self.assertIn(gap, row)
 
     def test_the_summary_of_the_matrix_is_the_count_of_its_rows(self):
