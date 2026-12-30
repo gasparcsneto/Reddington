@@ -64,7 +64,6 @@ def exercise(base, site):
     assert site.seen == ["/first"], site.seen
 
     for index, overrides in enumerate((
-        {"method": "POST"},
         {"body_text": "body"},
         {"pagination": {"mode": "link_header"}},
         {"response_file": {}},
@@ -73,6 +72,11 @@ def exercise(base, site):
         invalid["id"] = f"item-read-invalid-{index}"
         invalid["nodes"][1]["http"].update(overrides)
         save(base, invalid, status=400)
+    without_once = workflow("item-write-without-once", url)
+    del without_once["nodes"][1]["execute_once"]
+    without_once["nodes"][1]["http"]["method"] = "POST"
+    save(base, without_once, status=400)
+
     imported = call(base, "/api/integrations/n8n/convert", method="POST", payload={"workflow": {
         "name": "Item GET import",
         "nodes": [

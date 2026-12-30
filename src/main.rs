@@ -2136,7 +2136,7 @@ async fn dispatch_http_page(
 async fn settle_http_items(store: Store, claim: model::Claim) -> ApiResult<()> {
     use reddington::workflow_http;
 
-    let outcome = match workflow_http::claim_read_inputs(&claim) {
+    let outcome = match workflow_http::claim_item_inputs(&claim) {
         Ok((inputs, mut outputs)) => {
             let timeout_ms = claim
                 .node
@@ -2144,9 +2144,14 @@ async fn settle_http_items(store: Store, claim: model::Claim) -> ApiResult<()> {
                 .as_ref()
                 .map_or(0, |binding| binding.timeout_ms);
             let remaining = claim.deadline_ms.saturating_sub(now_ms()).max(0) as u64;
+            let mutating = claim
+                .node
+                .http
+                .as_ref()
+                .is_some_and(|binding| binding.method.mutating());
             let batch = async {
                 for (index, input) in inputs.into_iter().enumerate() {
-                    let request = {
+                    let (request, scope) = {
                         let held = claim.clone();
                         let input = input.clone();
                         db(store.clone(), move |s| {
@@ -2160,10 +2165,15 @@ async fn settle_http_items(store: Store, claim: model::Claim) -> ApiResult<()> {
                             )
                         })?
                     };
-                    let response =
-                        dispatch_http_page(&store, &claim, &request, None, index as u32 + 1)
-                            .await
-                            .map_err(|(failure, reason)| (failure, reason.map(str::to_owned)))?;
+                    let response = dispatch_http_page(
+                        &store,
+                        &claim,
+                        &request,
+                        scope.as_deref(),
+                        index as u32 + 1,
+                    )
+                    .await
+                    .map_err(|(failure, reason)| (failure, reason.map(str::to_owned)))?;
                     let output = workflow_http::apply_kept_response(input, response, None)
                         .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))?;
                     outputs
@@ -2174,11 +2184,17 @@ async fn settle_http_items(store: Store, claim: model::Claim) -> ApiResult<()> {
                     .finish()
                     .map_err(|error| (Failure::InvalidOutput, Some(error.to_string())))
             };
-            tokio::time::timeout(Duration::from_millis(timeout_ms.min(remaining)), batch)
-                .await
-                .unwrap_or_else(|_| {
-                    Err((Failure::Transient, Some("HTTP item batch timeout".into())))
-                })
+            if mutating {
+                // Let the transport classify and settle the admitted receipt
+                // under its own timeout before deciding what the step did.
+                batch.await
+            } else {
+                tokio::time::timeout(Duration::from_millis(timeout_ms.min(remaining)), batch)
+                    .await
+                    .unwrap_or_else(|_| {
+                        Err((Failure::Transient, Some("HTTP item batch timeout".into())))
+                    })
+            }
         }
         Err(error) => Err((Failure::InvalidOutput, Some(error.to_string()))),
     };

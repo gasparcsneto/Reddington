@@ -2,13 +2,17 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 214: use a receipt for a mutating HTTP item
+
+Select **Execute Once** on a mutating HTTP node in item mode and use the normal approval workflow. The first input supplies the request. The execution records a receipt for position one and keeps the first item's origin link in the response. A lost response after dispatch leads to the existing reconciliation step. An empty input creates no receipt and sends no request. Pagination and saved response files remain in legacy mode.
+
 ## Phase 212: read HTTP in item order
 
 In item mode, a GET node reads its items in order with one timeout for the sequence. The runtime checks authorization and the worker lease at each request. Cancelling the run stops the sequence. If the combined output and its source links exceed the 64 KiB payload cap, the worker stops sending requests and reports the failure. Use **Execute Once** for the first item only and **Always Output Data** for an empty batch without a request.
 
 ## Phase 211: read HTTP for the first item
 
-With item mode enabled, turn on **Execute Once** in an HTTP GET node. Its URL and other request fields read the first item using the workflow's normal authorization and network policy. **Always Output Data** can emit an empty item when the input list is empty, with no request. An eligible imported GET retains the settings in a Plan. Requests with bodies, pagination, saved response files or mutating methods use legacy mode.
+With item mode enabled, turn on **Execute Once** in an HTTP GET node. Its URL and other request fields read the first item using the workflow's normal authorization and network policy. **Always Output Data** can emit an empty item when the input list is empty, with no request. An eligible imported GET retains the settings in a Plan. Use Phase 214 for a mutating request with Execute Once. Pagination and saved response files use legacy mode.
 
 ## Phase 210: run converted templates per item
 
