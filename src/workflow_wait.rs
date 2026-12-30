@@ -1,6 +1,7 @@
-use crate::model::{Claim, Error, Payload, Result, RunView, Workflow, valid_id};
+use crate::model::{Claim, Error, Payload, Result, RunView, Workflow, valid_id, validate_payload};
 use crate::ports::ExecutionQueue;
-use crate::sqlite::{SqliteStore, decode, finish_step};
+use crate::sqlite::{SqliteStore, decode, finish_step, finish_step_with_ports};
+use crate::workflow_conditions::Port;
 use rusqlite::{OptionalExtension, Transaction, params};
 use serde_json::{Value, json};
 
@@ -105,6 +106,31 @@ pub(crate) fn arm_if_wait(tx: &Transaction<'_>, claim: &Claim, now: i64) -> Resu
     Ok(true)
 }
 
+/// Rebuild the same inputs from the pinned revision and its produced parent
+/// ports. A sleeping step has no active lease or additional payload copy.
+fn item_wait_input(tx: &Transaction<'_>, run: i64, node: &str) -> Result<Option<Payload>> {
+    let source: Option<(String, String)> = tx
+        .query_row(
+            "SELECT v.document,r.input FROM runs r JOIN revisions v
+                ON v.workflow_id=r.workflow_id AND v.revision=r.revision
+             WHERE r.id=?1 AND json_extract(v.document, '$.item_mode')=1",
+            [run],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?;
+    let Some((document, run_input)) = source else {
+        return Ok(None);
+    };
+    let workflow: Workflow = decode(&document)?;
+    let node = workflow
+        .node(node)
+        .ok_or_else(|| Error::Storage("wait node absent from pinned workflow".into()))?;
+    let mut items = crate::workflow_items::claim_input(tx, run, node, &run_input)?;
+    crate::workflow_items::ensure_output(node, None, &mut items)?;
+    validate_payload(&items)?;
+    Ok(Some(items))
+}
+
 pub(crate) fn resume_due(tx: &Transaction<'_>, now: i64) -> Result<()> {
     let due = {
         let mut statement = tx.prepare(
@@ -129,7 +155,7 @@ pub(crate) fn resume_due(tx: &Transaction<'_>, now: i64) -> Result<()> {
     };
     // The caller owns SQLite's write reservation throughout this bounded batch.
     for (run, node, wake_ms, input) in due {
-        let input: Payload = decode(&input)?;
+        let items = item_wait_input(tx, run, &node)?;
         tx.execute(
             "UPDATE workflow_wait_timers SET state='resumed' WHERE run_id=?1 AND node_id=?2",
             params![run, node],
@@ -139,7 +165,12 @@ pub(crate) fn resume_due(tx: &Transaction<'_>, now: i64) -> Result<()> {
              VALUES (?1,?2,'step.wait_elapsed',?3,?4)",
             params![run, node, now, wake_ms],
         )?;
-        finish_step(tx, run, &node, &input, now)?;
+        if let Some(output) = items {
+            finish_step_with_ports(tx, run, &node, &output, Some(&[Port::Main]), now)?;
+        } else {
+            let input: Payload = decode(&input)?;
+            finish_step(tx, run, &node, &input, now)?;
+        }
     }
     Ok(())
 }
@@ -209,15 +240,24 @@ impl SqliteStore {
         if wake_ms.is_some_and(|wake_ms| now >= wake_ms) {
             return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));
         }
-        let mut output: Payload = decode(&input)?;
-        output.insert(
-            "resumed".into(),
-            json!({
-                "by": "call",
-                "at_ms": now,
-                "body": crate::workflow_resilience::redact_output(body.unwrap_or(Value::Null)),
-            }),
-        );
+        let items = item_wait_input(&tx, run, node)?;
+        let item_mode = items.is_some();
+        let resumed = json!({
+            "by": "call",
+            "at_ms": now,
+            "body": crate::workflow_resilience::redact_output(body.unwrap_or(Value::Null)),
+        });
+        let output = if let Some(items) = items {
+            crate::workflow_items::transform(&items, |value| {
+                let mut item = value.clone();
+                item.insert("resumed".into(), resumed.clone());
+                Ok(item)
+            })?
+        } else {
+            let mut output: Payload = decode(&input)?;
+            output.insert("resumed".into(), resumed);
+            output
+        };
         tx.execute(
             "UPDATE workflow_wait_timers SET state='resumed' WHERE run_id=?1 AND node_id=?2",
             params![run, node],
@@ -227,7 +267,11 @@ impl SqliteStore {
              VALUES (?1,?2,'step.wait_resumed',?3,?4)",
             params![run, node, now, wake_ms],
         )?;
-        finish_step(&tx, run, node, &output, now)?;
+        if item_mode {
+            finish_step_with_ports(&tx, run, node, &output, Some(&[Port::Main]), now)?;
+        } else {
+            finish_step(&tx, run, node, &output, now)?;
+        }
         tx.commit()?;
         self.run(run)
     }

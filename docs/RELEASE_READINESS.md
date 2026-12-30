@@ -369,6 +369,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - The SQLite migration preserves existing timed waits and supports databases at the current user version. Resuming a timed wait still follows its deadline.
 - Canvas uses the existing run inspector. Workflow Chat returns its linked run once it is waiting for a resume. A public one-time resume URL and source response settings still require separate work.
 
+### Limits of a durable wait in item mode (Phase 227)
+
+- The runtime rebuilds input from the pinned revision and the produced predecessor, even after a new revision is published. An editor resume attaches the sanitized body to each output item and commits its receipt and completion together.
+- The existing 64 KiB step result limit includes the body repeated across items and their lineage. If it is exceeded, the resume is rejected and the wait can accept a smaller body. Legacy workflows still carry a plain payload.
+- The editor-only authorization and existing cancellation rules still apply. An independent resume URL and source response settings remain open.
+
 On the same Codex Cloud instance, a pure debug-build benchmark with Rust 1.92.0 joined 1,200 rows on each side with 150 exact matches. Each run used three warm-ups and 21 timed calls. The baseline is the Phase 224 tree and the candidate is the Phase 225 tree. The serialized outputs matched byte for byte. The process CPU totals include the warm-ups.
 
 | Metric | Phase 224 | Phase 225 |

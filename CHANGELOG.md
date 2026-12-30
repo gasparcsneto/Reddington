@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Preserve workflow items across a durable wait (Phase 227)
+
+- Timed waits and waits resumed by an editor preserve item lineage and the settings in the running revision across restarts. The editor's resume body is attached to each item. An oversized result leaves the wait pending.
+
 ### Keep a workflow waiting until an editor resumes it (Phase 226)
 
 - The Wait editor can save a wait without a deadline. Its state survives a restart, and the existing editor-only resume route settles it once. Workflow Chat returns the linked run when it is waiting for an editor, including on the streaming path.
