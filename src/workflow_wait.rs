@@ -28,6 +28,37 @@ ALTER TABLE events ADD COLUMN wake_ms INTEGER;
 PRAGMA user_version=23;
 ";
 
+const SIGNAL_SCHEMA: &str = "
+ALTER TABLE workflow_wait_timers RENAME TO workflow_wait_timed;
+CREATE TABLE workflow_wait_timers (
+    run_id INTEGER NOT NULL,
+    node_id TEXT NOT NULL,
+    epoch INTEGER NOT NULL,
+    armed_ms INTEGER NOT NULL CHECK(armed_ms>=0),
+    wake_ms INTEGER CHECK(wake_ms>armed_ms AND wake_ms<=253402300799999),
+    state TEXT NOT NULL CHECK(state IN ('pending','resumed','cancelled')),
+    PRIMARY KEY (run_id,node_id),
+    FOREIGN KEY (run_id,node_id) REFERENCES steps(run_id,node_id)
+);
+INSERT INTO workflow_wait_timers(run_id,node_id,epoch,armed_ms,wake_ms,state)
+ SELECT run_id,node_id,epoch,armed_ms,wake_ms,state FROM workflow_wait_timed;
+DROP TABLE workflow_wait_timed;
+CREATE INDEX workflow_wait_due ON workflow_wait_timers(wake_ms,run_id,node_id)
+ WHERE state='pending' AND wake_ms IS NOT NULL;
+";
+
+pub(crate) fn migrate_signal_waits(tx: &Transaction<'_>) -> Result<()> {
+    let wake_is_required: bool = tx.query_row(
+        "SELECT \"notnull\" FROM pragma_table_info('workflow_wait_timers') WHERE name='wake_ms'",
+        [],
+        |row| row.get(0),
+    )?;
+    if wake_is_required {
+        tx.execute_batch(SIGNAL_SCHEMA)?;
+    }
+    Ok(())
+}
+
 pub(crate) fn arm_if_wait(tx: &Transaction<'_>, claim: &Claim, now: i64) -> Result<bool> {
     let document: Option<String> = tx
         .query_row(
@@ -45,13 +76,17 @@ pub(crate) fn arm_if_wait(tx: &Transaction<'_>, claim: &Claim, now: i64) -> Resu
     let step = workflow
         .node(&claim.node.id)
         .ok_or_else(|| Error::Storage("node absent from pinned workflow".into()))?;
-    let Some(duration) = step.wait_ms else {
-        return Ok(false);
+    let until = match step.wait_ms {
+        Some(duration) => Some(
+            now.checked_add(duration)
+                .filter(|until| now >= 0 && *until <= MAX_UTC_MS)
+                .ok_or_else(|| {
+                    Error::Invalid("wait deadline is outside supported UTC range".into())
+                })?,
+        ),
+        None if step.wait_for_signal => None,
+        None => return Ok(false),
     };
-    let until = now
-        .checked_add(duration)
-        .filter(|until| now >= 0 && *until <= MAX_UTC_MS)
-        .ok_or_else(|| Error::Invalid("wait deadline is outside supported UTC range".into()))?;
     tx.execute(
         "INSERT INTO workflow_wait_timers(run_id,node_id,epoch,armed_ms,wake_ms,state)
          VALUES (?1,?2,?3,?4,?5,'pending')",
@@ -150,7 +185,7 @@ impl SqliteStore {
         if known.is_none() {
             return Err(Error::NotFound);
         }
-        let waiting: Option<(i64, String)> = tx
+        let waiting: Option<(Option<i64>, String)> = tx
             .query_row(
                 "SELECT t.wake_ms,parent.output FROM workflow_wait_timers t
                  JOIN runs r ON r.id=t.run_id AND r.state='running'
@@ -171,7 +206,7 @@ impl SqliteStore {
         // The wait's own time wins. From that instant on the wait ends by
         // itself, also when no worker has come round to it yet: a call that
         // arrives late changes nothing and hands nothing on.
-        if now >= wake_ms {
+        if wake_ms.is_some_and(|wake_ms| now >= wake_ms) {
             return Err(Error::Conflict(WAIT_TIME_HAS_COME.into()));
         }
         let mut output: Payload = decode(&input)?;

@@ -93,6 +93,8 @@ pub struct Node {
     pub predicate: Option<crate::workflow_conditions::Predicate>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait_ms: Option<i64>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub wait_for_signal: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inputs: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -522,6 +524,11 @@ impl Workflow {
             crate::workflow_disabled::validate_node(node, self.schema_version)?;
             crate::workflow_node_notes::validate_node(node, self.schema_version)?;
             crate::workflow_output_schema::validate_node(node, self.schema_version)?;
+            if node.wait_for_signal && (node.kind != NodeKind::Wait || node.wait_ms.is_some()) {
+                return Err(Error::Invalid(
+                    "wait_for_signal requires a wait node without a duration".into(),
+                ));
+            }
             match (
                 node.kind,
                 &node.fields,
@@ -574,6 +581,8 @@ impl Workflow {
                 (NodeKind::Wait, None, None, None, Some(duration), None)
                     if expected_version >= 4
                         && (1..=crate::workflow_wait::MAX_DURATION_MS).contains(&duration) => {}
+                (NodeKind::Wait, None, None, None, None, None)
+                    if expected_version >= 32 && node.wait_for_signal => {}
                 (NodeKind::Join, None, None, None, None, Some(inputs)) if expected_version >= 5 => {
                     if !(2..=8).contains(&inputs.len())
                         || inputs.iter().any(|port| !valid_id(port))
@@ -1032,6 +1041,21 @@ pub struct RunView {
     pub switch_traces: Vec<serde_json::Value>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub subworkflow_traces: Vec<crate::workflow_subworkflow::SubworkflowTrace>,
+}
+
+impl RunView {
+    pub fn awaiting_signal(&self) -> bool {
+        self.state == "running"
+            && self.steps.iter().any(|step| {
+                step.state == "sleeping"
+                    && step.timer_state.as_deref() == Some("pending")
+                    && step.wake_ms.is_none()
+            })
+            && !self
+                .steps
+                .iter()
+                .any(|step| matches!(step.state.as_str(), "ready" | "leased"))
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

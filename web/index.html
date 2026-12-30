@@ -1873,9 +1873,17 @@
           <textarea id="condition-tests" rows="8" spellcheck="false" autocomplete="off"></textarea>
         </label>
       </div>
-      <label id="wait-control" for="wait-duration" hidden>Wait duration (milliseconds)
-        <input id="wait-duration" type="number" min="1" max="86400000" step="1" inputmode="numeric" required>
-      </label>
+      <section id="wait-control" hidden>
+        <label for="wait-mode">Resume
+          <select id="wait-mode">
+            <option value="duration">After a duration</option>
+            <option value="signal">When an editor resumes</option>
+          </select>
+        </label>
+        <label id="wait-duration-control" for="wait-duration">Wait duration (milliseconds)
+          <input id="wait-duration" type="number" min="1" max="86400000" step="1" inputmode="numeric" required>
+        </label>
+      </section>
       <section id="batch-fields" hidden>
         <label for="batch-path">Items path (JSON list)
           <input id="batch-path" spellcheck="false" autocomplete="off">

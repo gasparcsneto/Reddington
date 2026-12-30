@@ -1568,7 +1568,9 @@ function renderInspector() {
   byId('condition-tests-control').hidden = !grouped
   byId('condition-tests').value = grouped ? JSON.stringify(condition.tests, null, 2) : ''
   byId('wait-control').hidden = selected?.kind !== 'wait'
-  byId('wait-duration').value = selected?.wait_ms ?? ''
+  byId('wait-mode').value = selected?.wait_for_signal ? 'signal' : 'duration'
+  byId('wait-duration').value = selected?.wait_ms ?? 1000
+  showWaitDuration()
   byId('batch-fields').hidden = selected?.kind !== 'batch'
   byId('batch-path').value = selected?.item_path ? JSON.stringify(selected.item_path) : ''
   byId('batch-size').value = selected?.batch_size ?? ''
@@ -3323,16 +3325,32 @@ function storeJoinNames() {
   markDirty()
 }
 
+function showWaitDuration() {
+  const untilResumed = byId('wait-mode').value === 'signal'
+  byId('wait-duration-control').hidden = untilResumed
+  byId('wait-duration').disabled = untilResumed
+}
+
 function storeWait() {
   const node = selectedNode()
   if (node?.kind !== 'wait') return
+  if (byId('wait-mode').value === 'signal') {
+    if (!node.wait_for_signal || node.wait_ms !== undefined) {
+      node.wait_for_signal = true
+      delete node.wait_ms
+      bumpSchema(32)
+      markDirty()
+    }
+    return
+  }
   const raw = byId('wait-duration').value
   const duration = Number(raw)
   if (!/^\d+$/.test(raw) || duration < 1 || duration > maxWaitMs) {
     throw new Error('Enter a whole wait duration from 1 to 86,400,000 milliseconds.')
   }
-  if (node.wait_ms !== duration) {
+  if (node.wait_ms !== duration || node.wait_for_signal) {
     node.wait_ms = duration
+    delete node.wait_for_signal
     markDirty()
   }
 }
@@ -3453,7 +3471,7 @@ function drawRun(run) {
       ...(restored ? { restored: true } : {}),
       ...(output !== null ? { output } : {}), ...(failure ? { failure } : {}),
       ...(chosen_port ? { chosen_port } : {}), ...(skipped_by ? { skipped_by } : {}),
-      ...(wake_ms !== undefined ? { wake_ms, timer_state } : {}),
+      ...(timer_state ? { timer_state, ...(wake_ms !== undefined ? { wake_ms } : {}) } : {}),
       ...(batch ? { batch } : {}),
       ...(output?.pinned ? { pinned: true } : {}),
     })),
@@ -3488,8 +3506,11 @@ function renderWaits(steps) {
   for (const step of waits) {
     const item = document.createElement('li')
     const time = document.createElement('time')
-    displayUtcTime(time, step.wake_ms, true)
-    item.append(`${step.node_id} · Eligible at `, time)
+    if (displayUtcTime(time, step.wake_ms, true)) {
+      item.append(`${step.node_id} · Eligible at `, time)
+    } else {
+      item.append(`${step.node_id} · Awaiting resume`)
+    }
     // A wait that is waiting can be ended now: the run carries on from it.
     const run = state.runView?.id
     if (run) {
@@ -3772,6 +3793,10 @@ byId('fields').onchange = action(() => storeFields())
 byId('condition-path').onchange = action(storePredicate)
 byId('condition-literal').onchange = action(storePredicate)
 byId('wait-duration').onchange = action(storeWait)
+byId('wait-mode').onchange = action(() => {
+  showWaitDuration()
+  storeWait()
+})
 byId('batch-path').onchange = action(storeBatch)
 byId('batch-size').onchange = action(storeBatch)
 byId('condition-tests').onchange = action(storePredicate)

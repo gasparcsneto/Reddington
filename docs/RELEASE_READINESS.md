@@ -363,6 +363,12 @@ are not the result of a call carry `simulated: true`. Phase 111 also stops a too
 - Each result array is limited to 10,000 rows and a 64 KiB byte budget during construction. The step also checks the encoded output, including item lineage and other payload fields. The array guard is based on the preserved bounds change. [Preserved candidate](https://github.com/gasparcsneto/Reddington/commit/061d72e590660d8f38e96a62d1f6c318c33c61e1)
 - The SQL merge mode and independent wait URL remain open in N15.
 
+### Limits of a wait without a deadline (Phase 226)
+
+- A schema-32 workflow in legacy mode can wait for an editor without a node deadline. The existing editor route handles the resume in the same transaction as the step's completion. Run cancellation and run limits still apply.
+- The SQLite migration preserves existing timed waits and supports databases at the current user version. Resuming a timed wait still follows its deadline.
+- Canvas uses the existing run inspector. Workflow Chat returns its linked run once it is waiting for a resume. A public one-time resume URL and source response settings still require separate work.
+
 On the same Codex Cloud instance, a pure debug-build benchmark with Rust 1.92.0 joined 1,200 rows on each side with 150 exact matches. Each run used three warm-ups and 21 timed calls. The baseline is the Phase 224 tree and the candidate is the Phase 225 tree. The serialized outputs matched byte for byte. The process CPU totals include the warm-ups.
 
 | Metric | Phase 224 | Phase 225 |
@@ -863,10 +869,10 @@ The harness calls `apply_transform` directly. Build each revision with `cargo bu
   as n8n's resume URL is. An outside service reaches it through something
   that holds an editor's key, or the workflow is built with a webhook
   trigger and a second workflow instead.
-- A wait always has an end, 24 hours at most. When no call comes the run
+- A timed wait has an end, 24 hours at most. When no call comes the run
   carries on at that end as if the wait had been a plain one; the steps
-  after it tell the two apart by `resumed`, which only a call sets. There
-  is no "fail when no call came" and no wait without an end.
+  after it tell the two apart by `resumed`, which only a call sets. A
+  node configured to wait for a signal was added in Phase 226.
 - The call's body is kept in the run's steps, like any step output, for as
   long as the run is kept, and is handed to the steps that follow. It is
   at most 64 KiB and a key-shaped text in it is blanked first; anything
@@ -889,8 +895,9 @@ The harness calls `apply_transform` directly. Build each revision with `cargo bu
   wait until a moment in time is still a 1 second wait with a note, and
   the Wait node's own response settings (response code, data, headers)
   are not carried: the call here always answers with the run.
-- The **Resume now** button was checked by hand in a headless browser
-  (three steps); no browser test of it runs in CI.
+- The Phase 175 CI smoke exercises the API. The timed **Resume now**
+  button was checked by hand in a headless browser. Phase 226 checks
+  the signal wait's button in Chromium.
 
 ### Limits of typed form fields and of converted n8n form pages (Phase 174)
 - Three types only: a number, a day, one e-mail address. There is no

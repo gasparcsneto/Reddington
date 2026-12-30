@@ -1,4 +1,4 @@
-//! A wait ended before its time by a call.
+//! A waiting workflow step resumed by an editor's call.
 use crate::{ApiResult, Store, db, now_ms};
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, State};
