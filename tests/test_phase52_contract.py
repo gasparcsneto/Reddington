@@ -125,7 +125,10 @@ class Phase52ContractTests(unittest.TestCase):
         limits = (ROOT / "web" / "run-limits.js").read_text()
         store = limits[limits.index("function store()"):]
         store = store[:store.index("\n  }\n")]
-        self.assertLess(store.index("=== before) return"), store.index("markDirty?.()"))
+        limits_store = store[store.index("const before = JSON.stringify(workflow.limits ?? {})"):]
+        self.assertLess(limits_store.index("=== before) return"), limits_store.index("markDirty?.()"))
+        report_store = store[store.index("if (report && JSON.stringify(report) !== JSON.stringify(workflow.run_reporting ?? {})) {"):]
+        self.assertLess(report_store.index("workflow.run_reporting = report"), report_store.index("markDirty?.()"))
         editor = (ROOT / "web" / "editor.js").read_text()
         save = editor[editor.index("async function save()"):]
         save = save[:save.index("\n}\n")]

@@ -20,6 +20,8 @@ const KEEP_FIELDS = [
 ]
 // The zone the workflow's clock is read in; the server says whether it knows the name.
 const ZONE_ID = 'workflow-time-zone'
+const REPORT_BASELINE = 'run-report-baseline'
+const REPORT_PATHS = 'run-report-paths'
 const ZONE_SHAPE = /^(?:[A-Za-z][A-Za-z0-9_+-]*(?:\/[A-Za-z0-9_+-]+)*|[+-]\d{2}(?::?\d{2})?)$/
 const STOPPED = {
   run_limit_tokens: 'token ceiling',
@@ -78,6 +80,42 @@ export function runLimits({ request, getWorkflow, markDirty }) {
       zone.value = getWorkflow?.()?.time_zone ?? ''
       zone.setCustomValidity('')
     }
+    const report = getWorkflow?.()?.run_reporting ?? {}
+    const duration = document.getElementById(REPORT_BASELINE)
+    const paths = document.getElementById(REPORT_PATHS)
+    if (duration) duration.value = report.manual_baseline_ms ? String(report.manual_baseline_ms / 1000) : ''
+    if (paths) paths.value = report.metadata_paths ? JSON.stringify(report.metadata_paths, null, 2) : ''
+  }
+
+  function readReporting() {
+    const duration = document.getElementById(REPORT_BASELINE)
+    const paths = document.getElementById(REPORT_PATHS)
+    if (!duration || !paths) return undefined
+    for (const field of [duration, paths]) field.setCustomValidity('')
+    const report = {}
+    if (duration.value) {
+      const value = duration.valueAsNumber
+      if (!Number.isFinite(value) || value < 0.001 || value > 604800) {
+        const problem = 'Give a positive manual duration up to seven days.'
+        duration.setCustomValidity(problem)
+        throw new Error(problem)
+      }
+      report.manual_baseline_ms = Math.round(value * 1000)
+    }
+    if (paths.value.trim()) {
+      try {
+        const fields = JSON.parse(paths.value)
+        if (!fields || typeof fields !== 'object' || Array.isArray(fields) ||
+            Object.values(fields).some(path => !Array.isArray(path) || path.length < 2 ||
+              path.some(part => typeof part !== 'string'))) throw new Error()
+        if (Object.keys(fields).length) report.metadata_paths = fields
+      } catch {
+        const problem = 'Use a JSON object of output paths that start with a node ID.'
+        paths.setCustomValidity(problem)
+        throw new Error(problem)
+      }
+    }
+    return report
   }
 
   // Reads the time zone. An empty input is UTC, and is not written into the workflow.
@@ -163,8 +201,16 @@ export function runLimits({ request, getWorkflow, markDirty }) {
     const limits = read()
     // Every group is read before any is stored: an invalid input stops the save with nothing changed.
     const keep = readKeep()
+    const report = readReporting()
     storeZone(workflow, readZone())
     storeKeep(workflow, keep)
+    if (report && JSON.stringify(report) !== JSON.stringify(workflow.run_reporting ?? {})) {
+      if (Object.keys(report).length) {
+        workflow.run_reporting = report
+        workflow.schema_version = Math.max(32, workflow.schema_version)
+      } else delete workflow.run_reporting
+      markDirty?.()
+    }
     const before = JSON.stringify(workflow.limits ?? {})
     if (JSON.stringify(limits) === before) return
     if (Object.keys(limits).length) workflow.limits = limits
@@ -205,6 +251,15 @@ export function runLimits({ request, getWorkflow, markDirty }) {
       event.target.reportValidity()
     }
   })
+  for (const id of [REPORT_BASELINE, REPORT_PATHS]) {
+    document.getElementById(id)?.addEventListener('change', event => {
+      try {
+        store()
+      } catch {
+        event.target?.reportValidity()
+      }
+    })
+  }
 
   return { fill, store, renderRun }
 }

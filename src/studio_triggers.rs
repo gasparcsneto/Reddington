@@ -3,7 +3,9 @@ use crate::model::{Error, Payload, Result, StartRun, Workflow, valid_id, validat
 use crate::model_providers::{contains_secret_material, valid_env_name};
 use crate::ports::{ExecutionQueue, WorkflowStore};
 use crate::published_apps::{bearer_token, tokens_match};
-use crate::run_annotations::{RunAnnotation, Vote, clean_tag};
+use crate::run_annotations::{
+    RunAnnotation, RunTimeSaved, Vote, clean_metadata_key, clean_metadata_value, clean_tag,
+};
 use crate::sqlite::SqliteStore;
 use crate::studio_workspaces::resolve_workspace_id;
 use crate::webhook_options::{WebhookAuth, WebhookOptions};
@@ -221,6 +223,8 @@ pub struct HistoryQuery {
     /// What was said of the run; `none` for the runs nobody has judged.
     pub vote: Option<Vote>,
     pub tag: Option<String>,
+    pub metadata_key: Option<String>,
+    pub metadata_value: Option<String>,
     /// Only runs older than this run id: the last id of the page before.
     pub before: Option<i64>,
     pub limit: Option<u32>,
@@ -1680,6 +1684,11 @@ impl SqliteStore {
     }
 
     pub fn run_history(&self, query: &HistoryQuery) -> Result<Vec<RunHistoryItem>> {
+        if query.metadata_key.is_none() && query.metadata_value.is_some() {
+            return Err(Error::Invalid(
+                "metadata_value requires metadata_key".into(),
+            ));
+        }
         let workspace_id = query
             .workspace_id
             .as_deref()
@@ -1724,10 +1733,13 @@ impl SqliteStore {
                     (SELECT COUNT(*) FROM steps s WHERE s.run_id=r.id),
                     COALESCE(a.vote,0), COALESCE(a.note,''),
                     (SELECT json_group_array(tag) FROM
-                        (SELECT tag FROM run_tags WHERE run_id=r.id ORDER BY tag))
+                        (SELECT tag FROM run_tags WHERE run_id=r.id ORDER BY tag)),
+                    (SELECT json_group_object(field,value) FROM run_metadata WHERE run_id=r.id),
+                    b.duration_ms
              FROM runs r
              JOIN workflows w ON w.id=r.workflow_id
              LEFT JOIN run_annotations a ON a.run_id=r.id
+             LEFT JOIN run_manual_baselines b ON b.run_id=r.id
              WHERE (?1 IS NULL OR COALESCE(w.workspace_id,'default')=?1)
                AND (?2 IS NULL OR r.workflow_id=?2)
                AND (?3 IS NULL OR COALESCE(r.trigger_source,'manual')=?3)
@@ -1738,6 +1750,8 @@ impl SqliteStore {
                AND (?9 IS NULL OR COALESCE(a.vote,0)=?9)
                AND (?10 IS NULL OR EXISTS
                     (SELECT 1 FROM run_tags t WHERE t.run_id=r.id AND t.tag=?10))
+               AND (?11 IS NULL OR EXISTS (SELECT 1 FROM run_metadata m
+                    WHERE m.run_id=r.id AND m.field=?11 AND (?12 IS NULL OR m.value=?12)))
              ORDER BY r.id DESC
              LIMIT ?7"
         ))?;
@@ -1753,12 +1767,18 @@ impl SqliteStore {
                 state,
                 query.vote.map(Vote::stored),
                 query.tag,
+                query.metadata_key,
+                query.metadata_value,
             ],
             |row| {
                 let tags: String = row.get(11)?;
+                let metadata: String = row.get(12)?;
+                let baseline: Option<i64> = row.get(13)?;
                 let state: String = row.get(4)?;
                 let created: i64 = row.get(5)?;
                 let finished: Option<i64> = row.get(6)?;
+                let time_saved =
+                    baseline.map(|ms| RunTimeSaved::for_run(ms, &state, created, finished));
                 let status = match state.as_str() {
                     "succeeded" => "succeeded",
                     "dead_letter" | "cancelled" => "failed",
@@ -1779,6 +1799,8 @@ impl SqliteStore {
                         vote: Vote::read(row.get(9)?),
                         note: row.get(10)?,
                         tags: serde_json::from_str(&tags).unwrap_or_default(),
+                        metadata: serde_json::from_str(&metadata).unwrap_or_default(),
+                        time_saved,
                     },
                 })
             },
@@ -1903,6 +1925,14 @@ fn query_instant(raw: Option<&str>, name: &str) -> Result<Option<i64>> {
 
 pub fn history_filters(raw: Option<&str>) -> Result<HistoryQuery> {
     let given = |name| query_value(raw, name).filter(|value| !value.is_empty());
+    let metadata_key = given("metadata_key")
+        .as_deref()
+        .map(clean_metadata_key)
+        .transpose()?;
+    let metadata_value = given("metadata_value")
+        .as_deref()
+        .map(clean_metadata_value)
+        .transpose()?;
     let before = query_value(raw, "before")
         .filter(|value| !value.is_empty())
         .map(|value| {
@@ -1926,6 +1956,8 @@ pub fn history_filters(raw: Option<&str>) -> Result<HistoryQuery> {
             .map(Vote::parse)
             .transpose()?,
         tag: given("tag").as_deref().map(clean_tag).transpose()?,
+        metadata_key,
+        metadata_value,
         before,
         limit: query_limit(raw)?,
     };

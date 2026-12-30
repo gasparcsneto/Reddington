@@ -4,6 +4,11 @@ function caption(annotation) {
   return bits.length ? `Annotation · ${bits.join(', ')}` : 'Annotate run'
 }
 
+export function savedTimeCaption(annotation) {
+  const saved = annotation?.time_saved?.saved_ms
+  return typeof saved === 'number' ? `Estimated savings of ${saved / 1000} s` : ''
+}
+
 export function runAnnotationButton(request, runId, initial, onSaved) {
   const button = document.createElement('button')
   button.className = 'run-annotation-action'
@@ -18,7 +23,7 @@ export function runAnnotationButton(request, runId, initial, onSaved) {
     const cancel = form.querySelector('[type="button"]')
     const status = form.querySelector('[role="status"]')
     const path = `/api/runs/${encodeURIComponent(runId)}/annotation`
-    const { vote, tags, note } = form.elements
+    const { vote, tags, note, metadata, baseline } = form.elements
     let original
     let saving = false
 
@@ -38,6 +43,23 @@ export function runAnnotationButton(request, runId, initial, onSaved) {
         change.tags = tags.value.trim() ? tags.value.split(',').map(tag => tag.trim()) : []
       }
       if (note.value !== original.note) change.note = note.value
+      const startingMetadata = original.metadata ?? {}
+      const startingText = Object.keys(startingMetadata).length ? JSON.stringify(startingMetadata, null, 2) : ''
+      if (metadata.value.trim() !== startingText) {
+        try {
+          const value = metadata.value.trim() ? JSON.parse(metadata.value) : {}
+          if (!value || typeof value !== 'object' || Array.isArray(value) ||
+              Object.values(value).some(item => typeof item !== 'string')) {
+            throw new Error()
+          }
+          change.metadata = value
+        } catch {
+          status.textContent = 'Enter a JSON object with text values for metadata.'
+          return
+        }
+      }
+      const baselineMs = baseline.value ? Math.round(baseline.valueAsNumber * 1000) : 0
+      if (baselineMs !== (original.time_saved?.manual_baseline_ms ?? 0)) change.manual_baseline_ms = baselineMs
       if (!Object.keys(change).length) {
         dialog.close()
         return
@@ -68,6 +90,9 @@ export function runAnnotationButton(request, runId, initial, onSaved) {
       vote.value = value.vote
       tags.value = value.tags.join(', ')
       note.value = value.note
+      metadata.value = Object.keys(value.metadata ?? {}).length ? JSON.stringify(value.metadata, null, 2) : ''
+      baseline.value = value.time_saved ? String(value.time_saved.manual_baseline_ms / 1000) : ''
+      form.querySelector('[data-time-saved]').textContent = savedTimeCaption(value)
       fieldset.disabled = save.disabled = false
       status.textContent = ''
     }).catch(error => {

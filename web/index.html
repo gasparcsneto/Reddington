@@ -120,6 +120,12 @@
         <label class="toolbar-field" for="version-note">Note
           <input id="version-note" maxlength="240" spellcheck="false" placeholder="Optional version note">
         </label>
+        <label class="toolbar-field" for="run-report-baseline">Estimated manual duration (seconds)
+          <input id="run-report-baseline" type="number" min="0.001" max="604800" step="0.001" inputmode="decimal">
+        </label>
+        <label class="toolbar-field" for="run-report-paths">Metadata output paths (JSON)
+          <textarea id="run-report-paths" rows="3" maxlength="32768" spellcheck="false" placeholder='{"ticket":["result","ticket_id"]}'></textarea>
+        </label>
         <label class="toolbar-field" for="workflow-item-mode">
           <input id="workflow-item-mode" type="checkbox">
           Track paired workflow items
@@ -371,6 +377,9 @@
           </label>
           <label>Tags <input name="tags" placeholder="review, follow-up"></label>
           <label>Note <textarea name="note" rows="4"></textarea></label>
+          <label>Metadata (JSON) <textarea name="metadata" rows="3" maxlength="4096" spellcheck="false" placeholder='{"ticket":"A-17"}'></textarea></label>
+          <label>Estimated manual duration (seconds) <input name="baseline" type="number" min="0" max="604800" step="0.001"></label>
+          <p data-time-saved></p>
         </fieldset>
         <p role="status"></p>
         <menu>
@@ -486,6 +495,8 @@
         </select>
       </label>
       <label>Tag <input id="history-tag"></label>
+      <label>Metadata key <input id="history-metadata-key" maxlength="32"></label>
+      <label>Metadata value <input id="history-metadata-value" maxlength="240"></label>
       <label class="checkbox-row"><input id="history-this-workflow" type="checkbox"> This workflow only</label>
       <button id="history-clear" type="button">Clear</button>
     </div>

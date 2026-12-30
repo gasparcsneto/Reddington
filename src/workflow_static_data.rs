@@ -240,6 +240,7 @@ pub(crate) fn complete_if_idle(tx: &Transaction<'_>, run: i64, now: i64) -> Resu
     if let Some(node) = publish(tx, run)? {
         return crate::sqlite::terminal_failure(tx, run, &node, CONFLICT, now);
     }
+    crate::run_annotations::capture_run_metadata(tx, run)?;
     tx.execute(
         "UPDATE runs SET state='succeeded',finished_ms=?2 WHERE id=?1",
         params![run, now],

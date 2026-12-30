@@ -11,6 +11,11 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Record and find execution metadata (Phase 234)
+
+- The shared run annotation editor stores searchable metadata and an optional estimate of manual duration. A successful run shows estimated savings using its measured elapsed time. The baseline remains visible as an estimate.
+- Workflow revisions can set a default manual duration and capture selected results from completed nodes when a run ends. The result and its provenance stay with the run through restart.
+
 ### Query two lists within each workflow item (Phase 233)
 
 - The Transform node can join two lists with one read-only SQL query over a private in-memory database. Each row exposes its position and JSON value. This operation shares the Canvas and workflow Chat execution path and keeps item links.
