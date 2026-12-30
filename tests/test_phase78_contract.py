@@ -51,7 +51,9 @@ class Phase78ContractTests(unittest.TestCase):
             self.assertIn(shortcut, parse)
         self.assertIn("zone: zone.unwrap_or(Zone::UTC),", parse)
         self.assertIn("named(fields[3], &MONTHS, 1)", parse)
-        self.assertIn("named(fields[4], &WEEKDAYS, 0)", parse)
+        self.assertIn("parse_cron_weekday(fields[4])", parse)
+        weekday = nodes[nodes.index("fn parse_cron_weekday("):nodes.index("fn parse_cron_years(")]
+        self.assertIn("named(text, &WEEKDAYS, 0)", weekday)
 
     def test_the_search_follows_the_clock(self):
         nodes = read("src/workflow_nodes.rs")

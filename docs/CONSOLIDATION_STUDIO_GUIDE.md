@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 235: schedule by moving calendar dates and years
+
+Enter `0 15 9 ? JAN MON#2 2031` for 09:15 on the second Monday in January 2031. A seventh field can be a year, an ascending range with an optional step, or `*`. Use `L` or `L-3` for the end of a month and `LW` for its last weekday. `15W` selects the weekday nearest the 15th within its month. `FRIL` selects the final Friday and `MON#2` selects the second Monday. `?` leaves a calendar field unspecified. The Canvas and workflow routines share the calendar and time-zone rules.
+
 ## Phase 234: record execution metadata and estimate time saved
 
 Open a run annotation from **Run history** or from a workflow Chat reply with a recorded execution. Enter a JSON object with short text values and optionally estimate the manual duration in seconds. Run history filters by an exact metadata key or by an exact key and value together. A successful run shows the manual estimate minus its measured elapsed time, with zero when it took longer. Clear the fields to remove the estimate or metadata.

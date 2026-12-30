@@ -26,7 +26,7 @@ CHECKS = 0
 SECOND, MINUTE, HOUR, DAY = 1_000, 60_000, 3_600_000, 86_400_000
 FORM = ("schedule must be `@every 15m`, `interval:60`, `@daily`, `every monday 9am`, `in 1h30m` "
         "or a cron expression of 5 fields (or 6, with the seconds first), with `TZ=zone` before a "
-        "clock-based line for a time zone")
+        "clock-based line for a time zone. A seventh field specifies the year")
 HALF_PAST = "30 0 * * * *"
 
 
@@ -184,13 +184,13 @@ def refused(base):
         return call(base, "/api/workflows", method="POST", status=400,
                     payload={"workflow": workflow(expression, "p181-refused"), "expected_revision": None})
 
-    for expression in ("* * * *", "* * * * * * *", "0 0 0 9 * * *"):
+    for expression in ("* * * *", "* * * * * * * *", "0 0 0 9 * * * *"):
         check(unsaved(expression)["message"] == FORM, expression)
     for expression in ("60 * * * * *", "-1 * * * * *", "x * * * * *", "*/0 * * * * *", "5/10 * * * * *",
-                       "30-10 * * * * *", "MON * * * * *", "30 @daily"):
+                       "30-10 * * * * *", "MON * * * * *", "30 @daily", "0 0 0 9 * * 1"):
         check("message" in unsaved(expression), expression)
     registration, _ = register(base, HALF_PAST, "p181-patched")
-    for expression in ("60 0 * * * *", "* * * * * * *"):
+    for expression in ("60 0 * * * *", "* * * * * * * *"):
         call(base, f"/api/triggers/{registration['id']}", method="PATCH", status=400, payload={"schedule_expr": expression})
     check(shown(base, registration)["schedule_expr"] == HALF_PAST)
     # Taken off, the line is one of five fields again.
@@ -208,7 +208,7 @@ def on_a_routine(base):
     check(due % MINUTE == 15 * SECOND and due > now(), routine)
     update = {key: draft[key] for key in ("name", "workflow_id", "permission_mode", "input", "trigger")}
     check(call(base, "/api/routines/p181-routine", method="PUT", payload=update)["next_ms"] in (due, due + MINUTE))
-    for expression in ("60 * * * * *", "* * * * * * *"):
+    for expression in ("60 * * * * *", "* * * * * * * *"):
         call(base, "/api/routines", method="POST", status=400,
              payload={**draft, "id": "p181-routine-bad", "trigger": {"trigger_type": "schedule", "schedule": expression}})
         check(True)

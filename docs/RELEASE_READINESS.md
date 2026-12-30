@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Calendar cron fields
+
+Explicit years range from 1970 to 2199. Calendar operators occupy a whole field, and one of the two day fields may use `?`. A bounded schedule has no next run after its final slot, including a slot delayed within its jitter window. The native schedule editor and routines support these forms. Source-specific schedule import remains a separate compatibility surface.
+
 ## Execution metadata and time estimates
 
 An editor can record up to 12 short scalar text fields for a run. Metadata rejects JSON objects and arrays, including ones encoded as text. Exact history filters use the existing workspace scope. The manual duration estimate belongs to that execution. Savings use wall-clock time and only appear for a successful run with a valid completion timestamp. The workflow's saved settings capture allowed scalar outputs from completed nodes when the run ends. Annotations stay with the history record when payload retention clears inputs and outputs. Deleting the run removes its annotations.
@@ -740,8 +744,8 @@ The harness calls `apply_transform` directly. Build each revision with `cargo bu
   a time zone before it), 0.1 ms for `*/10 * * * * * jitter:1h`, and
   under a microsecond without a jitter. One look is made when the line
   is saved and one each time it fires.
-- Seconds are the first field, as in n8n and Quartz. There is no year
-  field, no `L`, `W`, `#` or `?`.
+- Seconds are the first field, as in n8n and Quartz. Phase 235 adds an
+  optional year and calendar operators to the native scheduler.
 - A binary from before this phase refuses a line of six fields; a
   workflow or routine that carries one is refused there when saved.
 

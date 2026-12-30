@@ -26,8 +26,8 @@ class Phase181ContractTests(unittest.TestCase):
     def test_six_fields_begin_with_the_seconds_and_five_fire_at_second_0(self):
         nodes = read("src/workflow_nodes.rs")
         parse = squash(body_of(nodes, "pub fn parse_schedule("))
-        self.assertIn("[second,rest@..]ifrest.len()==5=>(parse_cron_field(second,0,59)?,rest),", parse)
-        self.assertIn("fiveiffive.len()==5=>(CronField::Value(0),five),", parse)
+        self.assertIn("[second,rest@..]ifrest.len()==5=>(parse_cron_field(second,0,59)?,rest,None),", parse)
+        self.assertIn("fiveiffive.len()==5=>(CronField::Value(0),five,None),", parse)
         self.assertIn("_=>returnErr(Error::Invalid(CRON_FORM.into())),", parse)
         # The five fields after it are read as they always were.
         self.assertIn("minute:parse_cron_field(fields[0],0,59)?,hour:parse_cron_field(fields[1],0,23)?,", parse)
@@ -74,7 +74,7 @@ class Phase181ContractTests(unittest.TestCase):
         # What it is not: exact to the second under load, and a full cron dialect.
         self.assertIn("once a second", section)
         self.assertIn("was not measured", section)
-        self.assertIn("There is no year field", " ".join(section.split()))
+        self.assertIn("Phase 235 adds an optional year", " ".join(section.split()))
         guide = read("docs/CONSOLIDATION_STUDIO_GUIDE.md")
         self.assertLess(guide.index("## Phase 181: a cron line may begin with a seconds field"),
                         guide.index("## Phase 180: a workflow's own count of runs that keep their data"))

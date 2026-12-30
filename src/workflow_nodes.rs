@@ -312,9 +312,10 @@ pub struct CronSpec {
     second: CronField,
     minute: CronField,
     hour: CronField,
-    day: CronField,
+    day: CronDay,
     month: CronField,
-    weekday: CronField,
+    weekday: CronDay,
+    years: Option<CronYears>,
     /// The clock the fields are read on.
     zone: Zone,
 }
@@ -328,6 +329,24 @@ enum CronField {
     Value(u32),
     /// A list or a range (`1,3`, `1-5`, `0-30/10`): one bit per value.
     Set(u64),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum CronDay {
+    Field(CronField),
+    Unspecified,
+    LastDay(u32),
+    NearWeekday(u32),
+    LastWorkday,
+    LastWeekday(u32),
+    NthWeekday(u32, u32),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct CronYears {
+    first: i32,
+    last: i32,
+    step: i32,
 }
 
 pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
@@ -388,19 +407,32 @@ pub fn parse_schedule(expression: &str) -> Result<ScheduleSpec> {
         other => other,
     };
     let fields: Vec<&str> = expression.split_whitespace().collect();
-    // Six fields begin with the seconds; five fire as the minute begins.
-    let (second, fields) = match fields.as_slice() {
-        [second, rest @ ..] if rest.len() == 5 => (parse_cron_field(second, 0, 59)?, rest),
-        five if five.len() == 5 => (CronField::Value(0), five),
+    // Six and seven fields begin with seconds; the seventh, when present, is the year.
+    let (second, fields, years) = match fields.as_slice() {
+        [second, rest @ .., year] if rest.len() == 5 => (
+            parse_cron_field(second, 0, 59)?,
+            rest,
+            parse_cron_years(year)?,
+        ),
+        [second, rest @ ..] if rest.len() == 5 => (parse_cron_field(second, 0, 59)?, rest, None),
+        five if five.len() == 5 => (CronField::Value(0), five, None),
         _ => return Err(Error::Invalid(CRON_FORM.into())),
     };
+    let day = parse_cron_day(fields[2])?;
+    let weekday = parse_cron_weekday(fields[4])?;
+    if day == CronDay::Unspecified && weekday == CronDay::Unspecified {
+        return Err(Error::Invalid(
+            "cron cannot leave both day fields unspecified".into(),
+        ));
+    }
     Ok(ScheduleSpec::Cron(CronSpec {
         second,
         minute: parse_cron_field(fields[0], 0, 59)?,
         hour: parse_cron_field(fields[1], 0, 23)?,
-        day: parse_cron_field(fields[2], 1, 31)?,
+        day,
         month: parse_cron_field(&named(fields[3], &MONTHS, 1)?, 1, 12)?,
-        weekday: parse_cron_field(&named(fields[4], &WEEKDAYS, 0)?, 0, 6)?,
+        weekday,
+        years,
         zone: zone.unwrap_or(Zone::UTC),
     }))
 }
@@ -467,7 +499,7 @@ pub fn jitter_offset_ms(key: &str, slot_ms: i64, jitter_ms: i64) -> i64 {
 }
 
 /// What a line that is none of the schedule forms is told.
-pub const CRON_FORM: &str = "schedule must be `@every 15m`, `interval:60`, `@daily`, `every monday 9am`, `in 1h30m` or a cron expression of 5 fields (or 6, with the seconds first), with `TZ=zone` before a clock-based line for a time zone";
+pub const CRON_FORM: &str = "schedule must be `@every 15m`, `interval:60`, `@daily`, `every monday 9am`, `in 1h30m` or a cron expression of 5 fields (or 6, with the seconds first), with `TZ=zone` before a clock-based line for a time zone. A seventh field specifies the year";
 
 /// `TZ=America/Sao_Paulo 0 9 * * *` (also `CRON_TZ=`): the zone and the rest.
 /// What `next_fire_ms` says of a one-shot time that is not ahead any more.
@@ -628,6 +660,102 @@ fn named(field: &str, names: &[&str], first: usize) -> Result<String> {
     Ok(written.join(","))
 }
 
+fn parse_cron_day(text: &str) -> Result<CronDay> {
+    let upper = text.to_ascii_uppercase();
+    match upper.as_str() {
+        "?" => Ok(CronDay::Unspecified),
+        "L" => Ok(CronDay::LastDay(0)),
+        "LW" => Ok(CronDay::LastWorkday),
+        _ => {
+            if let Some(offset) = upper.strip_prefix("L-") {
+                return offset
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|day| *day <= 30)
+                    .map(CronDay::LastDay)
+                    .ok_or_else(|| {
+                        Error::Invalid("cron L- requires an offset from 0 to 30".into())
+                    });
+            }
+            if let Some(day) = upper.strip_suffix('W') {
+                return day
+                    .parse::<u32>()
+                    .ok()
+                    .filter(|day| (1..=31).contains(day))
+                    .map(CronDay::NearWeekday)
+                    .ok_or_else(|| Error::Invalid("cron W requires a day from 1 to 31".into()));
+            }
+            parse_cron_field(text, 1, 31).map(CronDay::Field)
+        }
+    }
+}
+
+fn parse_cron_weekday(text: &str) -> Result<CronDay> {
+    let upper = text.to_ascii_uppercase();
+    let single = |value: &str| -> Result<u32> {
+        match parse_cron_field(&named(value, &WEEKDAYS, 0)?, 0, 6)? {
+            CronField::Value(day) => Ok(day),
+            _ => Err(Error::Invalid(
+                "cron L and # require a single weekday".into(),
+            )),
+        }
+    };
+    if text == "?" {
+        return Ok(CronDay::Unspecified);
+    }
+    if let Some((day, position)) = upper.split_once('#') {
+        let position = position
+            .parse::<u32>()
+            .ok()
+            .filter(|position| (1..=5).contains(position))
+            .ok_or_else(|| Error::Invalid("cron # requires an occurrence from 1 to 5".into()))?;
+        return Ok(CronDay::NthWeekday(single(day)?, position));
+    }
+    if let Some(day) = upper.strip_suffix('L') {
+        return single(day).map(CronDay::LastWeekday);
+    }
+    parse_cron_field(&named(text, &WEEKDAYS, 0)?, 0, 6).map(CronDay::Field)
+}
+
+fn parse_cron_years(text: &str) -> Result<Option<CronYears>> {
+    if text == "*" {
+        return Ok(None);
+    }
+    let invalid = || {
+        Error::Invalid(
+            "cron year must be 1970 to 2199, a year range with an optional step, or *".into(),
+        )
+    };
+    let parse = |year: &str| {
+        year.parse::<i32>()
+            .ok()
+            .filter(|year| (1970..=2199).contains(year))
+            .ok_or_else(invalid)
+    };
+    let (span, step) = match text.split_once('/') {
+        Some((range, step)) if range.contains('-') => {
+            let step = step
+                .parse::<i32>()
+                .ok()
+                .filter(|step| (1..=230).contains(step))
+                .ok_or_else(invalid)?;
+            (range, step)
+        }
+        Some(_) => return Err(invalid()),
+        None => (text, 1),
+    };
+    let (first, last) = if let Some((first, last)) = span.split_once('-') {
+        (parse(first)?, parse(last)?)
+    } else {
+        let year = parse(span)?;
+        (year, year)
+    };
+    if last < first {
+        return Err(invalid());
+    }
+    Ok(Some(CronYears { first, last, step }))
+}
+
 fn parse_cron_field(value: &str, min: u32, max: u32) -> Result<CronField> {
     if value == "*" {
         return Ok(CronField::Any);
@@ -704,23 +832,70 @@ impl CronField {
     }
 }
 
+fn nearest_weekday(day: u32, weekday: u32, last: u32) -> u32 {
+    match weekday {
+        6 if day == 1 => 3,
+        6 => day - 1,
+        0 if day == last => day - 2,
+        0 => day + 1,
+        _ => day,
+    }
+}
+
+impl CronDay {
+    fn open(&self) -> bool {
+        match self {
+            Self::Unspecified => true,
+            Self::Field(field) => field.open(),
+            _ => false,
+        }
+    }
+
+    fn matches(&self, day: u32, weekday: u32, last: u32, weekday_field: bool) -> bool {
+        let weekday_of =
+            |target| (i64::from(weekday) + i64::from(target) - i64::from(day)).rem_euclid(7) as u32;
+        match self {
+            Self::Field(field) => field.matches(if weekday_field { weekday } else { day }),
+            Self::Unspecified => true,
+            Self::LastDay(offset) => last.checked_sub(*offset) == Some(day),
+            Self::NearWeekday(target) => {
+                *target <= last && nearest_weekday(*target, weekday_of(*target), last) == day
+            }
+            Self::LastWorkday => nearest_weekday(last, weekday_of(last), last) == day,
+            Self::LastWeekday(wanted) => *wanted == weekday && day + 7 > last,
+            Self::NthWeekday(wanted, occurrence) => {
+                *wanted == weekday && 1 + (day - 1) / 7 == *occurrence
+            }
+        }
+    }
+}
+
 impl CronSpec {
     /// The day rule of cron: when both the day of the month and the weekday
     /// name values, either one matching is enough (`0 9 13 * 5` is the 13th
     /// and every Friday). When one of them is open, the other decides.
-    fn on_day(&self, day: u32, weekday: u32) -> bool {
+    fn on_day(&self, day: u32, weekday: u32, last: u32) -> bool {
+        let date_matches = self.day.matches(day, weekday, last, false);
+        let weekday_matches = self.weekday.matches(day, weekday, last, true);
         if self.day.open() || self.weekday.open() {
-            self.day.matches(day) && self.weekday.matches(weekday)
+            date_matches && weekday_matches
         } else {
-            self.day.matches(day) || self.weekday.matches(weekday)
+            date_matches || weekday_matches
         }
     }
 
     /// Whether the month and the day fields take this day, counted from 1970.
     fn on_date(&self, days: i64) -> bool {
-        let (_, month, day) = civil_from_days(days);
+        let (year, month, day) = civil_from_days(days);
         let weekday = (days + 4).rem_euclid(7) as u32; // 1970-01-01 was Thursday = 4
-        self.month.matches(month) && self.on_day(day, weekday)
+        self.years.as_ref().is_none_or(|range| {
+            (range.first..=range.last).contains(&year) && (year - range.first) % range.step == 0
+        }) && self.month.matches(month)
+            && self.on_day(
+                day,
+                weekday,
+                crate::datetime::days_in_month(i64::from(year), month),
+            )
     }
 
     /// Whether every field takes this second of the zone's own clock.
@@ -795,6 +970,7 @@ const DAY_S: i64 = 86_400;
 /// How far ahead a fire time is looked for, in days. Eight years reach the
 /// next 29 February from anywhere, also across a century without a leap year.
 const CRON_HORIZON_DAYS: i64 = 8 * 366 + 1;
+const CRON_EXHAUSTED: &str = "cron expression has no upcoming fire time";
 
 pub fn next_fire_ms(expression: &str, after_ms: i64) -> Result<i64> {
     match parse_schedule(expression)? {
@@ -829,7 +1005,12 @@ pub fn next_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<i64> {
             // A time up to one jitter behind may still be ahead once moved,
             // and none later than the first one ahead plus one jitter can
             // come before that one.
-            let last = next_cron_ms(&spec, after_ms)?.saturating_add(jitter);
+            let next = match next_cron_ms(&spec, after_ms) {
+                Ok(slot) => slot,
+                Err(_) if spec.years.is_some() => after_ms,
+                Err(error) => return Err(error),
+            };
+            let last = next.saturating_add(jitter);
             let mut cursor = after_ms.saturating_sub(jitter).saturating_sub(1);
             let mut due: Option<i64> = None;
             while let Ok(slot) = next_cron_ms(&spec, cursor) {
@@ -842,7 +1023,7 @@ pub fn next_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<i64> {
                 }
                 cursor = slot;
             }
-            due.ok_or_else(|| Error::Invalid("the schedule has no time ahead".into()))
+            due.ok_or_else(|| Error::Invalid(CRON_EXHAUSTED.into()))
         }
         // `parse_schedule` refuses a jitter on a line that fires once.
         ScheduleSpec::Once(_) | ScheduleSpec::After(_) => Err(Error::Invalid(JITTER_ONCE.into())),
@@ -852,7 +1033,11 @@ pub fn next_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<i64> {
 /// `next_due_ms`, with none for a one-shot time that is not ahead any more.
 pub fn upcoming_due_ms(key: &str, expression: &str, after_ms: i64) -> Result<Option<i64>> {
     match jitter_ms(expression) {
-        Some(_) => next_due_ms(key, expression, after_ms).map(Some),
+        Some(_) => match next_due_ms(key, expression, after_ms) {
+            Ok(next) => Ok(Some(next)),
+            Err(error) if finite_cron_exhausted(expression, &error) => Ok(None),
+            Err(error) => Err(error),
+        },
         None => upcoming_fire_ms(expression, after_ms),
     }
 }
@@ -864,8 +1049,14 @@ pub fn upcoming_fire_ms(expression: &str, after_ms: i64) -> Result<Option<i64>> 
     match next_fire_ms(expression, after_ms) {
         Ok(next) => Ok(Some(next)),
         Err(_) if fires_once(expression) => Ok(None),
+        Err(error) if finite_cron_exhausted(expression, &error) => Ok(None),
         Err(error) => Err(error),
     }
+}
+
+fn finite_cron_exhausted(expression: &str, error: &Error) -> bool {
+    matches!(error, Error::Invalid(reason) if reason == CRON_EXHAUSTED)
+        && matches!(parse_schedule(expression), Ok(ScheduleSpec::Cron(spec)) if spec.years.is_some())
 }
 
 fn next_cron_ms(spec: &CronSpec, after_ms: i64) -> Result<i64> {
@@ -888,9 +1079,7 @@ fn next_cron_ms(spec: &CronSpec, after_ms: i64) -> Result<i64> {
         }
         cursor = minute;
     }
-    Err(Error::Invalid(
-        "cron expression has no upcoming fire time".into(),
-    ))
+    Err(Error::Invalid(CRON_EXHAUSTED.into()))
 }
 
 /// The beginning of the first minute after `after_ms` that the line's minute,
@@ -906,9 +1095,22 @@ fn next_cron_minute_ms(spec: &CronSpec, after_ms: i64) -> Result<i64> {
         * 60;
     // A day early: where the clock was set back, a day's last hour comes twice.
     let first_day = (start + i64::from(spec.zone.offset_at(start))).div_euclid(DAY_S) - 1;
+    let (first_day, last_day) =
+        spec.years
+            .as_ref()
+            .map_or((first_day, first_day + CRON_HORIZON_DAYS), |years| {
+                (
+                    first_day.max(crate::datetime::days_from_civil(
+                        i64::from(years.first),
+                        1,
+                        1,
+                    )),
+                    crate::datetime::days_from_civil(i64::from(years.last), 12, 31),
+                )
+            });
     // Days are tried one at a time, and minutes only within a day that fits:
     // a schedule years away costs a few thousand steps, not millions.
-    for days in first_day..=first_day + CRON_HORIZON_DAYS {
+    for days in first_day..=last_day {
         if !spec.on_date(days) {
             continue;
         }
@@ -923,9 +1125,7 @@ fn next_cron_minute_ms(spec: &CronSpec, after_ms: i64) -> Result<i64> {
             return Ok(found.saturating_mul(1_000));
         }
     }
-    Err(Error::Invalid(
-        "cron expression has no upcoming fire time".into(),
-    ))
+    Err(Error::Invalid(CRON_EXHAUSTED.into()))
 }
 
 /// Past any time a schedule is asked about (the year 9999 and its mirror).
@@ -1323,6 +1523,68 @@ mod tests {
         );
         // A date that does not exist is refused, not searched for ever.
         assert!(next_fire_ms("0 0 31 2 *", start).is_err());
+    }
+
+    #[test]
+    fn cron_calendar_rules_use_local_dates_and_bounded_years() {
+        let millis = |text| crate::datetime::parse_text(text).unwrap().millis;
+        for (rule, from, expected) in [
+            ("0 9 L FEB ?", "2028-02-01T00:00Z", "2028-02-29T09:00Z"),
+            ("0 9 L-2 FEB ?", "2028-02-01T00:00Z", "2028-02-27T09:00Z"),
+            ("0 9 1W MAY ?", "2027-05-01T00:00Z", "2027-05-03T09:00Z"),
+            ("0 9 31W OCT ?", "2027-10-01T00:00Z", "2027-10-29T09:00Z"),
+            ("0 9 LW JUL ?", "2027-07-01T00:00Z", "2027-07-30T09:00Z"),
+            ("0 9 ? JAN MON#2", "2027-01-01T00:00Z", "2027-01-11T09:00Z"),
+            ("0 9 ? FEB FRIL", "2027-02-01T00:00Z", "2027-02-26T09:00Z"),
+            (
+                "0 0 9 ? JAN MON#2 2031",
+                "2027-01-01T00:00Z",
+                "2031-01-13T09:00Z",
+            ),
+            (
+                "30 0 9 1 JAN ? 2027-2033/2",
+                "2027-01-01T09:00:30Z",
+                "2029-01-01T09:00:30Z",
+            ),
+            (
+                "TZ=America/New_York 0 2 ? MAR SUN#2",
+                "2027-03-01T00:00Z",
+                "2027-03-14T07:00Z",
+            ),
+            (
+                "TZ=America/New_York 0 1 ? NOV SUN#1",
+                "2027-11-01T00:00Z",
+                "2027-11-07T05:00Z",
+            ),
+        ] {
+            assert_eq!(
+                next_fire_ms(rule, millis(from)).unwrap(),
+                millis(expected),
+                "{rule}"
+            );
+        }
+        let line = "0 0 9 L DEC ? 2027";
+        let slot = millis("2027-12-31T09:00Z");
+        assert_eq!(upcoming_fire_ms(line, slot).unwrap(), None);
+        let spread = format!("{line} jitter:5m");
+        let key = (0..20)
+            .map(|n| format!("final-slot-{n}"))
+            .find(|key| jitter_offset_ms(key, slot, 300_000) > 0)
+            .unwrap();
+        let moved = slot + jitter_offset_ms(&key, slot, 300_000);
+        assert_eq!(upcoming_due_ms(&key, &spread, slot).unwrap(), Some(moved));
+        assert_eq!(upcoming_due_ms(&key, &spread, moved).unwrap(), None);
+        for bad in [
+            "0 9 ? * ?",
+            "0 9 L-31 * ?",
+            "0 9 0W * ?",
+            "0 9 ? * MON#0",
+            "0 9 ? * MON#6",
+            "0 0 9 L DEC ? 2029-2027",
+            "0 0 9 L DEC ? 2200",
+        ] {
+            assert!(parse_schedule(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
@@ -1867,7 +2129,7 @@ mod tests {
         ] {
             assert!(parse_schedule(line).is_err(), "{line}");
         }
-        for line in ["* * * *", "* * * * * * *", "0 0 0 9 * * *", "9"] {
+        for line in ["* * * *", "* * * * * * * *", "0 0 0 9 * * * *", "9"] {
             assert!(
                 matches!(parse_schedule(line), Err(Error::Invalid(said)) if said == CRON_FORM),
                 "{line}"
