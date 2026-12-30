@@ -110,7 +110,12 @@ class Phase63ContractTests(unittest.TestCase):
     def test_schedules_follow_cron_and_never_stay_due(self):
         nodes = code_of("src/workflow_nodes.rs")
         self.assertNotIn("is_multiple_of", nodes)
-        self.assertIn("self.day.matches(day) || self.weekday.matches(weekday)", nodes)
+        rule = body_of(nodes, "fn on_day(&self, day: u32, weekday: u32, last: u32) -> bool {")
+        self.assertIn("let date_matches = self.day.matches(day, weekday, last, false);", rule)
+        self.assertIn("let weekday_matches = self.weekday.matches(day, weekday, last, true);", rule)
+        self.assertIn("if self.day.open() || self.weekday.open()", rule)
+        self.assertIn("date_matches && weekday_matches", rule)
+        self.assertIn("date_matches || weekday_matches", rule)
         self.assertIn("const CRON_HORIZON_DAYS: i64 = 8 * 366 + 1;", nodes)
         triggers = read("src/studio_triggers.rs")
         self.assertIn("pub fn advance_schedule_trigger(", triggers)
