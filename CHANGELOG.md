@@ -11,6 +11,10 @@ earlier schema stay valid and run unchanged. SQLite `user_version` is 72.
 Each phase landed as one pull request with its own smoke test in
 `.github/workflows/phase-0.yml`.
 
+### Error routing for expanded imports (Phase 209)
+
+- A directly translated Set chain routes a failed stage to the original error output using the first produced input of a Join. The recovery branch receives the failed payload. Successful chains skip the recovery branch.
+
 ### Item settings in imported plans (Phase 208)
 
 - A directly mapped n8n item graph carries Execute Once and Always Output Data into its saved Plan. Preview the graph without admitting a run, then publish a revision with execution permissions when ready. Unadapted graphs retain their legacy conversion and flag-specific review notes.

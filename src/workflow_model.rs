@@ -615,6 +615,7 @@ mod tests {
             wait_ms: None,
             inputs: None,
             item_merge_by_index: false,
+            join_first_produced: false,
             execute_once: false,
             always_output_data: false,
             item_path: None,

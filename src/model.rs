@@ -98,6 +98,8 @@ pub struct Node {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub item_merge_by_index: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub join_first_produced: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub execute_once: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub always_output_data: bool,
@@ -373,6 +375,13 @@ impl Workflow {
         for node in &self.nodes {
             if !valid_id(&node.id) || nodes.insert(node.id.as_str(), node).is_some() {
                 return Err(Error::Invalid("invalid or duplicate node id".into()));
+            }
+            if node.join_first_produced
+                && (expected_version < 32 || self.item_mode || node.kind != NodeKind::Join)
+            {
+                return Err(Error::Invalid(
+                    "first produced input requires a schema 32 legacy Join".into(),
+                ));
             }
             if node.item_merge_by_index && node.kind != NodeKind::Join {
                 return Err(Error::Invalid(

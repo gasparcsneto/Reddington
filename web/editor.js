@@ -1808,6 +1808,8 @@ function renderJoin(node) {
   if (!node) return
   byId('join-item-merge-field').hidden = !state.doc?.item_mode
   byId('join-item-merge').value = node.item_merge_by_index ? 'position' : 'append'
+  byId('join-legacy-output-field').hidden = !!state.doc?.item_mode
+  byId('join-legacy-output').value = node.join_first_produced ? 'first' : 'all'
   byId('join-add-input').disabled = node.inputs.length >= 8
   const sources = availableSources(node)
   node.inputs.forEach((port, index) => {
@@ -3264,6 +3266,15 @@ function storeJoinNames() {
     if (byPosition !== !!node.item_merge_by_index) {
       if (byPosition) node.item_merge_by_index = true
       else delete node.item_merge_by_index
+      markDirty()
+    }
+  } else {
+    const first = byId('join-legacy-output').value === 'first'
+    if (first !== !!node.join_first_produced) {
+      if (first) {
+        node.join_first_produced = true
+        bumpSchema(32)
+      } else delete node.join_first_produced
       markDirty()
     }
   }
@@ -5455,6 +5466,10 @@ byId('workflow-item-mode').onchange = action(() => {
   if (!state.doc) return
   ergonomics?.record()
   if (byId('workflow-item-mode').checked) {
+    if (state.doc.nodes.some(node => node.join_first_produced)) {
+      byId('workflow-item-mode').checked = false
+      throw new Error('Choose Include each input on legacy Join nodes before enabling item mode.')
+    }
     bumpSchema(32)
     state.doc.item_mode = true
   } else {
@@ -5467,7 +5482,9 @@ byId('workflow-item-mode').onchange = action(() => {
   markDirty()
   renderInspector()
 })
-byId('join-item-merge').onchange = action(storeJoinNames)
+for (const id of ['join-item-merge', 'join-legacy-output']) {
+  byId(id).onchange = action(storeJoinNames)
+}
 byId('node-permission-mode').onchange = action(() => {
   storeInspector()
   draw()
@@ -7189,6 +7206,7 @@ async function startWorkspace() {
     if (!access.can.edit) {
       byId('workflow-item-mode').disabled = true
       byId('join-item-merge').disabled = true
+      byId('join-legacy-output').disabled = true
       for (const id of ['save', 'run']) byId(id).title = 'Your role is viewer: read-only'
     }
     if (session?.principal.role === 'operator') {
