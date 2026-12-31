@@ -10,11 +10,13 @@ import sqlite3
 import stat
 import time
 
-from rades import ledger
+from rades import dispatch_budget, ledger
 
 
 MAX_WORKERS = 3
 FORMAT = "rades-parallel-v1"
+CAPACITY_FORMAT = "rades-parallel-v2"
+BUDGET_FORMAT = "rades-parallel-budget-v1"
 IDENTIFIER = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 PATH_PART = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 
@@ -90,11 +92,13 @@ def configuration(db):
     if not marker:
         raise ValueError("Initialize a separate parallel ledger first")
     row = db.execute("SELECT format, workers FROM parallel_ledger WHERE id=1").fetchone()
-    if not row or row["format"] != FORMAT:
+    if not row or row["format"] not in {FORMAT, CAPACITY_FORMAT, BUDGET_FORMAT}:
         raise ValueError("Unsupported parallel ledger format")
     if db.execute("SELECT 1 FROM sqlite_schema WHERE name='one_running_task'").fetchone():
         raise ValueError("Parallel ledger contains the serial index")
-    return row["workers"]
+    workers = effective_workers(db, row["format"], row["workers"])
+    budget = dispatch_budget.configuration(db) if row["format"] == BUDGET_FORMAT else None
+    return {"workers": row["workers"], "effective_workers": workers, "budget": budget}
 
 
 @contextmanager
@@ -119,13 +123,18 @@ def connect(path, *, write=False, create=False):
 def initialize(path, plan):
     ledger.validate_plan(plan)
     entries = resources(plan)
+    budget = dispatch_budget.plan_budget(plan)
     with connect(path, write=True, create=True) as db:
         tables = {row["name"] for row in db.execute("SELECT name FROM sqlite_schema WHERE type='table'")}
         if not tables:
             ledger.apply_schema(db, SCHEMA)
-            db.execute("INSERT INTO parallel_ledger VALUES (1,?,?)", (FORMAT, plan["workers"]))
+            format_id = FORMAT if budget is None else BUDGET_FORMAT
+            db.execute("INSERT INTO parallel_ledger VALUES (1,?,?)", (format_id, plan["workers"]))
             ledger._init(db, plan)
             db.executemany("INSERT INTO parallel_resource VALUES (?,?,?)", entries)
+            dispatch_budget.install(db, budget)
+            if budget is not None:
+                write_worker_limit(db, plan["workers"])
         else:
             configuration(db)
             ledger._init(db, plan)
@@ -161,9 +170,55 @@ def last_checkpoint(db, task):
     return None
 
 
-def available(db, now, limit):
+def effective_workers(db, format_id, ceiling):
+    if format_id == FORMAT:
+        return ceiling
+    if not db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='parallel_capacity'"
+    ).fetchone():
+        raise ValueError("Missing parallel capacity configuration")
+    row = db.execute("SELECT workers FROM parallel_capacity WHERE id=1").fetchone()
+    if not row or not 1 <= row["workers"] <= ceiling:
+        raise ValueError("Missing or invalid parallel worker limit")
+    return row["workers"]
+
+
+def write_worker_limit(db, limit):
+    db.execute(
+        """CREATE TABLE IF NOT EXISTS parallel_capacity (
+           id INTEGER PRIMARY KEY CHECK(id=1),
+           workers INTEGER NOT NULL CHECK(workers BETWEEN 1 AND 3)
+        )"""
+    )
+    db.execute(
+        """INSERT INTO parallel_capacity VALUES (1,?)
+           ON CONFLICT(id) DO UPDATE SET workers=excluded.workers""", (limit,),
+    )
+
+
+def limit_workers(path, limit):
+    if type(limit) is not int or not 1 <= limit <= MAX_WORKERS:
+        raise ValueError("Specify a worker count of 1–3")
+    with connect(path, write=True) as db:
+        config = configuration(db)
+        current = config["effective_workers"]
+        if limit > current:
+            raise ValueError("The effective worker count can only be reduced")
+        if limit < current:
+            write_worker_limit(db, limit)
+            db.execute(
+                "UPDATE parallel_ledger SET format=? WHERE id=1 AND format=?", (CAPACITY_FORMAT, FORMAT)
+            )
+        return {"workers": config["workers"], "effective_workers": limit}
+
+
+def available(db, now, limit, budget):
     if limit <= 0:
         return
+    if budget is not None and budget["pause_reasons"]:
+        return
+    remaining = None if budget is None else budget["remaining"].copy()
+    allowances = {} if budget is None else dispatch_budget.allowances(db)
     by_task = {}
     for row in db.execute("SELECT task_id,kind,name FROM parallel_resource ORDER BY task_id,kind,name"):
         by_task.setdefault(row["task_id"], []).append((row["kind"], row["name"]))
@@ -176,6 +231,12 @@ def available(db, now, limit):
         scope = by_task[candidate["id"]]
         if any(conflicts(a, b) for a in scope for b in held):
             continue
+        if remaining is not None:
+            allowance = allowances[candidate["id"]]
+            if any(amount > remaining[key] for key, amount in allowance.items()):
+                continue
+            for key, amount in allowance.items():
+                remaining[key] -= amount
         yield candidate
         held.extend(scope)
         limit -= 1
@@ -186,13 +247,18 @@ def available(db, now, limit):
 def status(path, now=None):
     with connect(path) as db:
         now = int(time.time()) if now is None else now
-        workers = configuration(db)
+        config = configuration(db)
+        workers = config["workers"]
+        effective = config["effective_workers"]
+        budget = dispatch_budget.snapshot(db, now, config["budget"])
         held = assignments(db, now)
         return {
             **ledger._snapshot(db, include_events=False),
             "workers": workers,
+            "effective_workers": effective,
+            "budget": budget,
             "assignments": held,
-            "next": [row["id"] for row in available(db, now, workers - len(held))],
+            "next": [row["id"] for row in available(db, now, effective - len(held), budget)],
         }
 
 
@@ -215,11 +281,13 @@ def claim(path, worker, hypothesis, seconds, lease_file, now=None):
     ledger.validate_claim(hypothesis, seconds)
     with connect(path, write=True) as db:
         now = int(time.time()) if now is None else now
-        workers = configuration(db)
+        config = configuration(db)
+        workers = config["effective_workers"]
         held = assignments(db, now)
         if any(item["worker"] == worker for item in held):
             raise ValueError("Worker already holds a task; reconcile it before claiming again")
-        selected = next(available(db, now, workers - len(held)), None)
+        budget = dispatch_budget.snapshot(db, now, config["budget"])
+        selected = next(available(db, now, workers - len(held), budget), None)
         if selected is None:
             return None
         prior = last_checkpoint(db, selected["id"])
@@ -229,8 +297,11 @@ def claim(path, worker, hypothesis, seconds, lease_file, now=None):
         fence = db.execute("SELECT MAX(seq) FROM event").fetchone()[0]
         db.execute("INSERT INTO parallel_assignment VALUES (?,?,?)", (assigned["id"], worker, fence))
         lease = assigned.pop("lease")
+        if budget is not None:
+            assigned["budget"] = dispatch_budget.reserve(db, assigned["id"], worker, fence, lease)
+        scope = task_scope(db, assigned["id"])
         store_lease(lease_file, {"id": assigned["id"], "worker": worker, "fence": fence, "lease": lease})
-        return {**assigned, **task_scope(db, assigned["id"]), "worker": worker,
+        return {**assigned, **scope, "worker": worker,
                 "fence": fence, "lease_until": now + seconds}
 
 
@@ -288,12 +359,28 @@ def recover(path, task, note, now=None):
         return result
 
 
+def reconcile(path, lease_file, observation, now=None):
+    receipt = read_lease(lease_file)
+    with connect(path, write=True) as db:
+        now = int(time.time()) if now is None else now
+        config = configuration(db)
+        if config["budget"] is None:
+            raise ValueError("This ledger has no strict dispatch budget")
+        recorded = dispatch_budget.reconcile(db, receipt, observation, now)
+        return {"id": receipt["id"], "fence": receipt["fence"], "recorded": recorded,
+                "budget": dispatch_budget.snapshot(db, now, config["budget"])}
+
+
 def cli():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--db", type=Path, required=True)
     commands = parser.add_subparsers(dest="action", required=True)
     commands.add_parser("init").add_argument("plan", type=Path)
     commands.add_parser("status")
+    commands.add_parser("limit").add_argument("workers", type=int)
+    reconciliation = commands.add_parser("reconcile")
+    reconciliation.add_argument("observation", type=Path)
+    reconciliation.add_argument("--lease-file", type=Path, required=True)
     start = commands.add_parser("claim")
     start.add_argument("worker")
     start.add_argument("hypothesis")
@@ -322,6 +409,11 @@ def cli():
             result = status(args.db)
         elif args.action == "claim":
             result = claim(args.db, args.worker, args.hypothesis, args.seconds, args.lease_file)
+        elif args.action == "limit":
+            result = limit_workers(args.db, args.workers)
+        elif args.action == "reconcile":
+            observation = dispatch_budget.load_observation(args.observation)
+            result = reconcile(args.db, args.lease_file, observation)
         elif args.action == "recover":
             result = recover(args.db, args.task, args.note)
         else:
@@ -331,7 +423,7 @@ def cli():
                 defer_seconds=getattr(args, "defer_seconds", None),
             )
         print(json.dumps(result, ensure_ascii=False, indent=2))
-    except (KeyError, TypeError, ValueError, OSError, sqlite3.Error) as error:
+    except (KeyError, TypeError, ValueError, OSError, RecursionError, sqlite3.Error) as error:
         parser.error(str(error))
 
 

@@ -35,6 +35,23 @@ As seleções aceitam `path`, um intervalo `start` e `end` ou um termo `needle` 
 
 Cada implementador execute testes dirigidos de sua tarefa. O coordenador revise e componha as mudanças relacionadas em uma árvore candidata. Use `rades.smoke_checkpoint` para preservar resultados locais do mesmo SHA, binário e workflow após uma interrupção. Aplique os gates de integração em `consolidate/v0.1-editor`. Confira o head do PR, o delta da base viva, as duas CIs do SHA exato e os comentários, as revisões e as discussões inline. Após integrar, confira a árvore e registre o recibo. [Validação e retomada](ci-continuity.md)
 
+## Orçamento de despacho compartilhado
+
+Para qualificar um lote medido, inclua `budget` com `tokens` e `model_calls` no plano e em cada tarefa. Declare zero nos dois campos para uma tarefa comprovadamente sem chamadas. Os limites são inteiros e o banco vincula o orçamento ao hash do plano. Para trocar de plano, mantenha o banco anterior para reconciliação e inicie outro banco complementar.
+
+O agendador retém a alocação quando reserva a tarefa. Só confirma consumo com uma observação sanitizada após o término, adiamento ou expiração da reserva. Uma observação usa `source`, `tokens`, `model_calls` e um identificador `receipt` para localizar a evidência. Use `provider_reported` quando os contadores vêm da execução e `no_model_calls` quando há evidência de execução determinística sem chamadas. Uma estimativa continua no comparador do piloto.
+
+```sh
+python3 -B -m rades.parallel --db .rades/studio-parallel/ledger.sqlite status
+python3 -B -m rades.parallel --db .rades/studio-parallel/ledger.sqlite reconcile \
+  .rades/studio-parallel/observation.json --lease-file .rades/studio-parallel/studio-1.json
+python3 -B -m rades.parallel --db .rades/studio-parallel/ledger.sqlite limit 1
+```
+
+Se uma reserva termina ou expira sem a observação indispensável, investigue a execução anterior e mantenha o arquivo privado de lease para conciliar aquele gasto. Reenviar o mesmo recibo preserva o saldo. Excesso confirmado de orçamento suspende novos despachos. A redução de vagas vale para as próximas reservas e mantém as tarefas que já detêm uma lease.
+
+O Codex CLI instalado expõe JSONL em `codex exec --json` e o schema local do app-server descreve contadores por thread e turno. A medição de chamadas exige sua própria evidência. A instrumentação deve usar os registros do executor autorizado e tratar contadores ausentes como indisponíveis.
+
 ## Medição do piloto
 
 Compare rodadas com um manifesto de equivalência revisado, critérios de aceitação idênticos e a mesma definição de conclusão. Só conte uma funcionalidade quando a matriz integrada refletir a entrega. Registre tempo de parede, espera, CI, reconciliação, uso de CPU e memória, chamadas de modelo, conflitos, retrabalho e regressões quando houver dados. Separe tokens contabilizados pelo provedor, estimativas e valores indisponíveis. As taxas de produtividade do produto exigem rodadas comparáveis e entregas integradas.
