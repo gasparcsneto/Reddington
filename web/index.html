@@ -2779,6 +2779,15 @@
             <option value="cancel">Cancel the run</option>
           </select>
         </label>
+        <label for="human-input-timeout">Form timeout (milliseconds)
+          <input id="human-input-timeout" type="number" min="1" max="86400000" step="1" placeholder="No deadline">
+        </label>
+        <label for="human-input-on-timeout">When the form expires
+          <select id="human-input-on-timeout" disabled>
+            <option value="cancel">Cancel run</option>
+            <option value="continue">Continue without an answer</option>
+          </select>
+        </label>
         <div id="human-input-field-list" aria-label="Human input form fields"></div>
         <button id="human-input-add-field" type="button">Add field</button>
         <div id="human-input-form-inspector" class="human-input-forms" hidden aria-label="Inspector human input form"></div>

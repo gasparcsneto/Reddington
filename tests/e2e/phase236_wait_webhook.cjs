@@ -14,9 +14,13 @@ async function main() {
     await page.getByLabel('Access token').fill(config.auth)
     await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 
-    async function resume(source) {
+    async function resume(source, receipt) {
       await source.getByRole('button', { name: 'Wait webhook', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: /wait webhook/ })
+      if (receipt) {
+        await dialog.getByLabel('Callback response').selectOption('202')
+        await dialog.getByLabel('Response JSON').fill(JSON.stringify(receipt))
+      }
       const response = page.waitForResponse(reply => reply.url().endsWith('/webhook-grant') && reply.request().method() === 'PUT')
       await dialog.getByRole('button', { name: 'Create one-time webhook' }).click()
       const granted = await response
@@ -29,7 +33,8 @@ async function main() {
       const delivered = await page.request.post(address, { headers: {
         Authorization: credential, 'Content-Type': 'application/json',
       }, data: { result: 'browser' } })
-      assert.equal(delivered.status(), 204)
+      assert.equal(delivered.status(), receipt ? 202 : 204)
+      if (receipt) assert.deepEqual(await delivered.json(), receipt)
       await dialog.getByRole('button', { name: 'Close', exact: true }).click()
       await page.locator('#wait-webhook-dialog').waitFor({ state: 'detached' })
       assert.equal(await page.getByLabel('Authorization header').count(), 0)
@@ -41,7 +46,7 @@ async function main() {
     await resume(page.locator('#run-wait-deadlines li').filter({ hasText: 'Awaiting resume' }))
     await page.locator('[data-studio-view="chat"]').click()
     await page.locator(`.cloudroom-thread[data-session="${config.thread}"] .cloudroom-thread-title`).click()
-    await resume(page.locator(`#cloudroom-messages [data-message="${config.assistant}"]`))
+    await resume(page.locator(`#cloudroom-messages [data-message="${config.assistant}"]`), { acknowledged: 'chat' })
     assert.deepEqual(errors, [])
   } finally {
     await browser.close()

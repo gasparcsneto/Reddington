@@ -70,12 +70,11 @@ async fn respond_human_task(
     Json(response): Json<HumanTaskResponse>,
 ) -> ApiResult<(StatusCode, Json<HumanTaskView>)> {
     operator(&access, &identity)?;
-    let now = now_ms();
     Ok((
         StatusCode::OK,
         Json(
             db(store, move |store| {
-                store.respond_human_task(&id, response, now)
+                store.respond_human_task_with_clock(&id, response, now_ms)
             })
             .await?,
         ),

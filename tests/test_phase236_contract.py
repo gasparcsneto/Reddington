@@ -14,6 +14,7 @@ class WaitWebhookContract(unittest.TestCase):
         delivery = store[store.index("pub fn deliver_wait_webhook("):]
         statements = (
             "let tx = self.write()?;",
+            "let now = clock();",
             "authorize(&tx, run, node, credential, now)?;",
             "resume_wait_in_transaction(&tx, run, node, Some(event), now)?;",
             "SET state='consumed'",

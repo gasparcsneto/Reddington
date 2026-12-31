@@ -146,10 +146,15 @@ class Phase63ContractTests(unittest.TestCase):
         approvals = read("src/approvals_inbox.rs")
         self.assertIn("SELECT revision FROM runs WHERE id=?1", approvals)
         self.assertIn("pub(crate) fn void_gates(", approvals)
-        self.assertIn("crate::approvals_inbox::void_gates(&tx, id, now)?;", read("src/sqlite.rs"))
+        store = read("src/sqlite.rs")
+        self.assertIn("crate::approvals_inbox::void_gates(tx, id, now)?;", store)
+        self.assertIn("cancel_open_run(&tx, id, now)?;", store)
         human = read("src/workflow_human_input.rs")
         self.assertIn("COALESCE(resume_json, input_json)", human)
-        self.assertEqual(human.count("resume_json=NULL"), 2)
+        self.assertIn("UPDATE human_tasks SET status='cancelled', resume_json=NULL", human)
+        self.assertIn("responded_at=?5, resume_json=NULL", human)
+        self.assertIn("decision='timeout',responded_at=?3,resume_json=NULL", human)
+        self.assertIn("crate::sqlite::cancel_open_run(tx, run, now)?;", human)
 
     def test_costs_are_charged_once_and_the_month_is_a_month(self):
         resilience = read("src/workflow_resilience.rs")
