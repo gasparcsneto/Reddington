@@ -404,6 +404,7 @@ impl SqliteStore {
         crate::studio_triggers::migrate_publication_pins(&tx)?;
         crate::workflow_partial_run::migrate(&tx)?;
         crate::run_history_ops::migrate(&tx)?;
+        crate::chat_run_origin::migrate(&tx)?;
         model_providers::seed(&tx)?;
         agent_profiles::seed(&tx)?;
         tx.commit()?;
@@ -839,6 +840,15 @@ struct TriggerAdmission<'a> {
     registration: Option<&'a crate::studio_triggers::TriggerRegistration>,
 }
 
+enum RunAdmission<'a> {
+    Trigger(TriggerAdmission<'a>),
+    Chat {
+        session_id: &'a str,
+        user_message_id: &'a str,
+        workspace_id: &'a str,
+    },
+}
+
 impl SqliteStore {
     fn submit_run(
         &mut self,
@@ -847,7 +857,7 @@ impl SqliteStore {
         replay_of: Option<i64>,
         fixture: Option<&str>,
         domain: Option<&str>,
-        trigger: Option<TriggerAdmission<'_>>,
+        admission: Option<RunAdmission<'_>>,
     ) -> Result<Admission> {
         validate_payload(&request.input)?;
         // A key is an id, except a publication's, which has a shape no id
@@ -863,7 +873,11 @@ impl SqliteStore {
         }
         let input = encode(&request.input)?;
         let tx = self.write()?;
-        if let Some(admission) = trigger.as_ref()
+        let trigger = match &admission {
+            Some(RunAdmission::Trigger(trigger)) => Some(trigger),
+            _ => None,
+        };
+        if let Some(admission) = trigger
             && let Some(registration) = admission.registration
         {
             Self::publication_still_admitted(&tx, registration, admission.live)?;
@@ -926,10 +940,18 @@ impl SqliteStore {
             return Err(Error::Capacity);
         }
         let run_id = enqueue_run(&tx, &request, &selected, &input, now, replay_of)?;
+        if let Some(RunAdmission::Chat {
+            session_id,
+            user_message_id,
+            workspace_id,
+        }) = &admission
+        {
+            crate::chat_run_origin::record(&tx, run_id, session_id, user_message_id, workspace_id)?;
+        }
         if trigger.is_none() && domain.is_none() && replay_of.is_none() && fixture.is_none() {
             crate::workflow_partial_run::record_workspace(&tx, run_id)?;
         }
-        if let Some(TriggerAdmission { source, live, .. }) = trigger {
+        if let Some(&TriggerAdmission { source, live, .. }) = trigger {
             tx.execute(
                 "UPDATE runs SET trigger_source=?2 WHERE id=?1",
                 params![run_id, source],
@@ -953,6 +975,37 @@ impl SqliteStore {
         })
     }
 
+    /// Admit the workflow run together with the server's persisted user message.
+    pub fn submit_chat_run(
+        &mut self,
+        request: StartRun,
+        session_id: &str,
+        user_message_id: &str,
+        workspace_id: &str,
+        now: i64,
+    ) -> Result<Admission> {
+        if request.idempotency_key.is_some()
+            || request.revision.is_some()
+            || request.stop_after.is_some()
+        {
+            return Err(Error::Invalid(
+                "workflow chat requires a new full run".into(),
+            ));
+        }
+        self.submit_run(
+            request,
+            now,
+            None,
+            None,
+            None,
+            Some(RunAdmission::Chat {
+                session_id,
+                user_message_id,
+                workspace_id,
+            }),
+        )
+    }
+
     pub fn submit_mcp(&mut self, request: StartRun, fixture: &str, now: i64) -> Result<Admission> {
         self.submit_run(request, now, None, Some(fixture), None, None)
     }
@@ -971,11 +1024,11 @@ impl SqliteStore {
             None,
             None,
             None,
-            Some(TriggerAdmission {
+            Some(RunAdmission::Trigger(TriggerAdmission {
                 source,
                 live,
                 registration,
-            }),
+            })),
         )
     }
 

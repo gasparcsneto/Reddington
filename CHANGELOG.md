@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 247 — Search earlier messages in the run's workflow chat
+
+An Agent can search earlier messages in the workflow conversation that started its run. The Studio records the conversation and its originating user message during admission. Runs without that record keep their existing title search.
+
 ## Phase 245 — Partial execution through named join inputs
 
 Canvas and workflow Chat can reuse compatible scalar join inputs, preserve skipped branches and recalculate a join when its data or input order changes.

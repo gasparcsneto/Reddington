@@ -1140,6 +1140,9 @@ mod workspace;
 #[path = "durable/session.rs"]
 mod session;
 
+#[path = "durable/chat_run_origin.rs"]
+mod chat_run_origin;
+
 #[path = "durable/phase6.rs"]
 mod phase6;
 
