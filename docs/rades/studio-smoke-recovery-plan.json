@@ -1,0 +1,13 @@
+{
+  "objective": "Recuperar a validação local do Studio sem repetir smokes já aprovados no candidato exato",
+  "tasks": [
+    {
+      "id": "RADES-COMP-STUDIO-SMOKE-RECOVERY",
+      "title": "Persistir a validação local do Studio por SHA, binário e caso",
+      "role": "validation",
+      "priority": 1,
+      "after": [],
+      "acceptance": "Interromper e retomar um lote sem repetir casos aprovados, impedir executores concorrentes, rejeitar mudança de SHA ou binário e manter a CI formal independente."
+    }
+  ]
+}
