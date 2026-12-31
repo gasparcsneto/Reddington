@@ -439,6 +439,8 @@ jobs:
           python3 tests/studio_phase238_partial_run_smoke.py --browser
           python3 tests/studio_phase239_wait_deadlines_smoke.py --browser
           python3 tests/studio_phase240_history_operations_smoke.py --browser
+          python3 tests/studio_phase241_paged_forms_smoke.py
+          python3 tests/studio_phase241_paged_forms_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
           python3 tests/studio_phase199_workflow_favorites_smoke.py --browser

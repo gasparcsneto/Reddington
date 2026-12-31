@@ -2,6 +2,25 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 241 — Publish a form with pages
+
+Open **Publish API / App** in Canvas or Chat, choose **Form** and add pages to the input schema. Each field belongs to one page. The runner keeps answers while you move back and forward in the same tab. **Run workflow** on the final page submits the answers together. A time of day uses `HH:MM` or `HH:MM:SS`. The **Time** field is also available in the Studio's Human Input editor.
+
+```json
+{
+  "type": "object",
+  "properties": {
+    "name": {"type": "string", "title": "Your name"},
+    "arrival": {"type": "string", "title": "Arrival time", "format": "time"}
+  },
+  "required": ["name", "arrival"],
+  "x-reddington-pages": [
+    {"title": "About you", "fields": ["name"]},
+    {"title": "Your visit", "fields": ["arrival"]}
+  ]
+}
+```
+
 ## Phase 240 — Save an execution view and act on matching runs
 
 Open **Triggers & Run History** from the Studio menu in Canvas or Chat. Under **Saved filters and history actions**, name a filtered view to reuse it in the current workspace. An owner can select individual rows for removal, or review all matching records before removing or replaying them. Replay applies to eligible failed workflows. Confirmation uses the reviewed set even if new runs appear. Open a recent action to see refused rows or continue after backpressure.

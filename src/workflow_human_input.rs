@@ -82,6 +82,8 @@ pub enum FieldType {
     Date,
     /// One e-mail address, `name@domain`.
     Email,
+    /// A clock time without a timezone, written `HH:MM` or `HH:MM:SS`.
+    Time,
 }
 
 impl FieldType {
@@ -94,6 +96,7 @@ impl FieldType {
             Self::Number => "number",
             Self::Date => "date",
             Self::Email => "email",
+            Self::Time => "time",
         }
     }
 }
@@ -130,7 +133,7 @@ fn number_of(value: &Value) -> Option<Value> {
 }
 
 /// Whether `text` is a day that exists, written `YYYY-MM-DD`.
-fn is_calendar_day(text: &str) -> bool {
+pub(crate) fn is_calendar_day(text: &str) -> bool {
     let bytes = text.as_bytes();
     if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
         return false;
@@ -152,7 +155,7 @@ fn is_calendar_day(text: &str) -> bool {
         && day <= crate::datetime::days_in_month(i64::from(year), month)
 }
 
-/// What a number, date or e-mail field keeps of `value`. `Ok(None)` when
+/// What a number, date, e-mail or time field keeps of `value`. `Ok(None)` when
 /// nothing was entered.
 fn typed_value(field: &HumanInputField, value: &Value) -> Result<Option<Value>> {
     if matches!(value, Value::Null)
@@ -174,6 +177,12 @@ fn typed_value(field: &HumanInputField, value: &Value) -> Result<Option<Value>> 
                 Ok(Some(Value::String(text.trim().to_owned())))
             }
             _ => Err(wrong("an e-mail address")),
+        },
+        FieldType::Time => match value {
+            Value::String(text) if crate::published_forms::valid_time_of_day(text.trim()) => {
+                Ok(Some(Value::String(text.trim().to_owned())))
+            }
+            _ => Err(wrong("a time written HH:MM or HH:MM:SS")),
         },
         _ => Ok(Some(value.clone())),
     }
@@ -227,7 +236,7 @@ impl HumanInputField {
             // A number, a date or an address that is given beforehand is one.
             if matches!(
                 self.field_type,
-                FieldType::Number | FieldType::Date | FieldType::Email
+                FieldType::Number | FieldType::Date | FieldType::Email | FieldType::Time
             ) {
                 typed_value(self, default)
                     .map_err(|_| Error::Invalid("invalid human_input default_value".into()))?;
@@ -831,7 +840,7 @@ fn coerce_value(field: &HumanInputField, value: Value) -> Result<Value> {
             }
             Ok(Value::String(text))
         }
-        FieldType::Number | FieldType::Date | FieldType::Email => {
+        FieldType::Number | FieldType::Date | FieldType::Email | FieldType::Time => {
             match typed_value(field, &value)? {
                 Some(kept) => Ok(kept),
                 None if field.required => Err(Error::Invalid(format!(

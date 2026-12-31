@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Published form pages
+
+An opted-in Form publication can use 2 to 8 pages and up to 32 fields. It accepts strings, choices, booleans, numbers and integers within the browser's safe integer range. Supported string formats are date, e-mail and time of day. A published page supplies no time zone. The server checks new submissions against the form schema before admission. Submitting the same answers again in the tab can recover the existing receipt. Editing the answers or reloading the form allows a new submission. Refresh also clears the in-progress answers. Classic form and Chat schemas retain their existing contracts. File and password inputs, reloading an in-progress page and allowing a published visitor to answer a running Human Input node remain outside this increment. Publication authorization and the tested-revision gate still apply.
+
 ## Saved filters and history maintenance
 
 Each editor can save up to 32 filters per workspace. History operations require the owner and freeze up to 1,000 matching run IDs. The owner confirms the snapshot in Studio. Starting an action and advancing its chunks have persistent receipts. At most 12 rows are handled per request. Replay applies to failed runs of supported local workflows and observes the workspace run budget. The global open-run limit pauses further admissions. Replay of workflows with other node classes stays available through their existing individual paths and approvals. Removal clears retained execution payloads and annotations and hides the row in the history list. Operational evidence, including external receipts and the removal event, remains available. Active runs and runs with unresolved effects cannot be removed. Independent records, such as chat messages that mention an execution, follow their own retention.

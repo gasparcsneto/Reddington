@@ -842,7 +842,16 @@ async fn run_published(
     if authorize_published_app(&app, authorization_header(&headers)).is_err() {
         return unauthorized();
     }
-    let payload = match normalize_run_payload(body.map(|Json(value)| value).unwrap_or(json!({}))) {
+    let value = body.map(|Json(value)| value).unwrap_or(json!({}));
+    let payload = if reddington::published_forms::uses_pages(&app.mode, &app.input_schema) {
+        match value {
+            Value::Object(fields) => Ok(fields),
+            _ => Err(Error::Invalid("paged forms require a JSON object".into())),
+        }
+    } else {
+        normalize_run_payload(value)
+    };
+    let payload = match payload {
         Ok(payload) => payload,
         Err(error) => return crate::ApiError::from(error).into_response(),
     };

@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 241 — Published form pages and time-of-day fields
+
+A published form can group its fields into pages and admit the workflow on the final submission. The server validates all declared fields on admission. Published forms and the Studio's in-run forms can collect a time of day.
+
 ## Phase 240 — Saved execution filters and history operations
 
 The Studio can save private history filters and prepare owner-approved removal or replay over an exact set of runs. Each confirmed batch records progress in SQLite so an interrupted request can resume without repeating an admission.

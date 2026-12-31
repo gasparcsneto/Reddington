@@ -98,7 +98,7 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
       const typeLabel = document.createElement('label')
       typeLabel.textContent = 'Type'
       const type = document.createElement('select')
-      for (const value of ['text', 'textarea', 'select', 'boolean', 'number', 'date', 'email']) {
+      for (const value of ['text', 'textarea', 'select', 'boolean', 'number', 'date', 'email', 'time']) {
         const option = document.createElement('option')
         option.value = value
         option.textContent = value
@@ -260,8 +260,9 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
       } else {
         control = document.createElement('input')
         // The browser's own number, date and address fields; the server checks again.
-        if (['number', 'date', 'email'].includes(field.field_type)) control.type = field.field_type
+        if (['number', 'date', 'email', 'time'].includes(field.field_type)) control.type = field.field_type
         if (field.field_type === 'number') control.step = 'any'
+        if (field.field_type === 'time') control.step = '1'
         control.value = field.default_value ?? ''
       }
       control.dataset.fieldKey = field.key
