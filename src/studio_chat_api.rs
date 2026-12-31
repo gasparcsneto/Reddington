@@ -565,7 +565,7 @@ async fn post_message(
             session.model_id.clone(),
         )
     } else if session.mode == "workflow" {
-        execute_workflow_turn(store.clone(), &session, &content, &attachments).await?
+        execute_workflow_turn(store.clone(), &session, &user.id, &content, &attachments).await?
     } else {
         execute_model_turn(store.clone(), &session, &user, &attachments).await?
     };
@@ -606,9 +606,44 @@ async fn post_message(
     .into_response())
 }
 
+async fn admit_workflow_chat_run(
+    store: Store,
+    session: &ChatSession,
+    user_message_id: &str,
+    content: &str,
+    attachments: &Value,
+) -> ApiResult<reddington::model::Admission> {
+    let workflow_id = session
+        .workflow_id
+        .clone()
+        .ok_or_else(|| Error::Invalid("workflow mode requires a linked workflow_id".into()))?;
+    let input = workflow_input_from_message(content, attachments);
+    let session_id = session.id.clone();
+    let workspace_id = session.workspace_id.clone();
+    let user_message_id = user_message_id.to_owned();
+    db(store, move |store| {
+        store.require_chat_workflow_workspace(&workflow_id, &workspace_id)?;
+        store.submit_chat_run(
+            StartRun {
+                stop_after: None,
+                workflow_id,
+                input,
+                idempotency_key: None,
+                revision: None,
+            },
+            &session_id,
+            &user_message_id,
+            &workspace_id,
+            now_ms(),
+        )
+    })
+    .await
+}
+
 async fn execute_workflow_turn(
     store: Store,
-    session: &reddington::studio_chat::ChatSession,
+    session: &ChatSession,
+    user_message_id: &str,
     content: &str,
     attachments: &Value,
 ) -> ApiResult<(
@@ -618,28 +653,13 @@ async fn execute_workflow_turn(
     Option<String>,
     Option<String>,
 )> {
-    let workflow_id = session
-        .workflow_id
-        .clone()
-        .ok_or_else(|| Error::Invalid("workflow mode requires a linked workflow_id".into()))?;
-    let input = workflow_input_from_message(content, attachments);
-    let admission = db(store.clone(), {
-        let workflow_id = workflow_id.clone();
-        let workspace_id = session.workspace_id.clone();
-        move |store| {
-            store.require_chat_workflow_workspace(&workflow_id, &workspace_id)?;
-            store.submit(
-                StartRun {
-                    stop_after: None,
-                    workflow_id,
-                    input,
-                    idempotency_key: None,
-                    revision: None,
-                },
-                now_ms(),
-            )
-        }
-    })
+    let admission = admit_workflow_chat_run(
+        store.clone(),
+        session,
+        user_message_id,
+        content,
+        attachments,
+    )
     .await?;
     let run_id = admission.run_id;
     let deadline = Instant::now() + RUN_TIMEOUT;
@@ -916,30 +936,19 @@ async fn stream_model_turn(
 async fn stream_workflow_turn(
     store: Store,
     session: &ChatSession,
+    user_message_id: &str,
     content: &str,
     attachments: &Value,
     sender: &mpsc::Sender<SseEvent>,
     handle: &mut token_streams::StreamHandle,
 ) -> ApiResult<StreamedTurn> {
-    let workflow_id = session
-        .workflow_id
-        .clone()
-        .ok_or_else(|| Error::Invalid("workflow mode requires a linked workflow_id".into()))?;
-    let input = workflow_input_from_message(content, attachments);
-    let workspace_id = session.workspace_id.clone();
-    let admission = db(store.clone(), move |store| {
-        store.require_chat_workflow_workspace(&workflow_id, &workspace_id)?;
-        store.submit(
-            StartRun {
-                stop_after: None,
-                workflow_id,
-                input,
-                idempotency_key: None,
-                revision: None,
-            },
-            now_ms(),
-        )
-    })
+    let admission = admit_workflow_chat_run(
+        store.clone(),
+        session,
+        user_message_id,
+        content,
+        attachments,
+    )
     .await?;
     let run_id = admission.run_id;
     forward(sender, "run", json!({"run_id": run_id}));
@@ -1114,6 +1123,7 @@ fn start_admitted(
             stream_workflow_turn(
                 store.clone(),
                 &session,
+                &user_message_id,
                 &content,
                 &attachments,
                 &sender,

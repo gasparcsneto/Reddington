@@ -53,7 +53,8 @@ class Phase163ContractTests(unittest.TestCase):
         # Every other way of starting a run has no domain.
         self.assertEqual(store.count("self.submit_run(request,now,None,None,Some(domain),None)"), 1)
         legacy = store[store.index("pub(crate)fnsubmit_registered_trigger("):store.index("pubfnreplay_mcp(")]
-        self.assertIn("self.submit_run(request,now,None,None,None,Some(TriggerAdmission{source,live,registration,}),)", legacy)
+        self.assertIn("self.submit_run(request,now,None,None,None,"
+                      "Some(RunAdmission::Trigger(TriggerAdmission{source,live,registration,})),)", legacy)
         self.assertLess(admit.index("Self::publication_still_admitted(&tx,registration,admission.live)?;"),
                         admit.index("ifletSome(key)=&request.idempotency_key"))
         self.assertIn("crate::published_apps::migrate_idempotency(&tx)?;", store)

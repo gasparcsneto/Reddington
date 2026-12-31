@@ -683,7 +683,8 @@ async fn execute(
                 .map_err(mcp_error)?;
             mcp_output(&call, &reply)
         }
-        "session_search" => {
+        "session_search" | "session_message_search" => {
+            let messages = tool == "session_message_search";
             if arguments
                 .keys()
                 .any(|key| !matches!(key.as_str(), "query" | "limit"))
@@ -694,7 +695,13 @@ async fn execute(
             }
             let query = text(arguments, "query")?.to_owned();
             let limit = match arguments.get("limit") {
-                None => 5,
+                None => {
+                    if messages {
+                        3
+                    } else {
+                        5
+                    }
+                }
                 Some(value) => value
                     .as_u64()
                     .and_then(|value| usize::try_from(value).ok())
@@ -704,7 +711,11 @@ async fn execute(
             };
             let run_id = context.run_id;
             stored(store, move |store| {
-                store.search_linked_chat_titles(run_id, &query, limit)
+                if messages {
+                    store.search_chat_messages(run_id, &query, limit)
+                } else {
+                    store.search_linked_chat_titles(run_id, &query, limit)
+                }
             })
             .await
         }
