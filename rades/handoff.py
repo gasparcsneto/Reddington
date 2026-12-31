@@ -268,6 +268,13 @@ def connect(path):
     return db
 
 
+def init_serial_claim_schema(db):
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        ledger.require_serial(db)
+        ledger.apply_schema(db, ledger.SCHEMA + CLAIM_SCHEMA)
+
+
 def local_head():
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
     dirty = subprocess.check_output(["git", "status", "--porcelain"], text=True)
@@ -311,7 +318,7 @@ def main():
             result.update(pr=args.pr, active_prs=active, head=local, ci_run=run)
         if args.claim:
             with closing(connect(LEDGER)) as db:
-                db.executescript(ledger.SCHEMA + CLAIM_SCHEMA)
+                init_serial_claim_schema(db)
                 task = durable_claim(db, plan, state, args.pr, local, run)
             result.update(claimed=task is not None, task=task)
         print(json.dumps(result, ensure_ascii=False))
