@@ -73,6 +73,7 @@ export function partialRunButton({ request, getContext, onStarted, onViewRun, me
           const lines = [
             plan.reusable.length ? `Reuse: ${plan.reusable.join(', ')}.` : 'No inputs can be reused.',
             plan.recompute.length ? `Recalculate: ${plan.recompute.join(', ')}.` : '',
+            plan.skipped?.length ? `Skipped by the saved route: ${plan.skipped.join(', ')}.` : '',
             plan.blocked.length ? `Unavailable for partial execution: ${plan.blocked.join(', ')}.` : '',
           ]
           details.textContent = lines.filter(Boolean).join(' ')

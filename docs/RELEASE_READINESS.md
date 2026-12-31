@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Partial execution through named join inputs
+
+The partial-run planner supports scalar joins with 2 to 8 declared and connected inputs. A saved route may skip one or more named inputs if at least one input remains active. It retains the declared order for a first-produced join. A changed route, source or input order requires a fresh evaluation. A step that becomes eligible after a route change must also pass the existing replay restrictions. Item batches and reuse of prior approvals or effects remain excluded.
+
 ## Form deadlines and local callback acknowledgements
 
 The in-run Human Input deadline starts when the step opens and ranges from 1 millisecond to 24 hours. The database decides expiry and response under the same transaction rules. An expired approval cancels the run. A form that does not require a decision may explicitly continue on expiry and emits `decision = "timeout"` with empty values. Late answers receive a conflict. A timed-out form is distinct from the answers on a published form page.

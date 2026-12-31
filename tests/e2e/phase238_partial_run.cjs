@@ -22,6 +22,9 @@ async function main() {
       const preview = dialog.getByRole('status').filter({ hasText: `Reuse: ${config.reuse ?? 'start, prep'}.` })
       try {
         await preview.waitFor({ timeout: 6000 })
+        if (config.skipped) {
+          assert.match(await preview.textContent(), new RegExp(`Skipped by the saved route: ${config.skipped}\\.`))
+        }
       } catch (error) {
         const detail = await dialog.getByRole('status').allTextContents()
         const status = await page.locator('#status').textContent()
@@ -45,6 +48,10 @@ async function main() {
         .steps.find(step => step.node_id === (config.restored ?? 'prep'))
       assert.equal(restored.restored, true)
       if (config.routed) assert.equal(restored.chosen_port, 'rush')
+      if (config.skipped) {
+        assert.deepEqual(restored.output.inputs.map(input => [input.port, input.state]),
+          [[config.skipped, 'skipped'], ['left', 'produced']])
+      }
     }
 
     await page.getByRole('button', { name: 'Run workflow', exact: true }).click()
