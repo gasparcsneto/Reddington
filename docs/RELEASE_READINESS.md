@@ -4,6 +4,12 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Form deadlines and local callback acknowledgements
+
+The in-run Human Input deadline starts when the step opens and ranges from 1 millisecond to 24 hours. The database decides expiry and response under the same transaction rules. An expired approval cancels the run. A form that does not require a decision may explicitly continue on expiry and emits `decision = "timeout"` with empty values. Late answers receive a conflict. A timed-out form is distinct from the answers on a published form page.
+
+The operator can set a fixed JSON object of up to 4 KiB for a local one-time webhook grant and choose status 200 or 202. The default remains HTTP 204. The acknowledgement commits with consumption and the resumed wait. The callback credential and loopback restriction still apply. Custom headers, downstream response modes, remote ingress and visitor continuation of a parked form remain outside the increment.
+
 ## Published form pages
 
 An opted-in Form publication can use 2 to 8 pages and up to 32 fields. It accepts strings, choices, booleans, numbers and integers within the browser's safe integer range. Supported string formats are date, e-mail and time of day. A published page supplies no time zone. The server checks new submissions against the form schema before admission. Submitting the same answers again in the tab can recover the existing receipt. Editing the answers or reloading the form allows a new submission. Refresh also clears the in-progress answers. Classic form and Chat schemas retain their existing contracts. File and password inputs, reloading an in-progress page and allowing a published visitor to answer a running Human Input node remain outside this increment. Publication authorization and the tested-revision gate still apply.

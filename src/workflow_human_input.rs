@@ -23,6 +23,8 @@ const MAX_OPTIONS: usize = 32;
 const MAX_COMMENT: usize = 1_024;
 const MAX_VALUE: usize = 4_096;
 const MAX_PAGE: u32 = 100;
+const MAX_DEADLINE_MS: i64 = 86_400_000;
+const EXPIRE_BATCH: u32 = 32;
 
 pub(crate) const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS human_tasks (
@@ -65,6 +67,21 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
     if !has_resume {
         tx.execute_batch("ALTER TABLE human_tasks ADD COLUMN resume_json TEXT;")?;
     }
+    let has_deadline: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('human_tasks') WHERE name='expires_at')",
+        [],
+        |row| row.get(0),
+    )?;
+    if !has_deadline {
+        tx.execute_batch(
+            "ALTER TABLE human_tasks ADD COLUMN expires_at INTEGER;
+             ALTER TABLE human_tasks ADD COLUMN on_timeout TEXT CHECK(on_timeout IN ('cancel','continue'));",
+        )?;
+    }
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS human_task_deadlines ON human_tasks(expires_at, id)
+         WHERE status='pending' AND expires_at IS NOT NULL;",
+    )?;
     Ok(())
 }
 
@@ -276,6 +293,18 @@ fn default_instructions() -> String {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
+pub struct FormDeadline {
+    pub after_ms: i64,
+    #[serde(default = "cancel_on_timeout")]
+    pub action: OnReject,
+}
+
+fn cancel_on_timeout() -> OnReject {
+    OnReject::Cancel
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct HumanInputBinding {
     #[serde(default = "default_title")]
     pub title: String,
@@ -287,6 +316,8 @@ pub struct HumanInputBinding {
     pub require_decision: bool,
     #[serde(default)]
     pub on_reject: OnReject,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline: Option<FormDeadline>,
 }
 
 impl HumanInputBinding {
@@ -303,6 +334,16 @@ impl HumanInputBinding {
             return Err(Error::Invalid(
                 "human_input nodes require 1 to 16 form fields".into(),
             ));
+        }
+        if let Some(deadline) = &self.deadline {
+            if !(1..=MAX_DEADLINE_MS).contains(&deadline.after_ms) {
+                return Err(Error::Invalid("invalid human input deadline".into()));
+            }
+            if self.require_decision && deadline.action == OnReject::Continue {
+                return Err(Error::Invalid(
+                    "an expired approval must cancel the run".into(),
+                ));
+            }
         }
         let mut seen = BTreeSet::new();
         for field in &self.fields {
@@ -362,6 +403,8 @@ pub struct HumanTaskView {
     pub created_at: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub responded_at: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<i64>,
 }
 
 pub fn default_binding() -> HumanInputBinding {
@@ -388,6 +431,7 @@ pub fn default_binding() -> HumanInputBinding {
         ],
         require_decision: true,
         on_reject: OnReject::Cancel,
+        deadline: None,
     }
 }
 
@@ -431,16 +475,24 @@ pub(crate) fn arm_if_human_input(
     let instructions = interpolate_human(&binding.instructions, &vars, &claim.input)?;
     let (workflow_id, workspace_id) = run_scope(tx, claim.run_id)?;
     let id = format!("ht-{}-{}", claim.run_id, claim.node.id);
+    let expires_at = binding
+        .deadline
+        .as_ref()
+        .map(|deadline| now.saturating_add(deadline.after_ms));
+    let on_timeout = binding
+        .deadline
+        .as_ref()
+        .map(|deadline| deadline.action.as_str());
     tx.execute(
         "INSERT INTO human_tasks(
             id,workspace_id,workflow_id,run_id,node_id,status,title,instructions,fields_json,
-            require_decision,on_reject,input_json,created_at,resume_json
-         ) VALUES (?1,?2,?3,?4,?5,'pending',?6,?7,?8,?9,?10,?11,?12,?13)
+            require_decision,on_reject,input_json,created_at,resume_json,expires_at,on_timeout
+         ) VALUES (?1,?2,?3,?4,?5,'pending',?6,?7,?8,?9,?10,?11,?12,?13,?14,?15)
          ON CONFLICT(run_id,node_id) DO UPDATE SET
             status='pending', title=excluded.title, instructions=excluded.instructions,
             fields_json=excluded.fields_json, require_decision=excluded.require_decision,
             on_reject=excluded.on_reject, input_json=excluded.input_json,
-            resume_json=excluded.resume_json,
+            resume_json=excluded.resume_json, expires_at=excluded.expires_at, on_timeout=excluded.on_timeout,
             decision=NULL, values_json=NULL, comment=NULL, responded_at=NULL",
         params![
             id,
@@ -455,7 +507,9 @@ pub(crate) fn arm_if_human_input(
             binding.on_reject.as_str(),
             encode(&redact_payload(&claim.input))?,
             now,
-            encode(&claim.input)?
+            encode(&claim.input)?,
+            expires_at,
+            on_timeout,
         ],
     )?;
     tx.execute(
@@ -484,6 +538,89 @@ pub(crate) fn cancel_pending(tx: &Transaction<'_>, run: i64) -> Result<()> {
          WHERE run_id=?1 AND status='pending'",
         [run],
     )?;
+    Ok(())
+}
+
+fn cancel_human_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<()> {
+    crate::sqlite::cancel_open_run(tx, run, now)?;
+    crate::workflow_resilience::refresh_run_telemetry(tx, run, now)
+}
+
+fn finish_human_step(
+    tx: &Transaction<'_>,
+    run: i64,
+    node: &str,
+    output: &Payload,
+    now: i64,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE runs SET state='running' WHERE id=?1 AND state='waiting_human'",
+        [run],
+    )?;
+    finish_step(tx, run, node, output, now)
+}
+
+fn expire_task(tx: &Transaction<'_>, id: &str, now: i64) -> Result<()> {
+    let due: Option<(i64, String, bool, String)> = tx.query_row(
+        "SELECT t.run_id,t.node_id,COALESCE(t.on_timeout='continue',0) AND t.require_decision=0,
+                COALESCE(t.resume_json,t.input_json)
+         FROM human_tasks t JOIN runs r ON r.id=t.run_id
+         JOIN steps s ON s.run_id=t.run_id AND s.node_id=t.node_id
+         WHERE t.id=?1 AND t.status='pending' AND t.expires_at<=?2 AND s.state='waiting_human'
+           AND r.state IN ('queued','running','waiting_human')",
+        params![id, now],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+    ).optional()?;
+    let Some((run, node, continue_run, input)) = due else {
+        return Ok(());
+    };
+    let output = if continue_run {
+        let result = decode::<Payload>(&input).and_then(|mut payload| {
+            write_response(&mut payload, "timeout", &Map::new(), None, now)?;
+            Ok(payload)
+        });
+        if result.is_err() {
+            event(
+                tx,
+                run,
+                Some(&node),
+                "step.human_timeout_output_refused",
+                now,
+            )?;
+        }
+        result.ok()
+    } else {
+        None
+    };
+    let status = if output.is_some() {
+        "responded"
+    } else {
+        "cancelled"
+    };
+    tx.execute(
+        "UPDATE human_tasks SET status=?2,decision='timeout',responded_at=?3,resume_json=NULL
+         WHERE id=?1 AND status='pending'",
+        params![id, status, now],
+    )?;
+    event(tx, run, Some(&node), "step.human_timed_out", now)?;
+    match output {
+        Some(payload) => finish_human_step(tx, run, &node, &payload, now),
+        None => cancel_human_run(tx, run, now),
+    }
+}
+
+pub(crate) fn expire_due(tx: &Transaction<'_>, now: i64) -> Result<()> {
+    let mut due = tx.prepare(
+        "SELECT id FROM human_tasks WHERE status='pending' AND expires_at<=?1
+         ORDER BY expires_at,id LIMIT ?2",
+    )?;
+    let ids = due
+        .query_map(params![now, EXPIRE_BATCH], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    drop(due);
+    for id in ids {
+        expire_task(tx, &id, now)?;
+    }
     Ok(())
 }
 
@@ -523,7 +660,7 @@ impl SqliteStore {
         let limit = query.limit.unwrap_or(50).clamp(1, MAX_PAGE);
         let mut statement = self.connection.prepare(
             "SELECT id,workspace_id,workflow_id,run_id,node_id,status,title,instructions,fields_json,
-                    require_decision,on_reject,decision,values_json,comment,created_at,responded_at
+                    require_decision,on_reject,decision,values_json,comment,created_at,responded_at,expires_at
              FROM human_tasks
              WHERE workspace_id=?1
                AND (?2='all' OR status=?2)
@@ -546,7 +683,7 @@ impl SqliteStore {
         self.connection
             .query_row(
                 "SELECT id,workspace_id,workflow_id,run_id,node_id,status,title,instructions,fields_json,
-                        require_decision,on_reject,decision,values_json,comment,created_at,responded_at
+                        require_decision,on_reject,decision,values_json,comment,created_at,responded_at,expires_at
                  FROM human_tasks WHERE id=?1",
                 [id],
                 task_from_row,
@@ -561,23 +698,33 @@ impl SqliteStore {
         response: HumanTaskResponse,
         now: i64,
     ) -> Result<HumanTaskView> {
+        self.respond_human_task_with_clock(id, response, || now)
+    }
+
+    pub fn respond_human_task_with_clock(
+        &mut self,
+        id: &str,
+        response: HumanTaskResponse,
+        clock: impl FnOnce() -> i64,
+    ) -> Result<HumanTaskView> {
         if !valid_id(id) {
             return Err(Error::Invalid("invalid human task id".into()));
         }
         let decision = parse_decision(&response.decision)?;
         let comment = sanitize_comment(response.comment)?;
         let tx = self.write()?;
+        let now = clock();
         let row = tx
             .query_row(
                 "SELECT id,workspace_id,workflow_id,run_id,node_id,status,title,instructions,fields_json,
-                        require_decision,on_reject,decision,values_json,comment,created_at,responded_at,
+                        require_decision,on_reject,decision,values_json,comment,created_at,responded_at,expires_at,
                         COALESCE(resume_json, input_json)
                  FROM human_tasks WHERE id=?1",
                 [id],
                 |row| {
                     Ok((
                         task_from_row(row)?,
-                        row.get::<_, String>(16)?,
+                        row.get::<_, String>(17)?,
                     ))
                 },
             )
@@ -606,6 +753,11 @@ impl SqliteStore {
                 "human_input step is not waiting for a response".into(),
             ));
         }
+        if task.expires_at.is_some_and(|deadline| now >= deadline) {
+            expire_task(&tx, id, now)?;
+            tx.commit()?;
+            return Err(Error::Conflict("human task deadline reached".into()));
+        }
         let values = validate_values(&task.fields, &response.values)?;
         if task.require_decision && !matches!(decision, "approve" | "reject" | "submit") {
             return Err(Error::Invalid(
@@ -633,28 +785,11 @@ impl SqliteStore {
             now,
         )?;
         if decision == "reject" && task.on_reject == "cancel" {
-            tx.execute(
-                "UPDATE runs SET state='cancelled', finished_ms=?2 WHERE id=?1",
-                params![task.run_id, now],
-            )?;
-            tx.execute(
-                "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-                 WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping','waiting_human')",
-                [task.run_id],
-            )?;
-            crate::workflow_wait::cancel_pending(&tx, task.run_id)?;
-            cancel_pending(&tx, task.run_id)?;
-            crate::run_annotations::capture_run_metadata(&tx, task.run_id)?;
-            event(&tx, task.run_id, None, "run.cancelled", now)?;
-            crate::workflow_resilience::refresh_run_telemetry(&tx, task.run_id, now)?;
+            cancel_human_run(&tx, task.run_id, now)?;
         } else {
             let mut output: Payload = decode(&input_json)?;
             write_response(&mut output, decision, &values, comment.as_deref(), now)?;
-            tx.execute(
-                "UPDATE runs SET state='running' WHERE id=?1 AND state='waiting_human'",
-                [task.run_id],
-            )?;
-            finish_step(&tx, task.run_id, &task.node_id, &output, now)?;
+            finish_human_step(&tx, task.run_id, &task.node_id, &output, now)?;
         }
         tx.commit()?;
         self.human_task(id)
@@ -973,6 +1108,7 @@ fn task_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<HumanTaskView> {
         comment: row.get(13)?,
         created_at: row.get(14)?,
         responded_at: row.get(15)?,
+        expires_at: row.get(16)?,
     })
 }
 

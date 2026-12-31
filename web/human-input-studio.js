@@ -37,6 +37,13 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
     return chips
   }
 
+  function syncDeadline() {
+    const action = byId('human-input-on-timeout')
+    const approval = byId('human-input-require-decision').checked
+    action.disabled = !byId('human-input-timeout').value || approval
+    if (approval) action.value = 'cancel'
+  }
+
   function fillInspector(node) {
     const section = byId('human-input-fields')
     if (!section) return
@@ -48,6 +55,9 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
     byId('human-input-instructions').value = binding.instructions ?? ''
     byId('human-input-require-decision').checked = Boolean(binding.require_decision)
     byId('human-input-on-reject').value = binding.on_reject ?? 'continue'
+    byId('human-input-timeout').value = binding.deadline?.after_ms ?? ''
+    byId('human-input-on-timeout').value = binding.deadline?.action ?? 'cancel'
+    syncDeadline()
     state.fields = (binding.fields ?? []).map(field => ({
       key: field.key,
       label: field.label,
@@ -60,11 +70,13 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
   }
 
   function readInspector() {
+    const timeout = byId('human-input-timeout')?.value
     return {
       title: byId('human-input-title')?.value.trim() || 'Human review',
       instructions: byId('human-input-instructions')?.value.trim() || 'Review {{input}}',
       require_decision: Boolean(byId('human-input-require-decision')?.checked),
       on_reject: byId('human-input-on-reject')?.value || 'continue',
+      ...(timeout ? { deadline: { after_ms: Number(timeout), action: byId('human-input-on-timeout').value } } : {}),
       fields: state.fields.map(field => {
         const next = {
           key: field.key.trim(),
@@ -234,6 +246,11 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
     instructions.className = 'human-input-instructions'
     instructions.textContent = task.instructions || ''
     card.append(title, meta, instructions)
+    if (Number.isSafeInteger(task.expires_at)) {
+      const deadline = document.createElement('p')
+      deadline.textContent = `Respond by ${new Date(task.expires_at).toLocaleString()}`
+      card.append(deadline)
+    }
     const values = {}
     for (const field of task.fields ?? []) {
       const label = document.createElement('label')
@@ -343,6 +360,8 @@ export function humanInputStudio({ request, scoped, message, getRun, selectNode,
     state.fields.push(defaultField(state.fields.length))
     renderFieldBuilder()
   })
+  byId('human-input-require-decision')?.addEventListener('change', syncDeadline)
+  byId('human-input-timeout')?.addEventListener('input', syncDeadline)
 
   return {
     defaultBinding,

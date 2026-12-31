@@ -5432,7 +5432,7 @@ for (const id of ['output-schema-json', 'output-schema-repair']) {
     draw()
   }))
 }
-for (const id of ['human-input-title', 'human-input-instructions', 'human-input-require-decision', 'human-input-on-reject']) {
+for (const id of ['human-input-title', 'human-input-instructions', 'human-input-require-decision', 'human-input-on-reject', 'human-input-timeout', 'human-input-on-timeout']) {
   byId(id)?.addEventListener('change', action(() => {
     storeHumanInput()
     humanInput?.fillInspector(selectedNode())

@@ -54,6 +54,22 @@ export function waitWebhookButton({ request, runId, workspaceId, knownNode, isCu
     dialog.setAttribute('aria-labelledby', title.id)
     const node = document.createElement('select')
     node.setAttribute('aria-label', 'Waiting step')
+    const response = document.createElement('select')
+    const responseLabel = document.createElement('label')
+    responseLabel.append('Callback response ', response)
+    for (const [code, name] of [['204', '204 · No content'], ['200', '200 · JSON'], ['202', '202 · JSON']]) {
+      const item = option(code)
+      item.textContent = name
+      response.append(item)
+    }
+    const responseBody = document.createElement('textarea')
+    responseBody.rows = 2
+    responseBody.maxLength = 4096
+    responseBody.value = '{}'
+    const bodyLabel = document.createElement('label')
+    bodyLabel.append('Response JSON ', responseBody)
+    bodyLabel.hidden = true
+    response.onchange = () => { bodyLabel.hidden = response.value === '204' }
     const grant = document.createElement('button')
     grant.type = 'button'
     grant.textContent = 'Create one-time webhook'
@@ -67,12 +83,13 @@ export function waitWebhookButton({ request, runId, workspaceId, knownNode, isCu
     const output = document.createElement('div')
     const status = document.createElement('p')
     status.setAttribute('role', 'status')
-    dialog.append(title, node, grant, revoke, output, status, close)
+    dialog.append(title, node, responseLabel, bodyLabel, grant, revoke, output, status, close)
     dialog.addEventListener('close', () => dialog.remove(), { once: true })
     node.onchange = () => output.replaceChildren()
 
     function busy(value) {
       node.disabled = value
+      response.disabled = responseBody.disabled = value
       grant.disabled = revoke.disabled = value || !node.value
     }
 
@@ -88,9 +105,17 @@ export function waitWebhookButton({ request, runId, workspaceId, knownNode, isCu
             await request(path, { workspace_id: workspaceId }, method)
             if (dialog.open && isCurrent()) status.textContent = 'Webhook revoked.'
           } else {
+            let reply
+            if (response.value !== '204') {
+              const body = JSON.parse(responseBody.value)
+              if (!body || Array.isArray(body) || typeof body !== 'object') {
+                throw new Error('Response JSON must be an object.')
+              }
+              reply = { status: Number(response.value), body }
+            }
             const { token, verifier } = await makeToken()
             if (!dialog.open || !isCurrent()) return
-            const saved = await request(path, { workspace_id: workspaceId, verifier, ttl_ms: GRANT_TTL_MS }, method)
+            const saved = await request(path, { workspace_id: workspaceId, verifier, ttl_ms: GRANT_TTL_MS, response: reply }, method)
             if (!dialog.open || !isCurrent()) return
             output.append(
               field('POST address', `${location.origin}/api/webhooks/local/v1/waits/${runId}/${encodeURIComponent(selection)}`),

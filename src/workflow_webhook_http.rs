@@ -7,7 +7,7 @@ use axum::extract::{
 };
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post, put};
+use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router};
 use futures_util::StreamExt;
 use reddington::model::{Error, valid_id};
@@ -63,8 +63,8 @@ pub fn management_routes(enabled: bool) -> Router<Store> {
         .route(
             "/api/runs/{id}/waits/{node_id}/webhook-grant",
             put(grant_wait)
-                .delete(revoke_wait)
-                .layer(DefaultBodyLimit::max(1024)),
+                .layer(DefaultBodyLimit::max(8 * 1024))
+                .merge(delete(revoke_wait).layer(DefaultBodyLimit::max(1024))),
         )
 }
 
@@ -372,6 +372,8 @@ struct WaitGrant {
     workspace_id: String,
     verifier: String,
     ttl_ms: i64,
+    #[serde(default)]
+    response: reddington::workflow_wait_webhook::WaitWebhookReply,
 }
 
 #[derive(Deserialize)]
@@ -408,7 +410,10 @@ async fn grant_wait(
                 &node,
                 &grant.workspace_id,
                 &verifier,
-                grant.ttl_ms,
+                reddington::workflow_wait_webhook::WaitWebhookOptions {
+                    ttl_ms: grant.ttl_ms,
+                    response: grant.response,
+                },
                 clock(access)?,
             )
         })
@@ -443,7 +448,7 @@ async fn deliver_wait(
     Extension(slots): Extension<Arc<Semaphore>>,
     path: Result<Path<(i64, String)>, PathRejection>,
     request: Request,
-) -> Result<StatusCode, Rejected> {
+) -> Result<Response, Rejected> {
     check_peer(&request)?;
     if !crate::trusted_origin(request.headers()) {
         return Err(UNAVAILABLE);
@@ -465,13 +470,18 @@ async fn deliver_wait(
     let bytes = tokio::time::timeout(BODY_TIMEOUT, read_event(request.into_body()))
         .await
         .map_err(|_| Rejected(StatusCode::REQUEST_TIMEOUT, "webhook_body_timeout"))??;
-    db(store, move |store| {
+    let reply = db(store, move |store| {
         let _permit = permit;
         store.deliver_wait_webhook(run, &node, &credential, &bytes, now_ms())
     })
     .await
     .map_err(wait_rejection)?;
-    Ok(StatusCode::NO_CONTENT)
+    let status = StatusCode::from_u16(reply.status).map_err(|_| STORAGE)?;
+    let cache = [(header::CACHE_CONTROL, "no-store")];
+    Ok(match reply.body {
+        Some(body) => (status, cache, Json(body)).into_response(),
+        None => (status, cache).into_response(),
+    })
 }
 
 fn wait_rejection(ApiError(error): ApiError) -> Rejected {

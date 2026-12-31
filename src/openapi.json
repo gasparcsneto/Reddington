@@ -569,12 +569,16 @@
         "requestBody": {
           "required": true,
           "content": {"application/json": {"schema": {"type": "object", "required": ["workspace_id", "verifier", "ttl_ms"],
-            "properties": {"workspace_id": {"type": "string"}, "verifier": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "ttl_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000}},
+            "properties": {"workspace_id": {"type": "string"}, "verifier": {"type": "string", "pattern": "^[0-9a-fA-F]{64}$"}, "ttl_ms": {"type": "integer", "minimum": 1000, "maximum": 3600000},
+              "response": {"description": "Optional fixed acknowledgement. The default is an empty 204. A 200 or 202 response requires a JSON object of up to 4 KiB.", "oneOf": [
+                {"type": "object", "required": ["status"], "properties": {"status": {"const": 204}}, "additionalProperties": false},
+                {"type": "object", "required": ["status", "body"], "properties": {"status": {"enum": [200, 202]}, "body": {"type": "object"}}, "additionalProperties": false}
+              ]}},
             "additionalProperties": false}}}
         },
         "responses": {
           "201": {"description": "Grant created", "content": {"application/json": {"schema": {"type": "object", "required": ["expires_ms"], "properties": {"expires_ms": {"type": "integer"}}, "additionalProperties": false}}}},
-          "400": {"description": "Invalid verifier or duration", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "400": {"description": "Invalid verifier, duration or response", "content": {"application/json": {"schema": {"type": "object"}}}},
           "401": {"description": "Studio sign-in required", "content": {"application/json": {"schema": {"type": "object"}}}},
           "403": {"description": "Operator authorization required", "content": {"application/json": {"schema": {"type": "object"}}}},
           "409": {"description": "The wait or grant is unavailable", "content": {"application/json": {"schema": {"type": "object"}}}}
@@ -608,13 +612,15 @@
         "tags": ["Runs"],
         "security": [{"waitWebhook": []}],
         "summary": "Resume one signal wait using its local webhook grant",
-        "description": "Send the credential as a Bearer header and a JSON object as the request body. An accepted call returns an empty receipt. Only a loopback client may use this route.",
+        "description": "Send the credential as a Bearer header and a JSON object as the request body. An accepted call returns the acknowledgement selected when granting the callback. Without a configured response it returns an empty 204. Only a loopback client may use this route.",
         "parameters": [
           {"name": "id", "in": "path", "required": true, "schema": {"type": "integer"}},
           {"name": "node_id", "in": "path", "required": true, "schema": {"type": "string"}}
         ],
         "requestBody": {"required": true, "content": {"application/json": {"schema": {"type": "object"}}}},
         "responses": {
+          "200": {"description": "Wait resumed with configured JSON acknowledgement", "content": {"application/json": {"schema": {"type": "object"}}}},
+          "202": {"description": "Wait resumed with configured JSON acknowledgement", "content": {"application/json": {"schema": {"type": "object"}}}},
           "204": {"description": "Wait resumed"},
           "400": {"description": "Invalid request", "content": {"application/json": {"schema": {"type": "object"}}}},
           "401": {"description": "Missing, expired or no longer valid grant", "content": {"application/json": {"schema": {"type": "object"}}}},

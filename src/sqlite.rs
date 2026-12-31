@@ -1033,6 +1033,26 @@ pub(crate) fn check_admission(selected: &Revision, fixture: Option<&str>) -> Res
     }
 }
 
+/// Cancel an already verified open run in its caller's transaction.
+pub(crate) fn cancel_open_run(tx: &Transaction<'_>, id: i64, now: i64) -> Result<()> {
+    tx.execute(
+        "UPDATE runs SET state='cancelled', finished_ms=?2 WHERE id=?1",
+        params![id, now],
+    )?;
+    tx.execute(
+        "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
+         WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping','waiting_human')",
+        [id],
+    )?;
+    workflow_wait::cancel_pending(tx, id)?;
+    crate::workflow_human_input::cancel_pending(tx, id)?;
+    crate::dispatch_receipts::interrupt(tx, id, None, now)?;
+    crate::approvals_inbox::void_gates(tx, id, now)?;
+    crate::workflow_subworkflow::cancel_children(tx, id, now)?;
+    crate::run_annotations::capture_run_metadata(tx, id)?;
+    event(tx, id, None, "run.cancelled", now)
+}
+
 impl ExecutionQueue for SqliteStore {
     fn submit(&mut self, request: StartRun, now: i64) -> Result<Admission> {
         self.submit_run(request, now, None, None, None, None)
@@ -1054,22 +1074,7 @@ impl ExecutionQueue for SqliteStore {
                 "run has already reached a terminal state".into(),
             ));
         }
-        tx.execute(
-            "UPDATE runs SET state='cancelled', finished_ms=?2 WHERE id=?1",
-            params![id, now],
-        )?;
-        tx.execute(
-            "UPDATE steps SET state='cancelled',worker=NULL,deadline_ms=NULL
-             WHERE run_id=?1 AND state IN ('waiting','ready','awaiting_approval','approved','leased','sleeping','waiting_human')",
-            [id],
-        )?;
-        workflow_wait::cancel_pending(&tx, id)?;
-        crate::workflow_human_input::cancel_pending(&tx, id)?;
-        crate::dispatch_receipts::interrupt(&tx, id, None, now)?;
-        crate::approvals_inbox::void_gates(&tx, id, now)?;
-        crate::workflow_subworkflow::cancel_children(&tx, id, now)?;
-        crate::run_annotations::capture_run_metadata(&tx, id)?;
-        event(&tx, id, None, "run.cancelled", now)?;
+        cancel_open_run(&tx, id, now)?;
         tx.commit()?;
         self.run(id)
     }
@@ -1230,6 +1235,7 @@ impl ExecutionQueue for SqliteStore {
         let tx = self.write()?;
         reclaim(&tx, now)?;
         workflow_wait::resume_due(&tx, now)?;
+        crate::workflow_human_input::expire_due(&tx, now)?;
         permission::settle_open_runs(&tx, now)?;
         crate::workflow_pin::settle_pinned_nodes(&tx, now)?;
         tx.commit()?;

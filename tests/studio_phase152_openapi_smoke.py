@@ -397,6 +397,20 @@ def check_wait_webhook_contract(api, base, owner, reader):
     api.call(base, "deliverWaitWebhook", path=path, token=token, raw=b'{}' + b' ' * (60 * 1024), expect=413)
     api.call(base, "deliverWaitWebhook", path=path, token=token, body={"value": 7}, expect=204)
 
+    for status in (200, 202):
+        _, admitted = api.call(base, "startRun", token=owner, body={"workflow_id": workflow_id}, expect=202)
+        run = admitted["run_id"]
+        until(base, run, owner, "sleeping")
+        path = {"id": run, "node_id": "pause"}
+        token, verifier = issue()
+        acknowledgement = {"configured_status": status}
+        api.call(base, "grantWaitWebhook", path=path, token=owner, expect=201, body={
+            **grant, "verifier": verifier, "response": {"status": status, "body": acknowledgement},
+        })
+        _, response = api.call(base, "deliverWaitWebhook", path=path, token=token, body={"value": 7}, expect=status)
+        assert response == acknowledgement, (status, response)
+        api.call(base, "deliverWaitWebhook", path=path, token=token, body={}, expect=401)
+
 
 def with_sign_in(api, binary, tmp, peer_url):
     auth = Path(tmp) / "members.json"

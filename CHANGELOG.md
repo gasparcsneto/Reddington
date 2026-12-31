@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 244 — Persistent form deadlines and local callback acknowledgements
+
+Human Input can cancel or continue when its response deadline expires. Approval forms cancel on expiry. An operator can configure a fixed JSON acknowledgement for a local one-time Wait callback.
+
 ## Phase 242 — Partial execution through saved scalar routes
 
 Partial execution can restore compatible Condition and Switch outputs and their selected branch. The preview refuses branches excluded by a restored decision and recalculates a route when its execution configuration changes.
