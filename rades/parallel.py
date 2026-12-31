@@ -10,7 +10,7 @@ import sqlite3
 import stat
 import time
 
-from rades import dispatch_budget, ledger
+from rades import codex_usage, dispatch_budget, ledger
 
 
 MAX_WORKERS = 3
@@ -360,7 +360,10 @@ def recover(path, task, note, now=None):
 
 
 def reconcile(path, lease_file, observation, now=None):
-    receipt = read_lease(lease_file)
+    return _reconcile_receipt(path, read_lease(lease_file), observation, now)
+
+
+def _reconcile_receipt(path, receipt, observation, now=None):
     with connect(path, write=True) as db:
         now = int(time.time()) if now is None else now
         config = configuration(db)
@@ -378,9 +381,10 @@ def cli():
     commands.add_parser("init").add_argument("plan", type=Path)
     commands.add_parser("status")
     commands.add_parser("limit").add_argument("workers", type=int)
-    reconciliation = commands.add_parser("reconcile")
-    reconciliation.add_argument("observation", type=Path)
-    reconciliation.add_argument("--lease-file", type=Path, required=True)
+    for action in ("reconcile", "reconcile-codex"):
+        reconciliation = commands.add_parser(action)
+        reconciliation.add_argument("observation", type=Path)
+        reconciliation.add_argument("--lease-file", type=Path, required=True)
     start = commands.add_parser("claim")
     start.add_argument("worker")
     start.add_argument("hypothesis")
@@ -414,6 +418,10 @@ def cli():
         elif args.action == "reconcile":
             observation = dispatch_budget.load_observation(args.observation)
             result = reconcile(args.db, args.lease_file, observation)
+        elif args.action == "reconcile-codex":
+            receipt = read_lease(args.lease_file)
+            observation = codex_usage.observation(codex_usage.load(args.observation), receipt)
+            result = _reconcile_receipt(args.db, receipt, observation)
         elif args.action == "recover":
             result = recover(args.db, args.task, args.note)
         else:
