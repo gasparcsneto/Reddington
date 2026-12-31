@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 242 — Partial execution through saved scalar routes
+
+Partial execution can restore compatible Condition and Switch outputs and their selected branch. The preview refuses branches excluded by a restored decision and recalculates a route when its execution configuration changes.
+
 ## Phase 241 — Published form pages and time-of-day fields
 
 A published form can group its fields into pages and admit the workflow on the final submission. The server validates all declared fields on admission. Published forms and the Studio's in-run forms can collect a time of day.

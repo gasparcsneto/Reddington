@@ -19,7 +19,7 @@ async function main() {
       await surface.getByRole('button', { name: 'Use saved inputs', exact: true }).click()
       const dialog = page.getByRole('dialog', { name: /Use inputs from run/ })
       if (fromChat) await dialog.getByLabel('Step').selectOption('target')
-      const preview = dialog.getByRole('status').filter({ hasText: 'Reuse: start, prep.' })
+      const preview = dialog.getByRole('status').filter({ hasText: `Reuse: ${config.reuse ?? 'start, prep'}.` })
       try {
         await preview.waitFor({ timeout: 6000 })
       } catch (error) {
@@ -41,8 +41,10 @@ async function main() {
       const pill = page.locator('#run-state').filter({ hasText: `#${run_id} · succeeded · saved inputs` })
       await pill.waitFor()
       assert.equal(await page.locator('#replay-run').isVisible(), false)
-      assert.equal(JSON.parse(await page.locator('#result').textContent())
-        .steps.find(step => step.node_id === 'prep').restored, true)
+      const restored = JSON.parse(await page.locator('#result').textContent())
+        .steps.find(step => step.node_id === (config.restored ?? 'prep'))
+      assert.equal(restored.restored, true)
+      if (config.routed) assert.equal(restored.chosen_port, 'rush')
     }
 
     await page.getByRole('button', { name: 'Run workflow', exact: true }).click()
