@@ -52,6 +52,17 @@ Se uma reserva termina ou expira sem a observação indispensável, investigue a
 
 O Codex CLI instalado expõe JSONL em `codex exec --json` e o schema local do app-server descreve contadores por thread e turno. A medição de chamadas exige sua própria evidência. A instrumentação deve usar os registros do executor autorizado e tratar contadores ausentes como indisponíveis.
 
+### Conciliar um turno Codex
+
+```sh
+python3 -B -m rades.parallel --db .rades/studio-parallel/ledger.sqlite reconcile-codex \
+  .rades/studio-parallel/codex-usage.json --lease-file .rades/studio-parallel/studio-1.json
+```
+
+Use um arquivo privado com a projeção numérica de um único turno. O executor autorizado precisa capturar `baseline` imediatamente antes do despacho, com o `threadId` e os contadores cumulativos em `total`. Mantenha a thread exclusiva para a reserva durante a captura. Em `notifications`, retenha em ordem somente `method` e os parâmetros do mesmo turno. Para `thread/tokenUsage/updated`, inclua `threadId`, `turnId` e `tokenUsage.total`. Encerre com `turn/completed` e os campos `threadId`, `turn.id` e `turn.status`. Em cada `total`, preserve `inputTokens`, `outputTokens`, `cachedInputTokens`, `reasoningOutputTokens` e `totalTokens`.
+
+Vincule `binding` ao `id`, `worker` e `fence` da reserva. Informe o `turn_id` e forneça `calls` com `threadId`, `turnId` e `model_calls` de um contador independente do executor. A diferença de `totalTokens` é conciliada uma vez por par thread e turno. O comando aceita somente um turno concluído e exige a evidência completa. Uma captura incompleta, um turno interrompido ou a falta de uma contagem independente mantém a reserva pendente. A interface nativa ainda precisa ser qualificada como fonte dessa captura. Use os testes sintéticos para verificar o contrato sem abrir chamadas de modelo.
+
 ## Medição do piloto
 
 Compare rodadas com um manifesto de equivalência revisado, critérios de aceitação idênticos e a mesma definição de conclusão. Só conte uma funcionalidade quando a matriz integrada refletir a entrega. Registre tempo de parede, espera, CI, reconciliação, uso de CPU e memória, chamadas de modelo, conflitos, retrabalho e regressões quando houver dados. Separe tokens contabilizados pelo provedor, estimativas e valores indisponíveis. As taxas de produtividade do produto exigem rodadas comparáveis e entregas integradas.
