@@ -1,6 +1,7 @@
 //! Plan a partial run with saved values from provably compatible pure steps.
 use crate::model::{Admission, Error, Node, NodeKind, Payload, Result, StartRun, Workflow};
 use crate::sqlite::{SqliteStore, check_admission, decode, encode, open_run_count, seed_run};
+use crate::workflow_checkpoint_resume::SavedStepOutput;
 use crate::workflow_conditions::Port;
 use crate::workflow_nodes::TriggerType;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
@@ -30,7 +31,7 @@ struct PriorAdmission {
 struct SourceExecution {
     workflow_id: String,
     input: Payload,
-    steps: BTreeMap<String, Payload>,
+    steps: BTreeMap<String, SavedStepOutput>,
 }
 
 #[derive(Deserialize)]
@@ -52,7 +53,7 @@ pub struct RunPartialRequest {
 
 pub(crate) struct PlannedPartialRun {
     pub preview: PartialRunPlan,
-    pub outputs: Vec<(String, Payload)>,
+    pub outputs: Vec<(String, SavedStepOutput)>,
 }
 
 fn literal(value: &Value) -> bool {
@@ -86,6 +87,9 @@ fn safe_ancestor(workflow: &Workflow, node: &Node) -> bool {
             .fields
             .as_ref()
             .is_some_and(|fields| fields.values().all(literal)),
+        NodeKind::Condition | NodeKind::Switch => {
+            workflow.schema_version >= crate::workflow_join::IR_VERSION
+        }
         _ => false,
     }
 }
@@ -94,12 +98,46 @@ fn input_edges<'a>(workflow: &'a Workflow, id: &str) -> Vec<&'a crate::model::Ed
     workflow.edges.iter().filter(|edge| edge.to == id).collect()
 }
 
-fn simple_input(edges: &[&crate::model::Edge]) -> bool {
+fn supported_input(workflow: &Workflow, edges: &[&crate::model::Edge]) -> bool {
     edges.len() <= 1
         && edges.iter().all(|edge| {
-            matches!(edge.from_port.as_ref(), None | Some(Port::Main))
-                && edge.to_port.as_deref().is_none_or(|port| port == "main")
+            let port = edge.from_port.as_ref().unwrap_or(&Port::Main);
+            edge.to_port.as_deref().is_none_or(|port| port == "main")
+                && match workflow.node(&edge.from).map(|node| node.kind) {
+                    Some(NodeKind::Condition) => matches!(port, Port::True | Port::False),
+                    Some(NodeKind::Switch) => switch_output_matches(workflow, &edge.from, port),
+                    Some(_) => *port == Port::Main,
+                    None => false,
+                }
         })
+}
+
+fn switch_output_matches(workflow: &Workflow, node: &str, port: &Port) -> bool {
+    workflow
+        .node(node)
+        .and_then(|node| node.switch.as_ref())
+        .is_some_and(|binding| binding.branches().iter().any(|name| name == port.as_str()))
+}
+
+fn validated_output(workflow: &Workflow, node: &Node, saved: &SavedStepOutput) -> bool {
+    match (&node.kind, saved.port.as_ref()) {
+        (NodeKind::Condition, Some(Port::True | Port::False)) => true,
+        (NodeKind::Switch, Some(port)) => {
+            switch_output_matches(workflow, &node.id, port)
+                && saved.payload.get("switch_branch").and_then(Value::as_str) == Some(port.as_str())
+        }
+        (NodeKind::Condition | NodeKind::Switch, _) => false,
+        (_, None | Some(Port::Main)) => true,
+        _ => false,
+    }
+}
+
+fn outside_recorded_route(edges: &[&crate::model::Edge], chosen: &BTreeMap<String, Port>) -> bool {
+    edges.iter().any(|edge| {
+        chosen
+            .get(&edge.from)
+            .is_some_and(|port| edge.from_port.as_ref().unwrap_or(&Port::Main) != port)
+    })
 }
 
 fn plan(
@@ -119,7 +157,8 @@ fn plan(
             "Choose an active step without a pin or plan-only permission.".into(),
         ));
     }
-    if !simple_input(&input_edges(selected, target)) {
+    let target_edges = input_edges(selected, target);
+    if !supported_input(selected, &target_edges) {
         return Err(Error::Conflict(
             "Choose a step with an ordinary single input for partial execution.".into(),
         ));
@@ -138,6 +177,7 @@ fn plan(
     remaining.remove(target);
     let mut visited = BTreeSet::new();
     let mut reusable = BTreeSet::new();
+    let mut chosen = BTreeMap::new();
     let mut result = PlannedPartialRun {
         preview: PartialRunPlan {
             target: target.to_owned(),
@@ -162,7 +202,10 @@ fn plan(
         let edges = input_edges(selected, &id);
         remaining.remove(&id);
         visited.insert(id.clone());
-        if !safe_ancestor(selected, node) || !simple_input(&edges) {
+        if !safe_ancestor(selected, node)
+            || !supported_input(selected, &edges)
+            || outside_recorded_route(&edges, &chosen)
+        {
             result.preview.blocked.push(id);
             continue;
         }
@@ -174,16 +217,31 @@ fn plan(
             && same_node
             && input_edges(baseline, &id) == edges
             && edges.iter().all(|edge| reusable.contains(&edge.from));
-        let output = suitable.then(|| source.steps.get(&id)).flatten();
+        let output = suitable
+            .then(|| source.steps.get(&id))
+            .flatten()
+            .filter(|saved| validated_output(selected, node, saved));
         if let Some(output) = output {
-            crate::model::validate_payload(output)?;
-            crate::workflow_nodes::reject_secret_value(&serde_json::json!(output))?;
+            crate::model::validate_payload(&output.payload)?;
+            crate::workflow_nodes::reject_secret_value(&serde_json::json!(output.payload))?;
+            if let Some(port) = &output.port {
+                chosen.insert(id.clone(), port.clone());
+            }
             reusable.insert(id.clone());
             result.preview.reusable.push(id.clone());
-            result.outputs.push((id, output.clone()));
+            result.outputs.push((
+                id,
+                SavedStepOutput {
+                    payload: output.payload.clone(),
+                    port: output.port.clone(),
+                },
+            ));
         } else {
             result.preview.recompute.push(id);
         }
+    }
+    if outside_recorded_route(&target_edges, &chosen) {
+        result.preview.blocked.push(target.to_owned());
     }
     Ok(result)
 }
@@ -275,7 +333,7 @@ fn prepare(
         })
         .collect();
     let mut query = connection.prepare(
-        "SELECT s.node_id,s.output FROM steps s WHERE s.run_id=?1
+        "SELECT s.node_id,s.output,COALESCE(s.chosen_branch,s.chosen_port) FROM steps s WHERE s.run_id=?1
          AND s.state='succeeded' AND s.attempt>0
          AND length(CAST(s.output AS BLOB))<=?3
          AND s.node_id IN (SELECT value FROM json_each(?2))
@@ -284,20 +342,35 @@ fn prepare(
     )?;
     let rows = query.query_map(
         params![source_id, encode(&scope)?, MAX_REUSED_BYTES],
-        |row| Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?)),
+        |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, Option<String>>(1)?,
+                row.get::<_, Option<String>>(2)?,
+            ))
+        },
     )?;
     let mut steps = BTreeMap::new();
     let mut reused_bytes = 0;
     if input == source_input {
         for row in rows {
-            let (id, raw) = row?;
+            let (id, raw, port) = row?;
             let Some(raw) = raw else { continue };
+            let Ok(port) = port.as_deref().map(Port::parse).transpose() else {
+                continue;
+            };
             let bytes = reused_bytes + raw.len();
             if bytes > MAX_REUSED_BYTES {
                 break;
             }
             reused_bytes = bytes;
-            steps.insert(id, decode(&raw)?);
+            steps.insert(
+                id,
+                SavedStepOutput {
+                    payload: decode(&raw)?,
+                    port,
+                },
+            );
         }
     }
     let source = SourceExecution {
