@@ -16,7 +16,7 @@ FAILURES = (
 )
 MAX_ATTEMPTS = 3
 MAX_LEASE_SECONDS = 86_400
-SCHEMA = """
+BASE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS objective (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     digest TEXT NOT NULL,
@@ -46,11 +46,13 @@ CREATE TABLE IF NOT EXISTS event (
     timestamp INTEGER NOT NULL,
     detail TEXT NOT NULL
 );
-CREATE UNIQUE INDEX IF NOT EXISTS one_running_task ON task(state)
-    WHERE state = 'running';
 CREATE INDEX IF NOT EXISTS event_by_task ON event(task_id, seq);
 """
-READY = """
+SCHEMA = BASE_SCHEMA + """
+CREATE UNIQUE INDEX IF NOT EXISTS one_running_task ON task(state)
+    WHERE state = 'running';
+"""
+READY_TASKS = """
 SELECT t.id, t.title, t.acceptance, t.role, t.attempts
 FROM task t
 WHERE t.state = 'pending' AND NOT EXISTS (
@@ -63,8 +65,8 @@ AND NOT EXISTS (
       AND e.kind = 'defer' AND json_extract(e.detail, '$.resume_after') > ?
 )
 ORDER BY t.priority, t.id
-LIMIT 1
 """
+READY = READY_TASKS + "LIMIT 1"
 
 
 def digest(value):
@@ -91,7 +93,26 @@ def validate_plan(plan):
     list(TopologicalSorter(graph).static_order())
 
 
+def require_serial(db):
+    if db.execute(
+        "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='parallel_ledger'"
+    ).fetchone():
+        raise ValueError("Use rades.parallel for a parallel ledger")
+
+
+def apply_schema(db, script=SCHEMA):
+    """Apply RADES table and index declarations in the caller's transaction."""
+    for statement in script.split(";"):
+        if statement.strip():
+            db.execute(statement)
+
+
 def init(db, plan):
+    require_serial(db)
+    _init(db, plan)
+
+
+def _init(db, plan):
     validate_plan(plan)
     fingerprint = digest(canonical(plan))
     current = db.execute("SELECT digest FROM objective").fetchone()
@@ -119,13 +140,22 @@ def record(db, task_id, kind, now, detail):
 
 
 def claim(db, hypothesis, seconds, now):
-    if not hypothesis.strip() or not 1 <= seconds <= MAX_LEASE_SECONDS:
-        raise ValueError("Use a nonempty hypothesis and a lease of 1–86400 seconds")
+    require_serial(db)
+    validate_claim(hypothesis, seconds)
     if db.execute("SELECT id FROM task WHERE state = 'running'").fetchone():
         raise ValueError("A task is running. Check its lease and recover if expired.")
     row = db.execute(READY, (now,)).fetchone()
     if not row:
         return None
+    return _claim_task(db, row, hypothesis, seconds, now)
+
+
+def validate_claim(hypothesis, seconds):
+    if not hypothesis.strip() or not 1 <= seconds <= MAX_LEASE_SECONDS:
+        raise ValueError("Use a nonempty hypothesis and a lease of 1–86400 seconds")
+
+
+def _claim_task(db, row, hypothesis, seconds, now):
     task_id = row["id"]
     last = db.execute(
         "SELECT kind,detail FROM event WHERE task_id=? ORDER BY seq DESC LIMIT 1", (task_id,)
@@ -154,7 +184,12 @@ def claim(db, hypothesis, seconds, now):
     return {**claimed, "lease": lease}
 
 
-def transition(db, task_id, action, now, *, lease=None, evidence=None, failure=None, note=None):
+def transition(db, task_id, action, now, **options):
+    require_serial(db)
+    return _transition(db, task_id, action, now, **options)
+
+
+def _transition(db, task_id, action, now, *, lease=None, evidence=None, failure=None, note=None):
     row = db.execute("SELECT * FROM task WHERE id=? AND state='running'", (task_id,)).fetchone()
     if not row:
         raise ValueError("Task is not running")
@@ -185,7 +220,12 @@ def transition(db, task_id, action, now, *, lease=None, evidence=None, failure=N
     return {"id": task_id, "state": state}
 
 
-def checkpoint(db, task_id, lease, reference, now, *, renew_seconds=None, defer_seconds=None):
+def checkpoint(db, task_id, lease, reference, now, **options):
+    require_serial(db)
+    return _checkpoint(db, task_id, lease, reference, now, **options)
+
+
+def _checkpoint(db, task_id, lease, reference, now, *, renew_seconds=None, defer_seconds=None):
     task = db.execute(
         "SELECT lease_hash, lease_until FROM task WHERE id=? AND state='running'", (task_id,)
     ).fetchone()
@@ -227,6 +267,16 @@ def checkpoint(db, task_id, lease, reference, now, *, renew_seconds=None, defer_
 
 
 def status(db, *, include_events=True, now=None):
+    require_serial(db)
+    result = _snapshot(db, include_events=include_events)
+    now = int(time.time()) if now is None else now
+    next_task = db.execute(READY, (now,)).fetchone()
+    if any(task["state"] == "running" for task in result["tasks"]):
+        next_task = None
+    return {**result, "next": dict(next_task) if next_task else None}
+
+
+def _snapshot(db, *, include_events=True):
     objective = db.execute("SELECT description, digest FROM objective").fetchone()
     if objective is None:
         raise ValueError("Initialize the ledger first")
@@ -250,13 +300,8 @@ def status(db, *, include_events=True, now=None):
         {**dict(row), "detail": json.loads(row["detail"])}
         for row in db.execute("SELECT * FROM event ORDER BY seq")
     ] if include_events else []
-    now = int(time.time()) if now is None else now
-    next_task = db.execute(READY, (now,)).fetchone()
-    if any(task["state"] == "running" for task in tasks):
-        next_task = None
     return {
         "objective": dict(objective), "tasks": tasks, "events": events,
-        "next": dict(next_task) if next_task else None,
     }
 
 
@@ -293,12 +338,12 @@ def cli():
         with closing(sqlite3.connect(args.db)) as db:
             db.row_factory = sqlite3.Row
             db.execute("PRAGMA foreign_keys=ON")
-            if args.action == "init":
-                db.executescript(SCHEMA)
             with db:
                 db.execute("BEGIN" if args.action == "status" else "BEGIN IMMEDIATE")
                 now = int(time.time())
                 if args.action == "init":
+                    require_serial(db)
+                    apply_schema(db, SCHEMA)
                     init(db, json.loads(args.plan.read_text(encoding="utf-8")))
                     result = status(db, now=now)
                 elif args.action == "status":

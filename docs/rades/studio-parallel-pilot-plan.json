@@ -1,0 +1,47 @@
+{
+  "objective": "Qualificar a coordenação complementar do Studio com até três implementadores",
+  "mode": "parallel",
+  "workers": 3,
+  "tasks": [
+    {
+      "id": "RADES-PARALLEL-01",
+      "title": "Coordenar tarefas independentes no mesmo ledger",
+      "role": "engineering",
+      "priority": 1,
+      "after": [],
+      "paths": ["rades/ledger.py", "rades/parallel.py", "tests/test_parallel.py"],
+      "components": ["scheduler"],
+      "acceptance": "Com conexões independentes, respeitar o DAG, a capacidade, as reservas compartilhadas, os limites de tentativas e o bloqueio de um executor com lease expirada."
+    },
+    {
+      "id": "RADES-PARALLEL-02",
+      "title": "Entregar contexto restrito e rastreável ao implementador",
+      "role": "engineering",
+      "priority": 1,
+      "after": [],
+      "paths": ["rades/context_packet.py", "tests/test_context_packet.py"],
+      "components": ["context"],
+      "acceptance": "Selecionar blobs e trechos autorizados da revisão fixada, respeitar o limite de bytes e recusar entradas inválidas e dados sensíveis reconhecíveis."
+    },
+    {
+      "id": "RADES-PARALLEL-03",
+      "title": "Registrar métricas comparáveis e reduzir concorrência sob pressão",
+      "role": "engineering",
+      "priority": 1,
+      "after": [],
+      "paths": ["rades/pilot_metrics.py", "tests/test_pilot_metrics.py"],
+      "components": ["metrics"],
+      "acceptance": "Distinguir consumo medido, estimado e indisponível. Exigir equivalência declarada do lote e produzir taxas somente quando houver dados para sustentá-las."
+    },
+    {
+      "id": "RADES-PARALLEL-04",
+      "title": "Revisar e integrar o lote complementar",
+      "role": "validation",
+      "priority": 2,
+      "after": ["RADES-PARALLEL-01", "RADES-PARALLEL-02", "RADES-PARALLEL-03"],
+      "paths": ["rades/handoff.py", "rades/benchmark_parallel.py", "tests/test_parallel_handoff.py", "docs/rades/studio-parallel-development.md", "docs/rades/studio-parallel-pilot-plan.json"],
+      "components": ["scheduler", "context", "metrics"],
+      "acceptance": "Verificar as transições e a proteção do ledger serial. Integrar somente o head com as duas CIs aprovadas e a revisão de supervisão em dia."
+    }
+  ]
+}
