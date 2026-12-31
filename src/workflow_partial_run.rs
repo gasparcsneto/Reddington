@@ -18,6 +18,8 @@ pub struct PartialRunPlan {
     pub reusable: Vec<String>,
     pub recompute: Vec<String>,
     pub blocked: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub skipped: Vec<String>,
 }
 
 struct PriorAdmission {
@@ -87,7 +89,7 @@ fn safe_ancestor(workflow: &Workflow, node: &Node) -> bool {
             .fields
             .as_ref()
             .is_some_and(|fields| fields.values().all(literal)),
-        NodeKind::Condition | NodeKind::Switch => {
+        NodeKind::Condition | NodeKind::Switch | NodeKind::Join => {
             workflow.schema_version >= crate::workflow_join::IR_VERSION
         }
         _ => false,
@@ -98,18 +100,27 @@ fn input_edges<'a>(workflow: &'a Workflow, id: &str) -> Vec<&'a crate::model::Ed
     workflow.edges.iter().filter(|edge| edge.to == id).collect()
 }
 
-fn supported_input(workflow: &Workflow, edges: &[&crate::model::Edge]) -> bool {
-    edges.len() <= 1
-        && edges.iter().all(|edge| {
-            let port = edge.from_port.as_ref().unwrap_or(&Port::Main);
-            edge.to_port.as_deref().is_none_or(|port| port == "main")
-                && match workflow.node(&edge.from).map(|node| node.kind) {
-                    Some(NodeKind::Condition) => matches!(port, Port::True | Port::False),
-                    Some(NodeKind::Switch) => switch_output_matches(workflow, &edge.from, port),
-                    Some(_) => *port == Port::Main,
-                    None => false,
-                }
-        })
+fn supported_input(workflow: &Workflow, node: &Node, edges: &[&crate::model::Edge]) -> bool {
+    let named = node
+        .inputs
+        .as_deref()
+        .filter(|_| node.kind == NodeKind::Join);
+    if named.map_or(edges.len() > 1, |ports| edges.len() != ports.len()) {
+        return false;
+    }
+    edges.iter().all(|edge| {
+        let port = edge.from_port.as_ref().unwrap_or(&Port::Main);
+        let destination = edge.to_port.as_deref();
+        named.map_or_else(
+            || destination.is_none_or(|port| port == "main"),
+            |ports| destination.is_some_and(|port| ports.iter().any(|name| name == port)),
+        ) && match workflow.node(&edge.from).map(|node| node.kind) {
+            Some(NodeKind::Condition) => matches!(port, Port::True | Port::False),
+            Some(NodeKind::Switch) => switch_output_matches(workflow, &edge.from, port),
+            Some(_) => *port == Port::Main,
+            None => false,
+        }
+    })
 }
 
 fn switch_output_matches(workflow: &Workflow, node: &str, port: &Port) -> bool {
@@ -132,12 +143,24 @@ fn validated_output(workflow: &Workflow, node: &Node, saved: &SavedStepOutput) -
     }
 }
 
-fn outside_recorded_route(edges: &[&crate::model::Edge], chosen: &BTreeMap<String, Port>) -> bool {
-    edges.iter().any(|edge| {
-        chosen
-            .get(&edge.from)
-            .is_some_and(|port| edge.from_port.as_ref().unwrap_or(&Port::Main) != port)
-    })
+#[derive(Default)]
+struct RecordedRoutes {
+    chosen: BTreeMap<String, Port>,
+    skipped: BTreeSet<String>,
+}
+
+impl RecordedRoutes {
+    fn excludes(&self, edge: &crate::model::Edge) -> bool {
+        self.skipped.contains(&edge.from)
+            || self
+                .chosen
+                .get(&edge.from)
+                .is_some_and(|port| edge.from_port.as_ref().unwrap_or(&Port::Main) != port)
+    }
+
+    fn excludes_all(&self, edges: &[&crate::model::Edge]) -> bool {
+        !edges.is_empty() && edges.iter().all(|edge| self.excludes(edge))
+    }
 }
 
 fn plan(
@@ -158,9 +181,9 @@ fn plan(
         ));
     }
     let target_edges = input_edges(selected, target);
-    if !supported_input(selected, &target_edges) {
+    if !supported_input(selected, selected_node, &target_edges) {
         return Err(Error::Conflict(
-            "Choose a step with an ordinary single input for partial execution.".into(),
+            "Choose a step with a supported scalar input or named join inputs.".into(),
         ));
     }
     if baseline.id != selected.id || source.workflow_id != baseline.id {
@@ -177,13 +200,14 @@ fn plan(
     remaining.remove(target);
     let mut visited = BTreeSet::new();
     let mut reusable = BTreeSet::new();
-    let mut chosen = BTreeMap::new();
+    let mut routes = RecordedRoutes::default();
     let mut result = PlannedPartialRun {
         preview: PartialRunPlan {
             target: target.to_owned(),
             reusable: Vec::new(),
             recompute: Vec::new(),
             blocked: Vec::new(),
+            skipped: Vec::new(),
         },
         outputs: Vec::new(),
     };
@@ -202,10 +226,14 @@ fn plan(
         let edges = input_edges(selected, &id);
         remaining.remove(&id);
         visited.insert(id.clone());
-        if !safe_ancestor(selected, node)
-            || !supported_input(selected, &edges)
-            || outside_recorded_route(&edges, &chosen)
-        {
+        // The same proven branch decision propagates through a skipped input.
+        // A join may still run as long as another input produces a value.
+        if routes.excludes_all(&edges) {
+            routes.skipped.insert(id.clone());
+            result.preview.skipped.push(id);
+            continue;
+        }
+        if !safe_ancestor(selected, node) || !supported_input(selected, node, &edges) {
             result.preview.blocked.push(id);
             continue;
         }
@@ -216,7 +244,9 @@ fn plan(
             && baseline.schema_version == selected.schema_version
             && same_node
             && input_edges(baseline, &id) == edges
-            && edges.iter().all(|edge| reusable.contains(&edge.from));
+            && edges
+                .iter()
+                .all(|edge| reusable.contains(&edge.from) || routes.excludes(edge));
         let output = suitable
             .then(|| source.steps.get(&id))
             .flatten()
@@ -225,7 +255,7 @@ fn plan(
             crate::model::validate_payload(&output.payload)?;
             crate::workflow_nodes::reject_secret_value(&serde_json::json!(output.payload))?;
             if let Some(port) = &output.port {
-                chosen.insert(id.clone(), port.clone());
+                routes.chosen.insert(id.clone(), port.clone());
             }
             reusable.insert(id.clone());
             result.preview.reusable.push(id.clone());
@@ -240,7 +270,7 @@ fn plan(
             result.preview.recompute.push(id);
         }
     }
-    if outside_recorded_route(&target_edges, &chosen) {
+    if routes.excludes_all(&target_edges) {
         result.preview.blocked.push(target.to_owned());
     }
     Ok(result)

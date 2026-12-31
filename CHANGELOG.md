@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 245 — Partial execution through named join inputs
+
+Canvas and workflow Chat can reuse compatible scalar join inputs, preserve skipped branches and recalculate a join when its data or input order changes.
+
 ## Phase 244 — Persistent form deadlines and local callback acknowledgements
 
 Human Input can cancel or continue when its response deadline expires. Approval forms cancel on expiry. An operator can configure a fixed JSON acknowledgement for a local one-time Wait callback.

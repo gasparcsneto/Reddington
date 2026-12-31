@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 245 — Reuse inputs through a named join
+
+Use **Use saved inputs** in the node inspector or on a workflow Chat result. A compatible scalar join can reuse its named inputs and the earlier branch choices. The preview lists branches that the retained route skips. A different input or input order recalculates the join before the chosen step runs.
+
 ## Phase 244 — Form deadlines and local callback acknowledgements
 
 In a Human Input node, set **Form timeout** to limit how long the form accepts answers. At expiry, the workflow can cancel or continue without an answer. An approval form cancels on expiry. Canvas and workflow Chat show the deadline and keep it after a restart.

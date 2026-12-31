@@ -445,6 +445,8 @@ jobs:
           python3 tests/studio_phase242_routed_partial_runs_smoke.py --browser
           python3 tests/studio_phase244_form_deadlines_smoke.py
           python3 tests/studio_phase244_form_deadlines_smoke.py --browser
+          python3 tests/studio_phase245_partial_joins_smoke.py
+          python3 tests/studio_phase245_partial_joins_smoke.py --browser
           python3 tests/studio_phase194_database_capacity_smoke.py --browser
           python3 tests/studio_phase195_markdown_sticky_notes_smoke.py --browser
           python3 tests/studio_phase199_workflow_favorites_smoke.py --browser

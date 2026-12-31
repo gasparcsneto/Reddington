@@ -10,7 +10,7 @@ class RoutedPartialContract(unittest.TestCase):
         store = (ROOT / "src/workflow_partial_run.rs").read_text()
         resume = (ROOT / "src/workflow_checkpoint_resume.rs").read_text()
         self.assertIn("COALESCE(s.chosen_branch,s.chosen_port)", store)
-        self.assertIn("outside_recorded_route(&target_edges, &chosen)", store)
+        self.assertIn("routes.excludes_all(&target_edges)", store)
         self.assertIn("chosen_branch=?4", resume)
         self.assertIn("workflow_join::resolve(tx, new_run, &id, selected, now)?", resume)
         self.assertIn("if !planned.preview.blocked.is_empty()", store)
