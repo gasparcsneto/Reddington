@@ -414,7 +414,7 @@ async fn grant_wait(
                     ttl_ms: grant.ttl_ms,
                     response: grant.response,
                 },
-                clock(access)?,
+                || clock(access),
             )
         })
         .await
@@ -472,7 +472,7 @@ async fn deliver_wait(
         .map_err(|_| Rejected(StatusCode::REQUEST_TIMEOUT, "webhook_body_timeout"))??;
     let reply = db(store, move |store| {
         let _permit = permit;
-        store.deliver_wait_webhook(run, &node, &credential, &bytes, now_ms())
+        store.deliver_wait_webhook(run, &node, &credential, &bytes, now_ms)
     })
     .await
     .map_err(wait_rejection)?;

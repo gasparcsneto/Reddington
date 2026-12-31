@@ -8,7 +8,7 @@ Cutting a release, choosing its version and tagging it are the owner's decisions
 
 The in-run Human Input deadline starts when the step opens and ranges from 1 millisecond to 24 hours. The database decides expiry and response under the same transaction rules. An expired approval cancels the run. A form that does not require a decision may explicitly continue on expiry and emits `decision = "timeout"` with empty values. Late answers receive a conflict. A timed-out form is distinct from the answers on a published form page.
 
-The operator can set a fixed JSON object of up to 4 KiB for a local one-time webhook grant and choose status 200 or 202. The default remains HTTP 204. The acknowledgement commits with consumption and the resumed wait. The callback credential and loopback restriction still apply. Custom headers, downstream response modes, remote ingress and visitor continuation of a parked form remain outside the increment.
+The operator can set a fixed JSON object of up to 4 KiB for a local one-time webhook grant and choose status 200 or 202. The default remains HTTP 204. The acknowledgement commits with consumption and the resumed wait. Grant creation and callback consumption check the current time after acquiring the SQLite write transaction. The callback credential and loopback restriction still apply. Custom headers, downstream response modes, remote ingress and visitor continuation of a parked form remain outside the increment.
 
 ## Published form pages
 

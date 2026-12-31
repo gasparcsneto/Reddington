@@ -10,6 +10,12 @@ def read(name):
 
 
 class FormDeadlineContract(unittest.TestCase):
+    def test_grant_creation_samples_an_authorized_clock_after_the_write_lock(self):
+        store = (ROOT / "src/workflow_wait_webhook.rs").read_text()
+        grant = store.split("pub fn grant_wait_webhook(", 1)[1].split("pub fn revoke_wait_webhook(", 1)[0]
+        self.assertLess(grant.index("let tx = self.write()?;"), grant.index("let now = clock()?;"))
+        self.assertLess(grant.index("let now = clock()?;"), grant.index("INSERT OR IGNORE"))
+
     def test_expiry_uses_the_waiting_step_and_cannot_auto_approve(self):
         source = read("src/workflow_human_input.rs")
         self.assertIn("s.state='waiting_human'", source)

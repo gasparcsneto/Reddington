@@ -1,10 +1,12 @@
 """Local callback acknowledgements and durable deadlines for Studio forms."""
 
 import argparse
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
+from contextlib import closing
 import json
 import os
 from pathlib import Path
+import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 import time
@@ -54,6 +56,89 @@ def callback_options(base, operator):
     assert next(body for status, body in answers if status == 202) == ack, answers
     step = next(item for item in ended(base, run, operator)["steps"] if item["node_id"] == "pause")
     assert step["output"]["resumed"]["body"] == {"from_callback": True}, step
+
+
+def arm_callback_contention(base, operator):
+    workflow = "p244-contended-callback"
+    save(base, signal_flow(workflow), operator)
+    cases = {}
+    for case in ("grant", "wait", "issue"):
+        run = begin(base, operator, workflow)
+        token, verifier = issue()
+        request = {
+            "workspace_id": "default", "verifier": verifier, "ttl_ms": 60_000,
+            "response": {"status": 202, "body": {"received": True}},
+        }
+        if case != "issue":
+            call(base, management(run), token=operator, method="PUT", status=201, payload=request)
+        cases[case] = (run, token, request)
+    return cases
+
+
+def contend(writer, pool, base, operator, run, deadline, operation):
+    writer.execute("BEGIN IMMEDIATE")
+    try:
+        pending_request = pool.submit(operation)
+        time.sleep(0.15)
+        # This read can run under another SQLite writer. Its delay also
+        # confirms the request is holding Studio's own store lock.
+        probe = pool.submit(call, base, f"/api/runs/{run}", token=operator)
+        done, _ = wait([pending_request, probe], timeout=0.30)
+        assert not done and time.time() * 1000 < deadline
+        time.sleep(max(0.01, deadline / 1000 - time.time() + 0.10))
+    finally:
+        writer.rollback()
+    result = pending_request.result(timeout=5)
+    probe.result(timeout=5)
+    return result
+
+
+def callback_contention(binary, database, operator_credential, cases):
+    # Only the HTTP process is live while the request acquires its write lock.
+    with launch(binary, database, worker_mode="external") as base:
+        operator = signin(base, "operator", operator_credential)
+        with closing(sqlite3.connect(database)) as writer, ThreadPoolExecutor(max_workers=2) as pool:
+            for case, (run, token, request) in cases.items():
+                deadline = int(time.time() * 1000) + 1500
+                with writer:
+                    if case != "grant":
+                        changed = writer.execute(
+                            "UPDATE workflow_wait_timers SET wake_ms=? WHERE run_id=? AND node_id='pause'",
+                            (deadline, run),
+                        )
+                        assert changed.rowcount == 1
+                    if case != "issue":
+                        changed = writer.execute(
+                            "UPDATE wait_webhook_grants SET expires_ms=? WHERE run_id=? AND node_id='pause'",
+                            (deadline, run),
+                        )
+                        assert changed.rowcount == 1
+
+                def operation():
+                    if case == "issue":
+                        return call(base, management(run), token=operator, method="PUT", status=409, payload=request)
+                    return callback(base, run, token)
+
+                result = contend(writer, pool, base, operator, run, deadline, operation)
+                if case != "issue":
+                    assert result[0] == 401, result
+                assert writer.execute(
+                    "SELECT state FROM wait_webhook_grants WHERE run_id=?", (run,),
+                ).fetchall() == ([] if case == "issue" else [("active",)])
+                assert writer.execute(
+                    "SELECT state FROM workflow_wait_timers WHERE run_id=?", (run,),
+                ).fetchall() == [("pending",)]
+                assert writer.execute(
+                    "SELECT COUNT(*) FROM events WHERE run_id=? AND kind='step.wait_resumed'", (run,),
+                ).fetchone() == (0,)
+    with launch(binary, database) as base:
+        operator = signin(base, "operator", operator_credential)
+        for case in ("wait", "issue"):
+            run = cases[case][0]
+            view = ended(base, run, operator)
+            step = next(item for item in view["steps"] if item["node_id"] == "pause")
+            assert step["output"]["resumed"]["by"] == "deadline", step
+            assert step["output"]["resumed"]["body"] is None
 
 
 def form_flow(name, action="cancel", millis=3000, require=False):
@@ -151,9 +236,11 @@ def main():
                                })})
             else:
                 callback_options(base, operator)
+                cases = arm_callback_contention(base, operator)
                 armed = arm_forms(base, operator)
         if not options.browser:
             form_recovery(binary, database, token, *armed)
+            callback_contention(binary, database, token, cases)
     print(json.dumps({"studio_phase244_form_deadlines": "passed", "browser": options.browser}))
 
 

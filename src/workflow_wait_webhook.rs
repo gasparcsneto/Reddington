@@ -137,7 +137,7 @@ impl SqliteStore {
         workspace: &str,
         verifier: &[u8; 32],
         options: WaitWebhookOptions,
-        now: i64,
+        clock: impl FnOnce() -> Result<i64>,
     ) -> Result<WaitWebhookGrant> {
         let WaitWebhookOptions { ttl_ms, response } = options;
         if !valid_id(node) || !valid_id(workspace) || !(1_000..=MAX_TTL_MS).contains(&ttl_ms) {
@@ -158,10 +158,11 @@ impl SqliteStore {
                 "the callback response cannot contain its credential".into(),
             ));
         }
+        let tx = self.write()?;
+        let now = clock()?;
         let expires_ms = now
             .checked_add(ttl_ms)
             .ok_or_else(|| Error::Invalid("invalid wait webhook deadline".into()))?;
-        let tx = self.write()?;
         let granted_until: Option<i64> = tx
             .query_row(
                 "INSERT OR IGNORE INTO wait_webhook_grants
@@ -220,10 +221,11 @@ impl SqliteStore {
         node: &str,
         credential: &WebhookCredential,
         bytes: &[u8],
-        now: i64,
+        clock: impl FnOnce() -> i64,
     ) -> Result<WaitWebhookReply> {
         let event = credential.parse_event(bytes)?;
         let tx = self.write()?;
+        let now = clock();
         let response = authorize(&tx, run, node, credential, now)?;
         resume_wait_in_transaction(&tx, run, node, Some(event), now)?;
         tx.execute(
