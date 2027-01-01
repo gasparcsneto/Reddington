@@ -1,5 +1,5 @@
 {
-  "branch": "docs/f1-distributed-postgres-multihost-experiment-spec",
+  "branch": "test/rades-postgres-multihost-tailnet",
   "predecessor": "docs/rades/distributed-postgres-pure-port-benchmark-state.json",
   "baseline": "71d2c2d163c5a6b39e30caeaa32e7da874d6200d",
   "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
@@ -153,18 +153,14 @@
     "F1-DISTRIBUTED-POSTGRES-LOCAL-AUTHORITY-RECOVERY": "docs/phase-1/distributed-postgres-local-authority-recovery.md",
     "F1-DISTRIBUTED-POSTGRES-LAB-QUALIFICATION-REVIEW": "docs/phase-1/distributed-postgres-lab-qualification-review.md",
     "F1-DISTRIBUTED-POSTGRES-PURE-PORT-BENCHMARK": "docs/phase-1/distributed-postgres-pure-port-benchmark.md",
-    "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT-SPEC": "docs/phase-1/distributed-postgres-multihost-experiment-spec.md"
+    "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT-SPEC": "docs/phase-1/distributed-postgres-multihost-experiment-spec.md",
+    "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT": "docs/phase-1/evidence/distributed-postgres-tailnet-qualification.json"
   },
   "environment_blockers": {
     "F1-ACP-LOCAL-SUPERVISOR-QUALIFICATION": {
       "status": "cgroup_read_only",
       "evidence": "docs/phase-1/evidence/hermes-acp-operator.json",
       "recheck": "Validar o preflight no novo executor delegado antes de ativar o provedor para perfis."
-    },
-    "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT": {
-      "status": "authorized_multihost_environment_not_configured",
-      "evidence": "docs/phase-1/evidence/distributed-postgres-multihost-experiment-spec.json",
-      "recheck": "Confirmar disponibilidade de dois hosts de teste, rota privada, identidades, credenciais e orçamento autorizados antes de executar H1–H7."
     }
   }
 }

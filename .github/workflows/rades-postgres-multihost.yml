@@ -1,0 +1,71 @@
+name: RADES PostgreSQL multi-host (opt-in)
+
+on:
+  push:
+    branches: [test/rades-postgres-multihost-execution]
+
+permissions: {}
+
+concurrency:
+  group: rades-postgres-tailnet
+  cancel-in-progress: false
+
+jobs:
+  participant:
+    if: >-
+      github.repository == 'gasparcsneto/Reddington' &&
+      github.actor == 'gasparcsneto' &&
+      github.ref == 'refs/heads/test/rades-postgres-multihost-execution' &&
+      vars.RADES_PG_TAILNET_APPROVED_SHA == github.sha
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [db, worker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: rades-pg-${{ matrix.role }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      LAB_ROLE: ${{ matrix.role }}
+      LAB_HOST: rdd-pg-${{ matrix.role }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact revision and prepare disposable fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'tested_sha=%s\n' "$GITHUB_SHA"
+          umask 077
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rades-postgres-target"
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -B tests/postgres_multihost_smoke.py prepare "$LAB_ROLE" "$RUNNER_TEMP/rades-postgres"
+      - name: Join the dedicated tailnet by workload identity
+        shell: bash
+        env:
+          RADES_TS_CLIENT_ID: ${{ vars.RADES_TS_CLIENT_ID }}
+          RADES_TS_AUDIENCE: ${{ vars.RADES_TS_AUDIENCE }}
+        run: python3 -B tests/postgres_tailnet_connect.py connect "$LAB_ROLE"
+      - name: Verify private topology and run the Rust workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -B tests/postgres_multihost_smoke.py run "$LAB_ROLE" "$RUNNER_TEMP/rades-postgres"
+      - name: Remove the disposable fixture and disconnect
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup_status=0
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -B tests/postgres_multihost_smoke.py cleanup "$LAB_ROLE" "$RUNNER_TEMP/rades-postgres" || cleanup_status=$?
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -B tests/postgres_tailnet_connect.py cleanup "$LAB_ROLE" || cleanup_status=$?
+          exit "$cleanup_status"

@@ -71,6 +71,27 @@ def archive(root, names):
     return stream.getvalue()
 
 
+def exercise_capacity(key, db, worker, peer):
+    initial = db("case-stats")
+    capacity = db("case-fill", KEY=key)["capacity"]
+    report = peer("full", KEY=key)
+    if report != {"capacity_rejected": True, "replay_reused": True}:
+        raise RuntimeError("backpressure mismatch")
+    freed = worker("case-free-slot")["completed_steps"]
+    receipt = peer("resumed", KEY=f"{key}-overflow")
+    if receipt["reused"] is not False:
+        raise RuntimeError("queue did not resume")
+    # The fixture workflows each have two nodes. Exactly one run was added after backpressure.
+    worker("case-drain", LIMIT=(capacity + 1) * 2 - freed)
+    db("case-audit", RUN=receipt["run"], EXPIRED=0)
+    final = db("case-stats")
+    if (final["queued"] or final["running"]
+            or final["succeeded"] - initial["succeeded"] != capacity + 1):
+        raise RuntimeError("capacity fixture did not reach the expected terminal state")
+    return report | {"capacity": capacity, "steps_until_slot_freed": freed,
+                     "completed_runs": capacity + 1}
+
+
 class Lab:
     def __init__(self, root, runtime, loader):
         self.root = root
@@ -256,11 +277,20 @@ class Lab:
         docker("start", database)
         self.wait_database()
         database_recovery = self.rust("coord-a", "database-recovered", RUN=original["run"])
+        self.rust("broker-a", "case-drain", LIMIT=2)
+        capacity = exercise_capacity(
+            "container-capacity",
+            lambda mode, **parameters: self.rust("coord-a", mode, **parameters),
+            lambda mode, **parameters: self.rust("broker-a", mode, **parameters),
+            lambda action, **parameters: self.rust(
+                "coord-b", {"full": "case-capacity", "resumed": "case-submit"}[action], **parameters),
+        )
         version = self.psql("SHOW server_version;")
         print(json.dumps({"scope": "single-host multi-container", "postgres": version,
                           "namespaces": 5, "concurrent_receipt": True, "privileges": privilege,
                           "takeover": {"original_epoch": original["epoch"], "replacement_epoch": takeover["epoch"]},
-                          "terminal": terminal, "route": route, "database_recovery": database_recovery}))
+                          "terminal": terminal, "route": route, "database_recovery": database_recovery,
+                          "capacity": capacity}))
 
     def close(self):
         if self.containers:
