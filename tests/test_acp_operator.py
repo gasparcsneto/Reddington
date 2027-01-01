@@ -1,6 +1,6 @@
 """Operator route, bundle pinning and completion gates."""
 
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import hashlib
 import io
 import json
@@ -14,12 +14,34 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from integrations import acp_manifest, acp_operator
+from integrations import acp_capsule, acp_manifest, acp_operator
 from integrations.acp_supervision import Unavailable
 
 
 POLICY = {"version": 1, "model_alias": "fixture", "build_info": "b7966-8872ad212",
           "context_tokens": 4096, "template_sha256": acp_manifest.CHAT_TEMPLATE}
+
+
+class CapsuleProfileTests(unittest.TestCase):
+    def test_capsule_starts_session_only_peer_with_explicitly_empty_toolsets(self):
+        with TemporaryDirectory(prefix="reddington-acp-config-") as temporary:
+            home = Path(temporary)
+            front = SimpleNamespace(is_socket=lambda: True)
+            with (patch.object(acp_capsule, "PEER_HOME", temporary),
+                  patch.object(acp_capsule.socket, "if_nameindex", return_value=[(1, "lo")]),
+                  patch.object(acp_capsule, "loopback_relay", return_value=nullcontext(8170)),
+                  patch.object(acp_capsule, "CancelClient") as peer,
+                  patch.object(acp_capsule, "event"), patch.object(acp_capsule, "prompt"),
+                  patch.object(acp_capsule.sys, "stdin", SimpleNamespace(buffer=io.BytesIO(b'{"input":"Oi"}\n')))):
+                acp_capsule.run(front, home / "src", home / "venv", "fixture", 4096)
+            command = peer.call_args.args[0]
+            self.assertIn("HERMES_SINGLE_QUERY_SESSION=1", command)
+            self.assertEqual(command[-4:], [str(home / "venv/bin/python"), "-P", "-m", "acp_adapter.entry"])
+            config = json.loads((home / "config.yaml").read_bytes())
+            self.assertEqual(config["platform_toolsets"], {"acp": [], "cli": [], "local": [], "tui": []})
+            self.assertEqual(config["mcp_servers"], {})
+            self.assertEqual(config["agent"]["coding_context"], "off")
+            self.assertEqual(config["model"]["base_url"], "http://127.0.0.1:8170/v1")
 
 
 class BundleTests(unittest.TestCase):
