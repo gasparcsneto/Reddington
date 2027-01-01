@@ -15,12 +15,14 @@ use reddington::command_guard;
 use reddington::compute;
 use reddington::dispatch_receipts::{EffectAdmission, EffectOrigin, reconciliation_reason};
 use reddington::model::{Claim, Error, Node, Payload};
+use reddington::model_providers::{Locality, ModelProvider, ProviderKind, validate_base_url};
 use reddington::permission::PermissionMode;
 use reddington::ports::Failure;
 use reddington::sandbox::{self, Session};
 use reddington::workflow_mcp_tool::{self, McpCall, McpFailure};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
 /// Everything one agent step needs to run tools.
@@ -38,6 +40,30 @@ pub struct ToolContext {
     pub sandboxed: bool,
 }
 
+fn loopback_search_model(provider: &ModelProvider) -> bool {
+    if !provider.enabled
+        || provider.locality != Locality::Local
+        || provider.api_key_env.is_some()
+        || !matches!(
+            provider.kind,
+            ProviderKind::OpenaiCompatible | ProviderKind::LlamaLocal
+        )
+    {
+        return false;
+    }
+    let Some(url) = provider.base_url.as_deref() else {
+        return false;
+    };
+    if validate_base_url(url, provider.locality, provider.kind).is_err() {
+        return false;
+    }
+    url.parse::<axum::http::Uri>()
+        .ok()
+        .and_then(|uri| uri.host().map(str::to_owned))
+        .and_then(|host| host.trim_matches(['[', ']']).parse::<IpAddr>().ok())
+        .is_some_and(|ip| ip.is_loopback())
+}
+
 /// Resolves the tools an agent step may use and primes the dispatch with the
 /// tool protocol and the agent's saved memories. `None` means "no tools".
 pub async fn prepare(
@@ -48,6 +74,12 @@ pub async fn prepare(
     dispatch: &mut AgentDispatch,
 ) -> Option<ToolContext> {
     let binding = node.agent.clone()?;
+    let shared_search = binding.allowed_tools.as_ref().is_some_and(|tools| {
+        tools
+            .iter()
+            .any(|id| id == agent_tools::SHARED_SESSION_SEARCH)
+    }) && loopback_search_model(&dispatch.provider)
+        && dispatch.fallback.as_ref().is_none_or(loopback_search_model);
     // The instance can put every agent in a sandbox of its run; a node can ask
     // for one, and cannot opt out of the instance's choice.
     let sandboxed = sandbox::settings().scope == sandbox::Scope::Run
@@ -73,7 +105,10 @@ pub async fn prepare(
     })
     .await
     .ok()?;
-    let tools = agent_tools::enabled(&allowed);
+    let mut tools = agent_tools::enabled(&allowed);
+    if !shared_search {
+        tools.retain(|tool| tool.id != agent_tools::SHARED_SESSION_SEARCH);
+    }
     if tools.is_empty() {
         return None;
     }
@@ -683,8 +718,9 @@ async fn execute(
                 .map_err(mcp_error)?;
             mcp_output(&call, &reply)
         }
-        "session_search" | "session_message_search" => {
-            let messages = tool == "session_message_search";
+        "session_search" | "session_message_search" | agent_tools::SHARED_SESSION_SEARCH => {
+            let shared = tool == agent_tools::SHARED_SESSION_SEARCH;
+            let messages = tool != "session_search";
             if arguments
                 .keys()
                 .any(|key| !matches!(key.as_str(), "query" | "limit"))
@@ -711,7 +747,9 @@ async fn execute(
             };
             let run_id = context.run_id;
             stored(store, move |store| {
-                if messages {
+                if shared {
+                    store.search_shared_chat_messages(run_id, &query, limit)
+                } else if messages {
                     store.search_chat_messages(run_id, &query, limit)
                 } else {
                     store.search_linked_chat_titles(run_id, &query, limit)

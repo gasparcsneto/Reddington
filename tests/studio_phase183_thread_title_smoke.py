@@ -20,6 +20,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from server_harness import launch, test_binary
+from studio_phase53_session_sandbox_smoke import flow
 from studio_phase60_stop_and_respond_smoke import call, chain, save
 
 CHECKS = 0
@@ -413,11 +414,19 @@ def in_the_browser(base, scripted, url, path):
     cloud = thread(base, provider_id="p183-cloud")
     with sqlite3.connect(path, timeout=20) as db:
         db.execute("UPDATE model_providers SET locality='cloud' WHERE id='p183-cloud'")
+    original_workflow = "p183-share-source"
+    reader_workflow = "p183-share-reader"
+    save(base, chain(original_workflow, [{"id": "finish", "kind": "set", "fields": {"ok": True}}]))
+    save(base, flow(reader_workflow, "p183", provider_id="p183",
+                    allowed_tools=["shared_session_message_search"]))
+    shared = call(base, "/api/chat/sessions", method="POST", status=201,
+                  payload={"mode": "workflow", "workflow_id": original_workflow})["id"]
     scripted.reply = "Pruning apple trees"
     subprocess.run(
         ["node", str(Path(__file__).resolve().parent / "e2e" / "phase183_thread_title.cjs")],
         check=True, timeout=90, env={**os.environ, "REDDINGTON_TITLE": json.dumps(
-            {"base": base, "thread": named, "empty": empty, "cloud": cloud, "title": scripted.reply})})
+            {"base": base, "thread": named, "empty": empty, "cloud": cloud, "title": scripted.reply,
+             "shared": shared, "reader": reader_workflow})})
 
 
 def main():

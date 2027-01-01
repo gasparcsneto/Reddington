@@ -62,6 +62,7 @@
         <button id="triggers-history-open" type="button">Triggers &amp; Run History</button>
         <button id="cloudroom-edit-purpose" type="button" disabled>Edit thread purpose</button>
         <button id="cloudroom-export-jsonl" type="button" disabled>Export thread JSONL</button>
+        <button id="share-thread-search" type="button" disabled>Share thread for search</button>
         <button id="dlq-open" type="button" aria-haspopup="dialog" aria-controls="dlq-drawer">
           DLQ
           <span id="dlq-badge" class="approvals-badge" hidden>0</span>
@@ -363,6 +364,21 @@
         <button id="thread-persona-cancel" type="button">Cancel</button>
         <button id="thread-persona-clear" type="button">Clear persona</button>
         <button id="thread-persona-save" type="submit">Save persona</button>
+      </menu>
+    </form>
+  </dialog>
+  <dialog id="thread-search-grants" class="publish-workflow" aria-labelledby="thread-search-grants-title">
+    <form id="thread-search-grants-form">
+      <h2 id="thread-search-grants-title">Shared search for this thread</h2>
+      <p>Choose a workflow revision you trust. Its outputs may include excerpts from this thread.</p>
+      <label for="thread-search-reader">Workflow and revision
+        <select id="thread-search-reader" required></select>
+      </label>
+      <ul id="thread-search-readers" aria-label="Authorized workflow revisions"></ul>
+      <p id="thread-search-status" role="status"></p>
+      <menu>
+        <button id="thread-search-close" type="button">Close</button>
+        <button id="thread-search-save" type="submit" disabled>Allow search</button>
       </menu>
     </form>
   </dialog>
