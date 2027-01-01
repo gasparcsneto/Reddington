@@ -57,8 +57,8 @@ Fragmento mínimo para a tailnet dedicada:
 
 | Campo | Valor |
 | --- | --- |
-| Subject de `rades-pg-db` | `repo:gasparcsneto/Reddington:environment:rades-pg-db` |
-| Subject de `rades-pg-worker` | `repo:gasparcsneto/Reddington:environment:rades-pg-worker` |
+| Subject de `rades-pg-db` | `repo:gasparcsneto@332136256/Reddington@1495832542:environment:rades-pg-db` |
+| Subject de `rades-pg-worker` | `repo:gasparcsneto@332136256/Reddington@1495832542:environment:rades-pg-worker` |
 | `repository` | `gasparcsneto/Reddington` |
 | `event_name` | `push` |
 | `ref` | `refs/heads/test/rades-postgres-multihost-execution` |
@@ -74,4 +74,6 @@ Fragmento mínimo para a tailnet dedicada:
 - Se as identidades, a rota, a montagem privada, o digest ou os limites divergirem, o ensaio falha antes de produzir uma qualificação. Verifique o SHA, a elegibilidade do plano, os claims e cada porta autorizada. Em caso de cancelamento ou prazo excedido, confirme a expiração dos nós e recomece com os dois jobs no mesmo `run_attempt`. Preserve evidências anteriores no registro do RADES.
 - Nenhum evento de aprovação do protocolo ou alteração no checkpoint original é produzido por este workflow. Após obter os resultados, a decisão de promoção continua no registro operacional do RADES.
 
-Estado desta entrega: configuração e driver preparados. A primeira ativação alcançou os dois runners hospedados no SHA aprovado e parou antes de conectar. O ensaio operacional ainda depende da aprovação do novo SHA nas duas federações e na variável GitHub.
+Estado desta entrega: configuração e driver preparados. O ensaio operacional ainda depende da aprovação do SHA atualizado nas duas federações e na variável GitHub. Na tentativa 2 do run `53203257248`, ambos os runners autenticaram por OIDC com os subjects imutáveis e a limpeza foi concluída. O worker recebeu a identidade do nó de banco antes de o join do banco terminar e recusou a primeira consulta de rota. O banco aguardou a troca de confiança até o prazo. A falha ocorreu antes de H1 e os logs agregam interface, endereço e origem de rota no mesmo erro, sem identificar qual predicado ainda estava ausente.
+
+O driver agora aguarda por até 95 segundos que endereço local, dispositivo de rota e origem de rota IPv4 convirjam. A identidade dos dois nós continua obrigatória e o driver só libera a troca das CAs depois de validar todos os predicados. Se o prazo terminar, o motivo sanitizado discrimina a condição pendente sem expor endereços. [Tentativa 2](https://github.com/gasparcsneto/Reddington/actions/runs/53203257248/attempts/2) · [Subjects imutáveis](https://docs.github.com/en/actions/reference/security/oidc#immutable-subject-claims)

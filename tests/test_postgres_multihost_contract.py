@@ -1,6 +1,7 @@
 """Local checks for the opt-in two-host fixture without a tailnet account."""
 
 from contextlib import contextmanager
+import json
 import os
 from pathlib import Path
 import sys
@@ -90,6 +91,47 @@ class PostgresMultihostContract(unittest.TestCase):
                         {"HostName": "rdd-pg-db-43-1"}, {"Tags": ["tag:rades-pg-db", "tag:another"]}):
             with self.subTest(changed=changed), self.assertRaises(ValueError):
                 lab.private_address({**candidate, **changed}, "db")
+
+    @patch.dict(os.environ, {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"})
+    def test_peer_discovery_waits_for_the_kernel_route_after_the_peer_appears(self):
+        def output(payload, code=0):
+            return SimpleNamespace(stdout=json.dumps(payload).encode(), returncode=code)
+
+        own, peer = "100.64.1.1", "100.64.1.2"
+        visible = output({"BackendState": "Running",
+                          "Self": {"HostName": "rdd-pg-worker-42-1", "Tags": ["tag:rades-pg-worker"],
+                                   "TailscaleIPs": [own]},
+                          "Peer": {"fixture": {"HostName": "rdd-pg-db-42-1", "Tags": ["tag:rades-pg-db"],
+                                                 "TailscaleIPs": [peer]}}})
+        interface = output([{"addr_info": [{"local": own}]}])
+        external = output([{"dev": "eth0", "prefsrc": "192.0.2.1"}])
+        wrong_source = output([{"dev": "tailscale0", "prefsrc": peer}])
+        private = output([{"dev": "tailscale0", "prefsrc": own}])
+        responses = [visible, output([], code=1), visible, interface, external,
+                     visible, interface, wrong_source, visible, interface, private]
+        with (patch.object(lab, "sleep") as sleep,
+              patch.object(lab, "command", side_effect=responses) as command):
+            self.assertEqual(lab.peer_addresses(Path("/fixture/smoke"), "worker"), (own, peer))
+            self.assertEqual(sleep.call_count, 3)
+            self.assertEqual(command.call_count, len(responses))
+            command.assert_called_with("ip", "-j", "-4", "route", "get", peer, check=False)
+
+    @patch.dict(os.environ, {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"})
+    def test_peer_discovery_rejects_an_external_route_at_the_deadline(self):
+        def output(payload):
+            return SimpleNamespace(stdout=json.dumps(payload).encode(), returncode=0)
+
+        visible = output({"BackendState": "Running",
+                          "Self": {"HostName": "rdd-pg-worker-42-1", "Tags": ["tag:rades-pg-worker"],
+                                   "TailscaleIPs": ["100.64.1.1"]},
+                          "Peer": {"fixture": {"HostName": "rdd-pg-db-42-1", "Tags": ["tag:rades-pg-db"],
+                                                 "TailscaleIPs": ["100.64.1.2"]}}})
+        interface = output([{"addr_info": [{"local": "100.64.1.1"}]}])
+        external = output([{"dev": "eth0", "prefsrc": "192.0.2.1"}])
+        with (patch.object(lab, "sleep"), patch.object(lab, "monotonic", side_effect=[0, 1, 96]),
+              patch.object(lab, "command", side_effect=[visible, interface, external]),
+              self.assertRaisesRegex(RuntimeError, r"deadline: private peer discovery \(route does not use overlay interface\)")):
+            lab.peer_addresses(Path("/fixture/smoke"), "worker")
 
     def test_no_same_boot_or_unbounded_certificate_reaches_disk(self):
         for parcel in ({"boot": "b" * 64, "ca": "b" * 9000}, {"boot": "a" * 64, "ca": ""}):

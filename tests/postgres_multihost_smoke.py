@@ -76,32 +76,53 @@ def wait_for(test, seconds, label):
     raise RuntimeError(f"deadline: {label}")
 
 
+def private_route_pending(own, peer):
+    addresses = command("ip", "-j", "-4", "address", "show", "dev", "tailscale0", check=False)
+    if addresses.returncode:
+        return "overlay interface unavailable"
+    interfaces = json.loads(addresses.stdout)
+    if len(interfaces) != 1 or not any(address.get("local") == own
+                                      for address in interfaces[0]["addr_info"]):
+        return "overlay address not installed"
+    routes = command("ip", "-j", "-4", "route", "get", peer, check=False)
+    if routes.returncode:
+        return "overlay route unavailable"
+    lookup = json.loads(routes.stdout)
+    if len(lookup) != 1 or lookup[0].get("dev") != "tailscale0":
+        return "route does not use overlay interface"
+    if lookup[0].get("prefsrc", lookup[0].get("src")) != own:
+        return "route does not select overlay source"
+    return None
+
+
 def peer_addresses(root, role):
     other_role = "worker" if role == "db" else "db"
-
-    def discover():
-        directory = root.parent / "rades-pg-tailnet"
+    directory = root.parent / "rades-pg-tailnet"
+    deadline = monotonic() + 95
+    pending = "tailnet backend not running"
+    while monotonic() < deadline:
         status = json.loads(command("sudo", str(directory / "tailscale"),
                                     f"--socket={directory / 'tailscale.sock'}", "status", "--json").stdout)
-        if status.get("BackendState") != "Running":
-            return None
-        own = private_address(status["Self"], role)
-        peers = [node for node in (status.get("Peer") or {}).values()
-                 if node.get("HostName") == f"rdd-pg-{other_role}-{run_suffix()}"]
-        if not peers:
-            return None
-        if len(peers) > 1:
-            raise RuntimeError("peer identity is ambiguous")
-        peer = private_address(peers[0], other_role)
-        addresses = json.loads(command("ip", "-j", "address", "show", "dev", "tailscale0").stdout)
-        route = json.loads(command("ip", "-j", "route", "get", peer).stdout)
-        if (own == peer or not any(a.get("local") == own for a in addresses[0]["addr_info"])
-                or route[0].get("dev") != "tailscale0"
-                or route[0].get("prefsrc", route[0].get("src")) != own):
-            raise RuntimeError("private route or host identity was not verified")
-        return own, peer
-
-    return wait_for(discover, 95, "private peer discovery")
+        if status.get("BackendState") == "Running":
+            own = private_address(status["Self"], role)
+            peers = [node for node in (status.get("Peer") or {}).values()
+                     if node.get("HostName") == f"rdd-pg-{other_role}-{run_suffix()}"]
+            if len(peers) > 1:
+                raise RuntimeError("peer identity is ambiguous")
+            if peers:
+                peer = private_address(peers[0], other_role)
+                if own == peer:
+                    raise RuntimeError("tailnet endpoints must have distinct IPv4 addresses")
+                # The control plane can advertise a peer before the client installs its kernel route.
+                pending = private_route_pending(own, peer)
+                if pending is None:
+                    return own, peer
+            else:
+                pending = "private peer not visible"
+        else:
+            pending = "tailnet backend not running"
+        sleep(.25)
+    raise RuntimeError(f"deadline: private peer discovery ({pending})")
 
 
 def boot_fingerprint():
