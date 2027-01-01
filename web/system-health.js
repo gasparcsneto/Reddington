@@ -12,6 +12,7 @@ export function systemHealth({ request, message, getWorkspaceId = () => 'default
   const status = byId('system-health-status')
   const summary = byId('system-health-summary')
   const checks = byId('system-health-checks')
+  const diagnosticsDownload = byId('system-diagnostics-download')
   const envList = byId('system-health-env')
   const sandboxList = byId('system-health-sandboxes')
   const riskSection = byId('security-reports')
@@ -20,6 +21,7 @@ export function systemHealth({ request, message, getWorkspaceId = () => 'default
   const riskGenerate = byId('security-report-generate')
   let riskReports = []
   let riskWorkspace = ''
+  let previousUsage = null
 
   function renderSecurityReport() {
     const report = riskReports.find(entry => String(entry.id) === riskSelect.value)
@@ -162,6 +164,17 @@ export function systemHealth({ request, message, getWorkspaceId = () => 'default
     }
   }
 
+  function cpuUsageLine(usage) {
+    const previous = previousUsage
+    previousUsage = usage
+    if (!Number.isFinite(usage?.cpu_total_micros)) return 'Unavailable'
+    const cpu = `${(usage.cpu_total_micros / 1000000).toFixed(2)} s total`
+    if (!Number.isFinite(previous?.cpu_total_micros)) return cpu
+    const elapsed = usage.sampled_monotonic_micros - previous.sampled_monotonic_micros
+    const used = usage.cpu_total_micros - previous.cpu_total_micros
+    return elapsed > 0 && used >= 0 ? `${cpu} · ${(100 * used / elapsed).toFixed(1)}% of one core` : cpu
+  }
+
   function renderSummary(report) {
     if (!summary) return
     summary.replaceChildren()
@@ -178,6 +191,9 @@ export function systemHealth({ request, message, getWorkspaceId = () => 'default
       ['Python', report.runtime?.python_version ?? 'unknown'],
       ['Rust binary', report.runtime?.rust_binary_present ? 'present' : 'missing'],
       ['Scheduler', report.runtime?.scheduler_active ? 'active' : 'off'],
+      ['Server CPU', cpuUsageLine(report.process_usage)],
+      ['Server RAM', Number.isFinite(report.process_usage?.resident_memory_bytes)
+        ? size(report.process_usage.resident_memory_bytes) : 'Unavailable'],
       ['Queue workers', report.queue ? `${report.queue.workers_alive}/${report.queue.workers_configured} alive · ${report.queue.workers_busy} busy · peak ${report.queue.peak_concurrency} in parallel` : 'unknown'],
       ['History retention', retentionLine(report.protection?.retention)],
       ['Agent sandboxes', sandboxLine(report.protection?.sandbox)],
@@ -231,6 +247,10 @@ export function systemHealth({ request, message, getWorkspaceId = () => 'default
     if (secretLeak(report)) throw new Error('System health payload leaked secret material.')
     renderPill(report)
     renderSummary(report)
+    if (diagnosticsDownload) {
+      const role = document.body.dataset.role
+      diagnosticsDownload.hidden = Boolean(role && role !== 'owner')
+    }
     await renderSandboxes()
     return report
   }
@@ -276,6 +296,24 @@ export function systemHealth({ request, message, getWorkspaceId = () => 'default
       if (workspace === riskWorkspace) riskStatus.textContent = error.message
     } finally {
       if (workspace === riskWorkspace) riskGenerate.disabled = false
+    }
+  })
+  diagnosticsDownload?.addEventListener('click', async () => {
+    diagnosticsDownload.disabled = true
+    try {
+      const report = await request('/api/system/diagnostics', undefined, 'GET')
+      const blob = new Blob([JSON.stringify(report, null, 2)], { type: 'application/json' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = 'reddington-diagnostics.json'
+      link.click()
+      URL.revokeObjectURL(url)
+      setStatus('Diagnostics downloaded.')
+    } catch (error) {
+      setStatus(error.message, true)
+    } finally {
+      diagnosticsDownload.disabled = false
     }
   })
   byId('system-health-close')?.addEventListener('click', () => dialog?.close())

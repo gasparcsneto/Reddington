@@ -1,4 +1,5 @@
 const assert = require('node:assert/strict')
+const { readFile } = require('node:fs/promises')
 const { chromium } = require('playwright')
 
 const config = JSON.parse(process.env.REDDINGTON_PHASE194)
@@ -61,6 +62,36 @@ async function main() {
     await page.reload({ waitUntil: 'networkidle' })
     await open()
     await health.locator(`#security-report-select option[value="${report.id}"]`).waitFor({ state: 'attached' })
+
+    const cpu = health.getByText('Server CPU', { exact: true }).locator('..').locator('strong')
+    const ram = health.getByText('Server RAM', { exact: true }).locator('..').locator('strong')
+    await cpu.waitFor()
+    await ram.waitFor()
+    const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/system/health')
+    await health.getByRole('button', { name: 'Refresh', exact: true }).click()
+    const usage = (await (await refreshed).json()).process_usage
+    if (usage.cpu_total_micros === null) {
+      assert.equal(await cpu.textContent(), 'Unavailable')
+    } else {
+      await page.waitForFunction(() => Array.from(document.querySelectorAll('#system-health-summary .system-health-stat')).some(
+        row => row.querySelector('span')?.textContent === 'Server CPU' && row.querySelector('strong')?.textContent.includes('% of one core')))
+      assert.match(await cpu.textContent(), /\d+\.\d{2} s total/)
+    }
+    if (usage.resident_memory_bytes === null) {
+      assert.equal(await ram.textContent(), 'Unavailable')
+    } else {
+      assert.match(await ram.textContent(), /\d+(?:\.\d+)? (?:KB|MB)$/)
+    }
+
+    const downloaded = page.waitForEvent('download')
+    const requested = page.waitForResponse(response => new URL(response.url()).pathname === '/api/system/diagnostics')
+    await health.locator('#system-diagnostics-download').click()
+    const [file, attachment] = await Promise.all([downloaded, requested])
+    assert.ok(attachment.ok())
+    assert.equal(file.suggestedFilename(), 'reddington-diagnostics.json')
+    const contents = JSON.parse(await readFile(await file.path(), 'utf8'))
+    assert.deepEqual(contents, await attachment.json())
+    assert.equal(contents.version, 1)
   } finally {
     await browser.close()
   }

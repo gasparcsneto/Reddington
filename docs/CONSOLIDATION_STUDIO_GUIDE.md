@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 257 — View CPU and RAM and download diagnostics
+
+Open **System Health** from Canvas or Chat. **Server CPU** shows cumulative CPU time and a percentage from two samples. **Server RAM** shows current resident memory. Choose **Refresh** for another sample. An owner can choose **Download diagnostics** to save a versioned JSON report of the process, database and queue counters.
+
 ## Phase 256 — Project selected JSON fields
 
 From Canvas or Split, open the expression picker for a supported template field. Select an input value and choose **jmespath** under **List**. For an array of records, `{{input.records | jmespath: "[?enabled == `true`].name"}}` returns the names of enabled records. Chain `| join: " / "` to render those names as text. Preview shows an unresolved token when the query, its input or its result is outside the supported limits. Running the saved workflow from Chat uses the same mapping.
@@ -2387,6 +2391,7 @@ scrape_configs:
 | --- | --- | --- |
 | `reddington_info{version,workflow_schema}` | gauge | always 1 |
 | `reddington_process_start_time_seconds`, `reddington_process_resident_memory_bytes` | gauge | this process (memory on Linux only) |
+| `reddington_process_cpu_seconds_total` | counter | CPU seconds consumed by the server process on Linux (Phase 257) |
 | `reddington_runs{state}` | gauge | runs in the database by state; a state with no run has no line |
 | `reddington_queue_steps{state}` | gauge | steps `ready`, `running`, `waiting` |
 | `reddington_queue_open_runs`, `reddington_queue_workers{state}`, `reddington_queue_peak_concurrency` | gauge | runs not ended; workers `configured`, `alive`, `busy` |

@@ -4,6 +4,12 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Server resources and diagnostic downloads
+
+Phase 257 samples the Rust server process on Linux. Queue workers in that same process contribute to CPU and RAM. Supervisors, separate worker processes and child processes have their own resource usage. The dashboard shows CPU as a percentage of one core between samples and can exceed 100% when the server uses multiple threads. Outside Linux or if a reading fails, the affected measurement is unavailable. The collector uses OS counters without starting a polling service.
+
+The owner-only diagnostic export contains versioned measurements and aggregate counts. It omits environment names and values, worker identities, request contents and filesystem paths. It uses the current snapshot and a fixed download name, without storing reports or creating another work queue.
+
 ## Bounded JMESPath expressions
 
 Phase 256 uses JMESPath 0.5.0 for field and index selection, bounded projections, compact multiselects and equality filters with a string, boolean or null literal. Put `jmespath` first in a token’s filter chain to query the original selected JSON value. They can return integers without coercion. Functions, flattening, slicing, compound literals and numeric comparisons are outside this subset. A template argument is a literal surrounded by single or double quotes. As with existing template functions, the chosen delimiter cannot occur within the argument.

@@ -4,7 +4,7 @@ use crate::studio_triggers_api;
 use crate::{ApiResult, Store, db};
 use axum::extract::{RawQuery, State};
 use axum::http::StatusCode;
-use axum::http::header::CONTENT_TYPE;
+use axum::http::header::{CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_TYPE};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
@@ -19,6 +19,7 @@ pub fn routes() -> Router<Store> {
         .route("/api/system/health", get(system_health))
         .route("/api/system/self-check", post(system_self_check))
         .route("/api/system/metrics", get(system_metrics))
+        .route("/api/system/diagnostics", get(system_diagnostics))
         .route(
             "/api/system/security-reports",
             get(list_security_reports).post(create_security_report),
@@ -129,6 +130,41 @@ async fn system_metrics(
     Ok((
         [(CONTENT_TYPE, reddington::metrics::CONTENT_TYPE)],
         page.finish(),
+    ))
+}
+
+async fn system_diagnostics(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+) -> ApiResult<impl IntoResponse> {
+    operator(&access, &identity)?;
+    if access.studio_role() != Some(StudioRole::Owner) {
+        return Err(Error::Forbidden.into());
+    }
+    let report = db(store, move |store| {
+        let collect = || {
+            reddington::studio_system::diagnostics(
+                store,
+                crate::now_ms(),
+                studio_triggers_api::scheduler_enabled(),
+            )
+        };
+        match identity {
+            Some(identity) => identity.with_live_operator(&access, |_| collect()),
+            None => collect(),
+        }
+    })
+    .await?;
+    Ok((
+        [
+            (
+                CONTENT_DISPOSITION,
+                "attachment; filename=reddington-diagnostics.json",
+            ),
+            (CACHE_CONTROL, "no-store"),
+        ],
+        Json(report),
     ))
 }
 

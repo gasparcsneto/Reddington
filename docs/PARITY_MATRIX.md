@@ -30,9 +30,9 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 92 | 26 | 54 | 9 | 3 | 0 |
-| Cloudroom | 59 | 6 | 33 | 16 | 4 | 0 |
+| Cloudroom | 59 | 7 | 32 | 16 | 4 | 0 |
 | Hermes Agent | 90 | 22 | 41 | 24 | 2 | 1 |
-| Total | 241 | 54 | 128 | 49 | 9 | 1 |
+| Total | 241 | 55 | 127 | 49 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -194,7 +194,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Continue on another signed-in account at a plan limit | Not planned | — | Excluded by the owner |
 | Command Guard and disk safety | Partial | `src/command_guard.rs`, `src/studio_system.rs`, `tests/studio_phase194_database_capacity_smoke.py` | Phase 190: a fixed list of destructive commands refused to agents in every permission mode. Phase 194: doctor and Studio report SQLite filesystem capacity on Unix and warn below 64 MiB. No write admission check or harness command inspection |
 | Localhost previews through a tunnel | Missing | — | |
-| Dashboard and diagnostics | Partial | `src/studio_system.rs`, `src/ops_guard.rs` | Queue, workers and guard counters; no CPU/memory sampling, no diagnostics file |
+| Dashboard and diagnostics | Has | `src/studio_system.rs`, `src/process_usage.rs`, `web/system-health.js`, `tests/studio_phase257_process_diagnostics_smoke.py` | Queue, workers and guard counters. Phase 257 shows Linux server CPU and resident memory and lets Owners download a versioned diagnostic allowlist. API and browser tests cover authorized download and CPU/RAM reporting. |
 | HTTP API for every feature, bearer token, request-ID idempotency | Partial | `src/main.rs`, `src/identity.rs` | REST with optional sign-in; idempotency keys on `POST /api/runs` (body field, and since Phase 163 the `Idempotency-Key` header), on published `POST /api/run/{slug}` (Phase 163), on `/v1/chat/completions` and `/v1/responses` (Phase 170) and on signed webhook deliveries; not on chat, Arena, the MCP endpoints or any other write |
 | Self-host installer, service unit, upgrade with rollback | Partial | `Dockerfile`, `docker-compose.yml` | Docker only |
 | Skills, settings and login sync between computer and cloud | Missing | — | |

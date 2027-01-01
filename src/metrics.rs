@@ -122,14 +122,6 @@ pub fn mark_start() -> f64 {
     })
 }
 
-/// Resident memory of this process, where the system says (Linux).
-fn resident_bytes() -> Option<f64> {
-    let status = std::fs::read_to_string("/proc/self/status").ok()?;
-    let line = status.lines().find(|line| line.starts_with("VmRSS:"))?;
-    let kib: f64 = line.split_whitespace().nth(1)?.parse().ok()?;
-    Some(kib * 1024.0)
-}
-
 fn number(value: &Value) -> f64 {
     value.as_f64().unwrap_or(0.0)
 }
@@ -156,12 +148,21 @@ pub fn collect(store: &SqliteStore, now: i64) -> Result<Page> {
         "When this process started, in seconds since 1970.",
         mark_start(),
     );
-    if let Some(bytes) = resident_bytes() {
+    let usage = crate::process_usage::snapshot();
+    if let Some(bytes) = usage.resident_memory_bytes {
         page.single(
             "reddington_process_resident_memory_bytes",
             Kind::Gauge,
             "Memory this process holds in RAM.",
-            bytes,
+            bytes as f64,
+        );
+    }
+    if let Some(micros) = usage.cpu_total_micros {
+        page.single(
+            "reddington_process_cpu_seconds_total",
+            Kind::Counter,
+            "CPU time consumed by this process, in seconds.",
+            micros as f64 / 1_000_000.0,
         );
     }
 
