@@ -1,0 +1,11 @@
+nome,versao,escopo,licenca_declarada,termos_aplicados,sha256_distribuicao,arquivos_termos,fonte
+jmespath,0.5.0,runtime,MIT,MIT,094f2a852a5b9d2fa1a37e9295b3e65ce181b3abf1b16445467b101ca1c4c6e2,upstream LICENSE @ 9886f60f777bb078a100546dd5a20c7d4b07fe48,https://crates.io/crates/jmespath/0.5.0
+slug,0.1.6,build,MIT (offered MIT or Apache-2.0),MIT,882a80f72ee45de3cc9a5afeb2da0331d58df69e4e7d8eeb5d3c7784ae67e724,LICENSE-MIT,https://crates.io/crates/slug/0.1.6
+deunicode,1.6.2,build,BSD-3-Clause,BSD-3-Clause,abd57806937c9cc163efc8ea3910e00a62e2aeb0b8119f1793a978088f8f6b04,LICENSE,https://crates.io/crates/deunicode/1.6.2
+bumpalo,3.20.4,conditional WebAssembly,MIT or Apache-2.0,MIT,87a0cf66fd1eb2fb7b822cb78370d82303750809bc6ba855f3f58e517d3238db,LICENSE-MIT,https://crates.io/crates/bumpalo/3.20.4
+rustversion,1.0.23,conditional WebAssembly,MIT or Apache-2.0,MIT,cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f,LICENSE-MIT,https://crates.io/crates/rustversion/1.0.23
+syn,3.0.15,conditional WebAssembly,MIT or Apache-2.0,MIT,6748d478e5cb88a3b8c8c10c8fc0923473780cb4dd5daab8a4218d868aa75347,LICENSE-MIT,https://crates.io/crates/syn/3.0.15
+wasm-bindgen,0.2.132,conditional WebAssembly,MIT or Apache-2.0,MIT,45cc1476b9a4c61ec1b19912bdf1ccd03c8a8e4484e12ee90bc00f2cff4c3cbb,LICENSE-MIT,https://crates.io/crates/wasm-bindgen/0.2.132
+wasm-bindgen-macro,0.2.132,conditional WebAssembly,MIT or Apache-2.0,MIT,442b7d8178db108ec5dda5f8e685c98e3b424dd1117af8e63273b572d6e8234c,LICENSE-MIT,https://crates.io/crates/wasm-bindgen-macro/0.2.132
+wasm-bindgen-macro-support,0.2.132,conditional WebAssembly,MIT or Apache-2.0,MIT,5ba427587579bf98179c14059d8e1d2e5812770a37f20a65aeda29b9df624922,LICENSE-MIT,https://crates.io/crates/wasm-bindgen-macro-support/0.2.132
+wasm-bindgen-shared,0.2.132,conditional WebAssembly,MIT or Apache-2.0,MIT,c9813275f14911f6a1794500ec1287dae4bfc2943f50e85aa6b1e9db1af7ed60,LICENSE-MIT,https://crates.io/crates/wasm-bindgen-shared/0.2.132

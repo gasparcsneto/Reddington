@@ -39,9 +39,9 @@ class Phase62ContractTests(unittest.TestCase):
         functions = read("src/expression_filters.rs")
         code = functions[:functions.index("#[cfg(test)]")]
         listed = re.findall(r'Described \{\s+name: "([a-z_]+)"', code)
-        self.assertEqual(len(listed), 38)
-        self.assertEqual(len(set(listed)), 38)
-        self.assertIn("pub const CATALOG: [Described; 38]", code)
+        self.assertEqual(len(listed), 39)
+        self.assertEqual(len(set(listed)), 39)
+        self.assertIn("pub const CATALOG: [Described; 39]", code)
         dispatch = body_of(code, "fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {")
         for name in listed:
             self.assertIn(f'"{name}"', dispatch, name)

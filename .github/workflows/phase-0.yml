@@ -314,6 +314,7 @@ jobs:
           python3 tests/studio_phase60_stop_and_respond_smoke.py
           python3 tests/studio_phase61_n8n_convert_smoke.py
           python3 tests/studio_phase62_expression_functions_smoke.py
+          python3 tests/studio_phase256_jmespath_smoke.py
           python3 tests/studio_phase63_review_fixes_smoke.py
           python3 tests/studio_phase64_review_security_smoke.py
           python3 tests/studio_phase66_honest_steps_smoke.py

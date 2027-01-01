@@ -12,7 +12,7 @@ def read(path):
 class Phase83ContractTests(unittest.TestCase):
     def test_the_functions_read_a_zone_the_system_knows(self):
         filters = read("src/expression_filters.rs")
-        self.assertIn("pub const CATALOG: [Described; 38]", filters)
+        self.assertIn("pub const CATALOG: [Described; 39]", filters)
         self.assertIn('name: "date_in",', filters)
         self.assertIn('"date" | "date_add" | "date_in" => date(&value, args, name),', filters)
         self.assertIn('("date_in", [Value::String(name)]) => {', filters)

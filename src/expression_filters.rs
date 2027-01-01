@@ -51,7 +51,7 @@ pub struct Described {
     pub about: &'static str,
 }
 
-pub const CATALOG: [Described; 38] = [
+pub const CATALOG: [Described; 39] = [
     Described {
         name: "upper",
         group: "Text",
@@ -195,6 +195,12 @@ pub const CATALOG: [Described; 38] = [
         group: "List",
         usage: "pluck: \"name\"",
         about: "One field of every item; the exact field name may come from an input path",
+    },
+    Described {
+        name: "jmespath",
+        group: "List",
+        usage: "jmespath: \"[*].name\"",
+        about: "Query bounded JSON with a literal JMESPath selector, using fields, indices, projections, or filters",
     },
     Described {
         name: "keys",
@@ -702,6 +708,13 @@ fn call(value: Value, name: &str, args: &[Value]) -> Option<Value> {
         "sum" if none => number(numbers(&value)?.into_iter().sum()),
         "min" if none => number(numbers(&value)?.into_iter().reduce(f64::min)?),
         "max" if none => number(numbers(&value)?.into_iter().reduce(f64::max)?),
+        "jmespath" if args.len() == 1 => crate::jmespath_query::evaluate(
+            &value,
+            text_arg(args, 0)?,
+            crate::workspace_vars::looks_like_secret_key,
+            contains_secret_material,
+        )
+        .ok(),
         "pluck" if args.len() == 1 => {
             let field = text_arg(args, 0)?;
             Some(Value::Array(
@@ -769,55 +782,60 @@ pub fn apply_with(
         }
         lookup(path)
     };
-    calls.iter().try_fold(value, |value, current| {
-        if current.args.len() > MAX_ARGS {
-            return None;
-        }
-        let args = current
-            .args
-            .iter()
-            .map(|argument| match argument {
-                Argument::Literal(value) => Some(value.clone()),
-                Argument::NumericInput(path) if binary_arithmetic(&current.name) => {
-                    let number = lookup_operand(path)?;
-                    float_of(&number)?;
-                    Some(number)
-                }
-                Argument::ScalarInput(path) if scalar_operands(&current.name) => {
-                    let value = lookup_operand(path)?;
-                    (!value.is_array()
-                        && !value.is_object()
-                        && (current.name == "if_equal"
-                            || value.as_str().is_none_or(|text| text.len() <= MAX_TEXT)))
-                    .then_some(value)
-                }
-                Argument::TextInput(path) if text_operands(&current.name) => {
-                    if current.name == "pluck" && value.as_array()?.len() > MAX_ITEMS {
-                        return None;
+    calls
+        .iter()
+        .enumerate()
+        .try_fold(value, |value, (index, current)| {
+            // Query the original selected data so preceding filters cannot hide a
+            // sensitive key before the query applies its input policy.
+            if current.args.len() > MAX_ARGS || (index != 0 && current.name == "jmespath") {
+                return None;
+            }
+            let args = current
+                .args
+                .iter()
+                .map(|argument| match argument {
+                    Argument::Literal(value) => Some(value.clone()),
+                    Argument::NumericInput(path) if binary_arithmetic(&current.name) => {
+                        let number = lookup_operand(path)?;
+                        float_of(&number)?;
+                        Some(number)
                     }
-                    let selected = lookup_operand(path)?;
-                    let text = selected.as_str()?;
-                    if current.name == "pluck"
-                        && (text.is_empty()
-                            || text.len() > 256
-                            || text.chars().any(char::is_control)
-                            || crate::workspace_vars::looks_like_secret_key(text))
-                    {
-                        return None;
+                    Argument::ScalarInput(path) if scalar_operands(&current.name) => {
+                        let value = lookup_operand(path)?;
+                        (!value.is_array()
+                            && !value.is_object()
+                            && (current.name == "if_equal"
+                                || value.as_str().is_none_or(|text| text.len() <= MAX_TEXT)))
+                        .then_some(value)
                     }
-                    (text.len() <= MAX_TEXT).then_some(selected)
-                }
-                Argument::NumericInput(_) | Argument::ScalarInput(_) | Argument::TextInput(_) => {
-                    None
-                }
-            })
-            .collect::<Option<Vec<_>>>()?;
-        if args.iter().any(holds_secret) {
-            return None;
-        }
-        let result = call(value, &current.name, &args)?;
-        (!holds_secret(&result)).then_some(result)
-    })
+                    Argument::TextInput(path) if text_operands(&current.name) => {
+                        if current.name == "pluck" && value.as_array()?.len() > MAX_ITEMS {
+                            return None;
+                        }
+                        let selected = lookup_operand(path)?;
+                        let text = selected.as_str()?;
+                        if current.name == "pluck"
+                            && (text.is_empty()
+                                || text.len() > 256
+                                || text.chars().any(char::is_control)
+                                || crate::workspace_vars::looks_like_secret_key(text))
+                        {
+                            return None;
+                        }
+                        (text.len() <= MAX_TEXT).then_some(selected)
+                    }
+                    Argument::NumericInput(_)
+                    | Argument::ScalarInput(_)
+                    | Argument::TextInput(_) => None,
+                })
+                .collect::<Option<Vec<_>>>()?;
+            if args.iter().any(holds_secret) {
+                return None;
+            }
+            let result = call(value, &current.name, &args)?;
+            (!holds_secret(&result)).then_some(result)
+        })
 }
 
 /// The catalog as the API gives it.
