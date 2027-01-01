@@ -70,18 +70,35 @@ def exact_ci(runs, head, workflow_id):
         raise ValueError("use an exact head SHA and workflow ID")
     observations = {}
     for event in EVENTS:
-        latest = None
+        latest_key = (0, 0)
+        latest_runs = []
         for run in runs:
             if (run["workflow_id"], run["head_sha"], run["event"]) != (workflow_id, head, event):
                 continue
-            if type(run["id"]) is not int or run["id"] <= 0:
+            run_id = run["id"]
+            attempt = run.get("run_attempt", 1)
+            if type(run_id) is not int or run_id <= 0:
                 raise ValueError("invalid run ID")
-            if latest is None or run["id"] > latest["id"]:
-                latest = run
-        observation = ci_wait.classify([latest], head) if latest else ci_wait.Observation("missing")
+            if type(attempt) is not int or attempt <= 0:
+                raise ValueError("invalid run attempt")
+            key = (run_id, attempt)
+            if key > latest_key:
+                latest_key = key
+                latest_runs = [run]
+            elif key == latest_key:
+                latest_runs.append(run)
+        if latest_runs:
+            snapshots = {ci_wait.classify([run], head) for run in latest_runs}
+            if len(snapshots) == 1:
+                observation = snapshots.pop()
+            else:
+                observation = ci_wait.Observation("conflicting_snapshots", latest_key[0])
+        else:
+            observation = ci_wait.Observation("missing")
         observations[event] = {
             "status": observation.status,
             "run": observation.run,
+            "attempt": latest_key[1] or None,
             "conclusion": observation.conclusion,
         }
     return {
