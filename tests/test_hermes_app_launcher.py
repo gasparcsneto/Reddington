@@ -234,6 +234,31 @@ class LaunchTests(unittest.TestCase):
             with self.assertRaisesRegex(launch.Refused, "app_or_installation_scope_mismatch"):
                 launch.check_app("synthetic-app-jwt")
 
+    def test_successful_push_is_not_repeated_while_the_ref_is_invisible(self):
+        accepted = subprocess.CompletedProcess(
+            [], returncode=0,
+            stdout=f"*\t{launch.CANDIDATE}:{launch.REF}\t[new branch]\n".encode(), stderr=b"",
+        )
+        with (patch.object(launch, "current_ref", return_value=None) as ref,
+              patch.object(launch, "git", return_value=accepted) as git):
+            launch.push(None, None, "synthetic-app-token")
+            git.assert_called_once()
+            ref.assert_called_once()
+
+    def test_ref_read_only_wait_is_bounded_and_checks_the_exact_sha(self):
+        exact = {"ref": launch.REF, "object": {"sha": launch.CANDIDATE}}
+        with (patch.object(launch, "current_ref", side_effect=[None, exact]) as ref,
+              patch.object(launch.time, "sleep") as sleep):
+            launch.verify_qualification_ref()
+            self.assertEqual(ref.call_count, 2)
+            sleep.assert_called_once_with(4)
+        with (patch.object(launch, "current_ref", return_value=None) as ref,
+              patch.object(launch.time, "sleep") as sleep):
+            with self.assertRaisesRegex(launch.Refused, "qualification_ref_not_yet_reported"):
+                launch.verify_qualification_ref()
+            self.assertEqual(ref.call_count, 8)
+            self.assertEqual(sleep.call_count, 7)
+
     def test_inspection_refuses_wrong_sha_before_listing_runs(self):
         with (patch.object(launch, "current_ref", return_value={"ref": launch.REF, "object": {"sha": "a" * 40}}),
               patch.object(launch, "api") as github):
