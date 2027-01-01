@@ -698,6 +698,10 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .cloudroom-thread[aria-pressed="true"] { border-color: #3d5a40; box-shadow: 0 0 0 2px #3d5a4033; }
 .cloudroom-thread-title { text-align: left; }
 .cloudroom-thread-actions, .credential-toolbar, .cloudroom-thread-bar { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.cloudroom-thread-summary { min-width: 0; overflow-wrap: anywhere; }
+.cloudroom-thread-purpose { margin: 2px 0 0; font-size: .8rem; color: var(--muted); }
+body:has(#studio-chat[hidden]) :is(#cloudroom-edit-purpose, #cloudroom-export-jsonl, #share-thread-search) { display: none; }
+body[data-role]:not([data-role="owner"]) #share-thread-search { display: none; }
 .cloudroom-thread-heading { margin: 4px 0 0; font-size: .72rem; color: var(--muted); }
 .cloudroom-messages { display: grid; gap: 8px; max-height: 42vh; overflow: auto; }
 .cloudroom-message { border: 1px solid var(--edge); border-radius: 8px; padding: 8px; background: #fff; }

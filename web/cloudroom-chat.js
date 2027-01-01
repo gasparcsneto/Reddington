@@ -23,6 +23,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   }
 
   const personaDialog = chatPersona({ request, scoped, onSaved: refresh })
+  let sharing = null
   chatSnippets({ box: byId('cloudroom-prompt'), list: byId('cloudroom-snippets'), request, scoped, message })
   const kept = keptTexts({ box: byId('cloudroom-prompt'), openPlace, redraw: () => renderMessages(), message })
   let refreshes = 0
@@ -507,14 +508,79 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
 
   // Fetched with the session (a new tab would not carry it) and handed over as a file.
   async function exportThread(format) {
-    if (!state.activeId) return
-    const text = await request(`/api/chat/sessions/${state.activeId}/export?format=${format}`, undefined, 'GET', undefined, body => body)
-    const url = URL.createObjectURL(new Blob([text], { type: format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8' }))
+    const thread = state.activeId
+    if (!thread) return
+    const [extension, type] = {
+      markdown: ['md', 'text/markdown;charset=utf-8'],
+      json: ['json', 'application/json'],
+      jsonl: ['jsonl', 'application/x-ndjson'],
+    }[format]
+    const text = await request(scoped(`/api/chat/sessions/${thread}/export?format=${format}`), undefined, 'GET', undefined, body => body)
+    const url = URL.createObjectURL(new Blob([text], { type }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `thread-${state.activeId}.${format === 'json' ? 'json' : 'md'}`
+    link.download = `thread-${thread}.${extension}`
     link.click()
     URL.revokeObjectURL(url)
+  }
+
+  function sharingStatus(text) {
+    byId('thread-search-status').textContent = text
+  }
+
+  async function showSearchReaders(context) {
+    const { grants } = await request(context.path(), undefined, 'GET')
+    if (context !== sharing) return
+    const rows = grants.map(grant => {
+      const row = document.createElement('li')
+      const label = `${grant.reader_workflow_id} · revision ${grant.reader_revision}`
+      const revoke = document.createElement('button')
+      revoke.type = 'button'
+      revoke.textContent = 'Revoke'
+      revoke.setAttribute('aria-label', `Revoke search for ${label}`)
+      revoke.onclick = async () => {
+        revoke.disabled = true
+        try {
+          await request(context.path(grant.id), undefined, 'DELETE')
+          await showSearchReaders(context)
+        } catch (error) {
+          if (context === sharing) sharingStatus(error.message)
+          revoke.disabled = false
+        }
+      }
+      row.append(document.createTextNode(`${label} `), revoke)
+      return row
+    })
+    byId('thread-search-readers').replaceChildren(...rows)
+    sharingStatus(rows.length ? '' : 'No workflow revisions have access.')
+  }
+
+  async function openSearchSharing() {
+    const session = currentSession()
+    if (session?.mode !== 'workflow' || !session.workflow_id) return
+    const workspace = encodeURIComponent(session.workspace_id)
+    const base = `/api/chat/sessions/${encodeURIComponent(session.id)}/search-grants`
+    const context = {
+      path: grant => `${base}${grant ? `/${encodeURIComponent(grant)}` : ''}?workspace_id=${workspace}`,
+      workflows: [],
+    }
+    sharing = context
+    const choice = byId('thread-search-reader')
+    const submit = byId('thread-search-save')
+    choice.replaceChildren()
+    submit.disabled = true
+    byId('thread-search-readers').replaceChildren()
+    byId('thread-search-grants-title').textContent = `Shared search · ${session.title}`
+    sharingStatus('Loading workspace workflows…')
+    byId('thread-search-grants').showModal()
+    const [workflows] = await Promise.all([
+      request(`/api/workflows?workspace_id=${workspace}`, undefined, 'GET'),
+      showSearchReaders(context),
+    ])
+    if (sharing !== context) return
+    context.workflows = workflows
+    choice.replaceChildren(...workflows.map(item => new Option(`${item.name} · revision ${item.revision}`, item.id)))
+    submit.disabled = !workflows.length
   }
 
   function renderThreadButton(session) {
@@ -1214,11 +1280,60 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     renderMessages()
     syncSendButton()
     scheduleBackgroundPoll()
+    const session = currentSession()
     const title = byId('cloudroom-thread-title')
-    if (title) title.textContent = currentSession()?.title ?? 'No thread selected'
+    if (title) title.textContent = session?.title ?? 'No thread selected'
+    const purpose = byId('cloudroom-thread-purpose')
+    if (purpose) {
+      purpose.textContent = session?.purpose ?? ''
+      purpose.hidden = !purpose.textContent
+    }
+    const editPurpose = byId('cloudroom-edit-purpose')
+    if (editPurpose) editPurpose.disabled = !session
+    const exportJsonl = byId('cloudroom-export-jsonl')
+    if (exportJsonl) exportJsonl.disabled = !session
+    const sharingButton = byId('share-thread-search')
+    if (sharingButton) sharingButton.disabled = session?.mode !== 'workflow' || !session.workflow_id
   }
 
   function bind() {
+    byId('share-thread-search')?.addEventListener('click', () => {
+      const menu = byId('header-overflow-menu')
+      if (menu) menu.dataset.open = 'false'
+      openSearchSharing().catch(error => sharingStatus(error.message))
+    })
+    byId('thread-search-close')?.addEventListener('click', () => byId('thread-search-grants').close())
+    byId('thread-search-grants')?.addEventListener('close', () => { sharing = null })
+    byId('thread-search-grants-form')?.addEventListener('submit', async event => {
+      event.preventDefault()
+      const context = sharing
+      const workflow = context?.workflows.find(item => item.id === byId('thread-search-reader').value)
+      if (!workflow) return
+      const submit = byId('thread-search-save')
+      submit.disabled = true
+      try {
+        await request(context.path(), { reader_workflow_id: workflow.id, reader_revision: workflow.revision }, 'POST')
+        await showSearchReaders(context)
+      } catch (error) {
+        if (context === sharing) sharingStatus(error.message)
+      } finally {
+        if (context === sharing) submit.disabled = false
+      }
+    })
+    byId('cloudroom-edit-purpose')?.addEventListener('click', async () => {
+      const session = currentSession()
+      if (!session) return
+      const menu = byId('header-overflow-menu')
+      if (menu) menu.dataset.open = 'false'
+      const purpose = window.prompt('Thread purpose (leave blank to clear)', session.purpose ?? '')
+      if (purpose === null) return
+      try {
+        await request(`/api/chat/sessions/${session.id}`, { purpose }, 'PATCH')
+        await refresh()
+      } catch (error) {
+        message(error.message, true)
+      }
+    })
     byId('cloudroom-new-thread')?.addEventListener('click', () => {
       createThread().catch(error => message(error.message, true))
     })
@@ -1232,6 +1347,11 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     })
     byId('cloudroom-export-md')?.addEventListener('click', () => exportThread('markdown').catch(error => message(error.message, true)))
     byId('cloudroom-export-json')?.addEventListener('click', () => exportThread('json').catch(error => message(error.message, true)))
+    byId('cloudroom-export-jsonl')?.addEventListener('click', () => {
+      const menu = byId('header-overflow-menu')
+      if (menu) menu.dataset.open = 'false'
+      exportThread('jsonl').catch(error => message(error.message, true))
+    })
     byId('cloudroom-mode')?.addEventListener('change', () => {
       const mode = byId('cloudroom-mode').value
       const update = { mode }

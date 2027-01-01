@@ -8,6 +8,18 @@ Cutting a release, choosing its version and tagging it are the owner's decisions
 
 Phase 255 inspects saved configuration within one workspace snapshot and records a versioned report in the existing audit history. The checks cover ingress configuration, credential references, selected HTTP actions, native table changes and File Vault ingestion. The report lists its coverage and any controls outside the inspection. A review finding calls for examining a configuration choice. The inspection starts no workflows and records no credential values, paths or instruction text. Audit retention determines how long earlier reports are available. [Audited n8n documentation](https://github.com/n8n-io/n8n-docs/blob/10be55e99d76e03522f83ffc954157ffccc6e935/docs/deploy/host-n8n/configure-n8n/security/run-security-audits.md)
 
+## Search in explicitly shared workflow conversations
+
+Phase 254 binds a thread's sharing grant to a saved reader revision in the same workspace. Only a saved Agent node that explicitly enables the separate shared-message tool can use it. Both primary and fallback model routes must be on loopback. Search checks the active grant, workspace, certified origins and expiry in SQLite before returning bounded excerpts. Its arguments control the search text and result count. A reader revision can use returned excerpts in its outputs. Revocation applies to future reads. Direct-model and harness conversation sharing and wider history navigation have separate scope and validation requirements.
+
+## Conversation export boundary
+
+Phase 253 reconciles the preserved 226-R export boundary at `3006f0381c4314ce42939c9476fc248f5867e358`. The exporter reads the thread, messages and known sensitive workspace variables in one SQLite snapshot. The three formats check their own output. JSONL emits a single session record with the same fields as JSON. Markdown includes the title, purpose, messages and trace labels. The browser requests the active workspace explicitly. Bulk archives, session import and the reference product's HTML, QMD and trace formats still need qualification. [Audited Hermes export formats](https://github.com/NousResearch/hermes-agent/blob/ce8adb94fa40ae36516894217f7359e12476a193/apps/docs/content/en/user-guide/sessions.mdx#exporting-sessions)
+
+## Chat thread purpose
+
+New threads derive a title and a purpose line from the first accepted message. The purpose is literal single-line text up to 280 UTF-8 bytes. Automatic derivation makes no model request and skips credential-shaped input. A manually edited or cleared purpose takes precedence. Undo removes a generated purpose when it removes the source message. Existing messages are not rewritten. The existing explicit local model suggestion checks that the title revision still matches before committing its reply.
+
 ## Canvas group descriptions and collapse
 
 Group descriptions are plain text up to 280 UTF-8 bytes. Existing workflows load with empty descriptions and expanded groups. A collapsed group uses the saved frame bounds to find its members. In overlapping collapsed frames, the first frame in the workflow owns the projection. The header retains connections to nodes outside the group. Expand the frame before inserting a node on a connection that touches a hidden member. The layout metadata has no effect on the execution graph.
@@ -718,8 +730,8 @@ The harness calls `apply_transform` directly. Build each revision with `cargo bu
 - One row a workspace a month, never pruned.
 
 ### Limits of a suggested thread name (Phase 183)
-- It is asked for, one thread at a time. No thread is named by a model on
-  its own, and there is no purpose line under a thread's name.
+- It is asked for, one thread at a time. The first-message title and purpose
+  use local text processing.
 - **Local providers only.** A thread on a cloud provider cannot ask: the
   call is outside a workflow step, so nothing would count its cost, and
   the thread's first messages may be older than its provider. Local is

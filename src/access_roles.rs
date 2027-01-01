@@ -71,6 +71,7 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/analytics", Viewer, Editor),
     // Chat, agents and their libraries.
     ("/api/chat", Viewer, Editor),
+    ("/api/chat/sessions/{id}/search-grants", Owner, Owner),
     ("/api/side-chat", Viewer, Editor),
     ("/api/arena", Viewer, Editor),
     ("/api/inference", Editor, Editor),
@@ -175,6 +176,18 @@ mod tests {
         assert_eq!(required_role("POST", "/api/some-new-admin-route"), Owner);
         assert_eq!(required_role("GET", "/api/audit"), Owner);
         assert_eq!(required_role("GET", "/api/mcp/pure/approvals"), Owner);
+        assert_eq!(
+            required_role("GET", "/api/chat/sessions/{id}/search-grants"),
+            Owner
+        );
+        assert_eq!(
+            required_role("POST", "/api/chat/sessions/{id}/search-grants"),
+            Owner
+        );
+        assert_eq!(
+            required_role("DELETE", "/api/chat/sessions/{id}/search-grants/{grant_id}"),
+            Owner,
+        );
         assert_eq!(required_role("GET", "/api/agents/{profile}/goals"), Owner);
     }
 

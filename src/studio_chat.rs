@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_TITLE: usize = 120;
+const MAX_PURPOSE: usize = 280;
 pub const MAX_CONTENT: usize = 16_384;
 const NATIVE_CHAT_CONTEXT_BYTES: usize = 8_000;
 
@@ -71,6 +72,27 @@ pub(crate) fn migrate_default_persona(tx: &Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
+/// Add first-message metadata without rewriting existing threads.
+pub(crate) fn migrate_thread_metadata(tx: &Transaction<'_>) -> Result<()> {
+    for (name, definition) in [
+        ("purpose", "TEXT"),
+        ("purpose_message_id", "TEXT"),
+        ("title_revision", "INTEGER NOT NULL DEFAULT 0"),
+    ] {
+        let present: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('chat_sessions') WHERE name=?1)",
+            [name],
+            |row| row.get(0),
+        )?;
+        if !present {
+            tx.execute_batch(&format!(
+                "ALTER TABLE chat_sessions ADD COLUMN {name} {definition};"
+            ))?;
+        }
+    }
+    Ok(())
+}
+
 /// Trims a persona; `None` clears it. Rejects oversized text and secrets.
 fn clean_system_prompt(value: Option<&str>) -> Result<Option<String>> {
     let Some(text) = value.map(str::trim).filter(|text| !text.is_empty()) else {
@@ -87,6 +109,10 @@ pub struct ChatSession {
     pub id: String,
     pub workspace_id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<String>,
+    #[serde(skip)]
+    pub title_revision: i64,
     pub mode: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub workflow_id: Option<String>,
@@ -164,6 +190,8 @@ pub struct ChatSessionDraft {
 pub struct ChatSessionUpdate {
     #[serde(default)]
     pub title: Option<String>,
+    #[serde(default)]
+    pub purpose: Option<String>,
     #[serde(default)]
     pub mode: Option<String>,
     #[serde(default)]
@@ -271,6 +299,10 @@ fn read_session(row: &Row<'_>) -> rusqlite::Result<ChatSession> {
         created_at: row.get(10)?,
         updated_at: row.get(11)?,
         system_prompt: row.get(12)?,
+        purpose: row
+            .get::<_, Option<String>>(13)?
+            .filter(|text| !text.is_empty()),
+        title_revision: row.get(14)?,
     })
 }
 
@@ -293,7 +325,8 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
 
 const SESSION_SELECT: &str =
     "SELECT id, workspace_id, title, mode, workflow_id, provider_id, model_id,
-        pinned, parent_session_id, forked_from_message_id, created_at, updated_at, system_prompt
+        pinned, parent_session_id, forked_from_message_id, created_at, updated_at, system_prompt,
+        purpose, title_revision
  FROM chat_sessions";
 
 const MESSAGE_SELECT: &str = "SELECT id, session_id, role, content, provider_id, model_id, run_id,
@@ -321,21 +354,31 @@ pub const TITLE_INSTRUCTIONS: &str = "Write a title for the conversation below: 
 
 /// What a title is asked from: the first message of the user and the first
 /// answer to it, each cut short. `None` when the user has written nothing.
-pub fn title_prompt(messages: &[ChatMessage]) -> Option<String> {
+pub fn title_prompt(messages: &[ChatMessage]) -> Result<Option<String>> {
     let cut = |text: &str| text.trim().chars().take(TITLE_EXCERPT).collect::<String>();
-    let first = messages
+    let Some(first) = messages
         .iter()
-        .position(|message| message.role == "user" && !message.content.trim().is_empty())?;
-    let mut prompt = format!("User:\n{}", cut(&messages[first].content));
-    if let Some(answer) = messages[first..]
+        .position(|message| message.role == "user" && !message.content.trim().is_empty())
+    else {
+        return Ok(None);
+    };
+    let answer = messages[first..]
         .iter()
-        .find(|message| message.role == "assistant" && !message.content.trim().is_empty())
+        .find(|message| message.role == "assistant" && !message.content.trim().is_empty());
+    if contains_secret_material(&messages[first].content)
+        || answer.is_some_and(|message| contains_secret_material(&message.content))
     {
+        return Err(Error::Conflict(
+            "the thread's first messages look like they hold a secret; rename it".into(),
+        ));
+    }
+    let mut prompt = format!("User:\n{}", cut(&messages[first].content));
+    if let Some(answer) = answer {
         prompt.push_str("\n\nAssistant:\n");
         prompt.push_str(&cut(&answer.content));
     }
     prompt.push_str("\n\nTitle:");
-    Some(prompt)
+    Ok(Some(prompt))
 }
 
 /// The title in what the model answered: its first line with words in it,
@@ -393,49 +436,66 @@ pub fn title_from_reply(reply: &str) -> Option<String> {
         .then(|| title.to_owned())
 }
 
-fn autotitle_in(
-    connection: &rusqlite::Connection,
+fn derive_first_prompt_metadata(
+    tx: &Transaction<'_>,
     session_id: &str,
+    workspace_id: &str,
+    message_id: &str,
     content: &str,
-    now: i64,
 ) -> Result<()> {
-    let title: String = connection.query_row(
-        "SELECT title FROM chat_sessions WHERE id=?1",
-        [session_id],
-        |row| row.get(0),
-    )?;
-    if title != UNTITLED {
+    if contains_secret_material(content) {
         return Ok(());
     }
-    let count: i64 = connection.query_row(
-        "SELECT COUNT(*) FROM chat_messages WHERE session_id=?1 AND role='user'",
-        [session_id],
-        |row| row.get(0),
-    )?;
-    if count != 1 {
+    let source = content.split_whitespace().collect::<Vec<_>>().join(" ");
+    if source.is_empty() || contains_secret_material(&source) {
         return Ok(());
     }
-    // A title is one line: a message's first line break would make a
-    // title that no later edit of the session could keep.
-    let mut title: String = content
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .chars()
-        .filter(|ch| !ch.is_control())
-        .take(48)
-        .collect();
-    while title.len() > MAX_TITLE {
-        title.pop();
-    }
-    if title.trim().is_empty() || contains_secret_material(&title) {
-        title = UNTITLED.into();
-    }
-    connection.execute(
-        "UPDATE chat_sessions SET title=?2, updated_at=?3 WHERE id=?1",
-        params![session_id, title.trim(), now],
+    let title = source
+        .char_indices()
+        .nth(48)
+        .map_or(source.len(), |(end, _)| end);
+    let title = bounded_metadata(&source[..title], MAX_TITLE);
+    let purpose = bounded_metadata(&source, MAX_PURPOSE);
+    tx.execute(
+        "UPDATE chat_sessions
+         SET title=CASE WHEN title=?3 AND title_revision=0 THEN COALESCE(?4,title) ELSE title END,
+             title_revision=title_revision + (title=?3 AND title_revision=0 AND ?4 IS NOT NULL),
+             purpose=COALESCE(purpose,?5),
+             purpose_message_id=CASE WHEN purpose IS NULL AND ?5 IS NOT NULL
+                                     THEN ?6 ELSE purpose_message_id END
+         WHERE id=?1 AND workspace_id=?2
+           AND NOT EXISTS (SELECT 1 FROM chat_messages
+                           WHERE session_id=?1 AND role='user' AND id<>?6)",
+        params![
+            session_id,
+            workspace_id,
+            UNTITLED,
+            title,
+            purpose,
+            message_id
+        ],
     )?;
     Ok(())
+}
+
+fn bounded_metadata(text: &str, limit: usize) -> Option<&str> {
+    let mut end = text.len().min(limit);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let trimmed = text[..end].trim_end();
+    (valid_text(trimmed, limit, false) && !contains_secret_material(trimmed)).then_some(trimmed)
+}
+
+fn manual_purpose(text: &str) -> Result<&str> {
+    let purpose = text.trim();
+    if contains_secret_material(text)
+        || (!purpose.is_empty() && !valid_text(purpose, MAX_PURPOSE, false))
+    {
+        return Err(Error::Invalid("invalid chat session purpose".into()));
+    }
+    // Empty is an explicit edit. NULL alone permits first-prompt derivation.
+    Ok(purpose)
 }
 
 impl SqliteStore {
@@ -622,11 +682,13 @@ impl SqliteStore {
             .title
             .as_deref()
             .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .unwrap_or(&current.title);
-        if !valid_text(title, MAX_TITLE, false) || contains_secret_material(title) {
+            .filter(|value| !value.is_empty());
+        if title.is_some_and(|title| {
+            !valid_text(title, MAX_TITLE, false) || contains_secret_material(title)
+        }) {
             return Err(Error::Invalid("invalid chat session title".into()));
         }
+        let purpose = update.purpose.as_deref().map(manual_purpose).transpose()?;
         let mode = update.mode.as_deref().unwrap_or(&current.mode);
         valid_mode(mode)?;
         let workflow_id = match update.workflow_id {
@@ -670,9 +732,13 @@ impl SqliteStore {
         };
         let pinned = update.pinned.unwrap_or(current.pinned);
         let now = now_ms().max(current.updated_at);
-        self.connection.execute(
-            "UPDATE chat_sessions SET title=?2, mode=?3, workflow_id=?4, provider_id=?5,
-                    model_id=?6, pinned=?7, updated_at=?8, system_prompt=?9 WHERE id=?1",
+        let changed = self.connection.execute(
+            "UPDATE chat_sessions SET title=COALESCE(?2,title), mode=?3, workflow_id=?4, provider_id=?5,
+                    model_id=?6, pinned=?7, updated_at=MAX(updated_at,?8), system_prompt=?9,
+                    purpose=COALESCE(?10,purpose),
+                    purpose_message_id=CASE WHEN ?10 IS NULL THEN purpose_message_id END,
+                    title_revision=title_revision + (?2 IS NOT NULL)
+             WHERE id=?1 AND workspace_id=?11",
             params![
                 id,
                 title,
@@ -682,34 +748,54 @@ impl SqliteStore {
                 model_id,
                 i64::from(pinned),
                 now,
-                system_prompt
+                system_prompt,
+                purpose,
+                current.workspace_id,
             ],
         )?;
+        if changed != 1 {
+            return Err(Error::NotFound);
+        }
         self.chat_session(id)
     }
 
     /// Gives a thread the title a model suggested, unless it was given
-    /// another one since the model was asked: `asked_with` is the title it
-    /// had then.
+    /// another one since the model was asked. The saved revision detects
+    /// edits even if the original title is chosen again.
     pub fn accept_suggested_title(
         &mut self,
-        id: &str,
-        asked_with: &str,
+        asked_with: &ChatSession,
         title: &str,
     ) -> Result<ChatSession> {
-        if load_session(self, id)?.title != asked_with {
+        if !valid_text(title, MAX_TITLE, false) || contains_secret_material(title) {
+            return Err(Error::Invalid("invalid chat session title".into()));
+        }
+        let changed = self.connection.execute(
+            "UPDATE chat_sessions SET title=?1, updated_at=MAX(updated_at,?2),
+                    title_revision=title_revision+1
+             WHERE id=?3 AND workspace_id=?4 AND title_revision=?5 AND title=?6
+               AND mode=?7 AND workflow_id IS ?8 AND provider_id IS ?9 AND model_id IS ?10",
+            params![
+                title,
+                now_ms(),
+                asked_with.id,
+                asked_with.workspace_id,
+                asked_with.title_revision,
+                asked_with.title,
+                asked_with.mode,
+                asked_with.workflow_id,
+                asked_with.provider_id,
+                asked_with.model_id,
+            ],
+        )?;
+        if changed != 1 {
+            self.chat_session(&asked_with.id)?;
             return Err(Error::Conflict(
                 "the thread was renamed while a title was being suggested; its name was kept"
                     .into(),
             ));
         }
-        self.update_chat_session(
-            id,
-            ChatSessionUpdate {
-                title: Some(title.to_owned()),
-                ..Default::default()
-            },
-        )
+        self.chat_session(&asked_with.id)
     }
 
     /// What a new thread of the workspace begins with when it is given no persona.
@@ -777,6 +863,10 @@ impl SqliteStore {
 
     pub fn list_chat_messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         load_session(self, session_id)?;
+        self.read_chat_messages(session_id)
+    }
+
+    fn read_chat_messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         let mut statement = self.connection.prepare(&format!(
             "{MESSAGE_SELECT} WHERE session_id=?1 ORDER BY created_at, id"
         ))?;
@@ -905,7 +995,7 @@ impl SqliteStore {
             granted = budget
                 .map(|request| crate::harness_time::reserve(tx, session_id, request))
                 .transpose()?;
-            autotitle_in(tx, session_id, &content, now)
+            Ok(())
         })?;
         Ok((user, granted))
     }
@@ -953,10 +1043,19 @@ impl SqliteStore {
             ],
         )?;
         tx.execute(
-            "UPDATE chat_sessions SET updated_at=?2 WHERE id=?1",
+            "UPDATE chat_sessions SET updated_at=MAX(updated_at,?2) WHERE id=?1",
             params![session_id, now],
         )?;
         receipt(&tx, &id, now)?;
+        if insert.role == "user" {
+            derive_first_prompt_metadata(
+                &tx,
+                session_id,
+                &session.workspace_id,
+                &id,
+                &insert.content,
+            )?;
+        }
         tx.commit()?;
         self.chat_message(&id)
     }
@@ -969,16 +1068,6 @@ impl SqliteStore {
             .query_row(&format!("{MESSAGE_SELECT} WHERE id=?1"), [id], read_message)
             .optional()?
             .ok_or(Error::NotFound)
-    }
-
-    pub fn maybe_autotitle_chat_session(&mut self, session_id: &str, content: &str) -> Result<()> {
-        let session = load_session(self, session_id)?;
-        autotitle_in(
-            &self.connection,
-            session_id,
-            content,
-            now_ms().max(session.updated_at),
-        )
     }
 
     /// An empty, explicitly created child is not a transcript fork. No
@@ -1094,8 +1183,18 @@ impl SqliteStore {
             tx.execute("DELETE FROM chat_messages WHERE id=?1", [&message.id])?;
         }
         tx.execute(
-            "UPDATE chat_sessions SET updated_at=?2 WHERE id=?1",
+            "UPDATE chat_sessions SET updated_at=MAX(updated_at,?2), title_revision=title_revision+1
+             WHERE id=?1",
             params![session_id, now_ms().max(session.updated_at)],
+        )?;
+        // Do not keep an automatic excerpt of a message the operator took back.
+        // A manual purpose (including a manual clearing) has no source message.
+        tx.execute(
+            "UPDATE chat_sessions SET purpose=NULL, purpose_message_id=NULL
+             WHERE id=?1 AND purpose_message_id IS NOT NULL
+               AND NOT EXISTS (SELECT 1 FROM chat_messages
+                               WHERE session_id=?1 AND id=chat_sessions.purpose_message_id)",
+            [session_id],
         )?;
         tx.commit()?;
         Ok(messages[from].clone())
@@ -1173,12 +1272,61 @@ impl SqliteStore {
     }
 
     pub fn export_chat_session(&self, id: &str, format: &str) -> Result<(String, String)> {
-        let detail = self.chat_session_detail(id)?;
+        self.export_chat_session_scoped(id, format, None)
+    }
+
+    pub fn export_chat_session_scoped(
+        &self,
+        id: &str,
+        format: &str,
+        workspace_id: Option<&str>,
+    ) -> Result<(String, String)> {
+        use crate::workspace_vars::{
+            assert_known_variable_export_hygiene, assert_known_variable_export_text,
+        };
+
+        if !matches!(format, "json" | "jsonl" | "markdown" | "") {
+            return Err(Error::Invalid(
+                "format must be markdown, json or jsonl".into(),
+            ));
+        }
+        let workspace_id = workspace_id
+            .map(|id| resolve_workspace_id(Some(id)))
+            .transpose()?;
+        // Read the workspace, transcript and sensitive values in the same
+        // snapshot, including when another connection writes new versions.
+        let snapshot = self.connection.unchecked_transaction()?;
+        let session = load_session(self, id)?;
+        if workspace_id.is_some_and(|expected| expected != session.workspace_id) {
+            return Err(Error::NotFound);
+        }
+        let messages = self.read_chat_messages(id)?;
+        let variables = self.list_workspace_variables(&session.workspace_id)?;
+        snapshot.commit()?;
+        let detail = ChatSessionDetail { session, messages };
         match format {
-            "json" => {
-                let body = serde_json::to_string_pretty(&detail)
-                    .map_err(|error| Error::Storage(error.to_string()))?;
-                Ok(("application/json; charset=utf-8".into(), body))
+            "json" | "jsonl" => {
+                let value = serde_json::to_value(&detail)
+                    .map_err(|_| Error::Storage("chat export could not be encoded".into()))?;
+                assert_known_variable_export_hygiene(&variables, &value)?;
+                drop(value);
+                let (media_type, encoded) = if format == "jsonl" {
+                    (
+                        "application/x-ndjson; charset=utf-8",
+                        serde_json::to_string(&detail),
+                    )
+                } else {
+                    (
+                        "application/json; charset=utf-8",
+                        serde_json::to_string_pretty(&detail),
+                    )
+                };
+                let mut body = encoded
+                    .map_err(|_| Error::Storage("chat export could not be encoded".into()))?;
+                if format == "jsonl" {
+                    body.push('\n');
+                }
+                Ok((media_type.into(), body))
             }
             "markdown" | "" => {
                 let mut body = format!("# {}\n\n", detail.session.title);
@@ -1186,6 +1334,21 @@ impl SqliteStore {
                     "- session: `{}`\n- mode: `{}`\n- workspace: `{}`\n\n",
                     detail.session.id, detail.session.mode, detail.session.workspace_id
                 ));
+                let purpose = detail.session.purpose.as_deref().unwrap_or_default();
+                if !purpose.is_empty() {
+                    body.push_str("- purpose: ");
+                    for character in purpose.chars() {
+                        if character.is_ascii_punctuation() {
+                            body.push('\\');
+                        }
+                        body.push(if character.is_control() {
+                            ' '
+                        } else {
+                            character
+                        });
+                    }
+                    body.push_str("\n\n");
+                }
                 for message in &detail.messages {
                     body.push_str(&format!("## {}\n\n{}\n\n", message.role, message.content));
                     if !message.trace_nodes.is_empty() {
@@ -1199,9 +1362,10 @@ impl SqliteStore {
                         body.push('\n');
                     }
                 }
+                assert_known_variable_export_text(&variables, &[&body, purpose])?;
                 Ok(("text/markdown; charset=utf-8".into(), body))
             }
-            _ => Err(Error::Invalid("format must be markdown or json".into())),
+            _ => unreachable!("export format already validated"),
         }
     }
 
@@ -1392,12 +1556,12 @@ mod tests {
 
     #[test]
     fn a_title_is_asked_from_the_first_exchange() {
-        assert_eq!(title_prompt(&[]), None);
-        assert_eq!(title_prompt(&[said("assistant", "Hello")]), None);
-        assert_eq!(title_prompt(&[said("user", "  ")]), None);
+        assert_eq!(title_prompt(&[]).unwrap(), None);
+        assert_eq!(title_prompt(&[said("assistant", "Hello")]).unwrap(), None);
+        assert_eq!(title_prompt(&[said("user", "  ")]).unwrap(), None);
         assert_eq!(
-            title_prompt(&[said("user", " One ")]).unwrap(),
-            "User:\nOne\n\nTitle:"
+            title_prompt(&[said("user", " One ")]).unwrap().as_deref(),
+            Some("User:\nOne\n\nTitle:")
         );
         let thread = [
             said("assistant", "Welcome"),
@@ -1408,14 +1572,15 @@ mod tests {
             said("assistant", "Four"),
         ];
         assert_eq!(
-            title_prompt(&thread).unwrap(),
-            "User:\nOne\n\nAssistant:\nTwo\n\nTitle:"
+            title_prompt(&thread).unwrap().as_deref(),
+            Some("User:\nOne\n\nAssistant:\nTwo\n\nTitle:")
         );
         // Each is cut by characters, not in the middle of one.
         let long = title_prompt(&[
             said("user", &"é".repeat(5_000)),
             said("assistant", &"ü".repeat(5_000)),
         ])
+        .unwrap()
         .unwrap();
         assert_eq!(long.matches('é').count(), TITLE_EXCERPT);
         assert_eq!(long.matches('ü').count(), TITLE_EXCERPT);

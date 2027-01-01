@@ -30,9 +30,9 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | n8n | 92 | 26 | 54 | 9 | 3 | 0 |
-| Cloudroom | 59 | 5 | 34 | 16 | 4 | 0 |
+| Cloudroom | 59 | 6 | 33 | 16 | 4 | 0 |
 | Hermes Agent | 90 | 22 | 41 | 24 | 2 | 1 |
-| Total | 241 | 53 | 129 | 49 | 9 | 1 |
+| Total | 241 | 54 | 128 | 49 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -209,7 +209,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Execution machines (enroll hosts, SSH machines, other Macs) | Partial | `src/compute.rs`, `src/compute_api.rs` | Phase 54: a machine is registered with a pinned host key and agents run commands, jobs and file transfers on it inside a session a person opens. Phase 140 bounds local transfer reads/writes and refuses multiply linked/special-mode local files (`src/agent_runtime.rs`). It is not a worker: whole sessions or harnesses do not move there, and extra workers must still share one SQLite file |
 | Thread splits (up to 8 panes) | Partial | `web/studio-views.js` | Canvas, Split and Chat views |
 | Message editing (replace a message and later turns) | Partial | `src/studio_chat.rs`, `web/cloudroom-chat.js`, `tests/studio_phase189_edit_message_smoke.py` | Phase 189: an earlier message goes back to the box, and it and all after it out of the thread. Not on harness threads: fork is the nearest there |
-| Automatic thread naming and purpose line | Partial | `src/studio_chat.rs`, `src/studio_chat_api.rs` | Title is the first 48 characters of the first message; Phase 183: on request (**Suggest name**, `POST /api/chat/sessions/{id}/title/suggest`) the thread's model, if it is a local one, names it from the first exchange. Not on its own, not with a cloud provider, not for harness threads, no purpose line |
+| Automatic thread naming and purpose line | Has | `src/studio_chat.rs`, `src/studio_chat_api.rs`, `web/cloudroom-chat.js`, `tests/studio_phase183_thread_title_smoke.py` | Phase 252 stores a first-message title and editable purpose, with a deterministic fallback and explicit clearing. Phase 183 provides an optional refinement from an authorized local model. The title revision prevents a delayed suggestion from overriding a manual rename. |
 | Custom keyboard shortcuts; themes and theme preview | Missing | — | Fixed shortcuts, one dark theme. Themes are cosmetic: the owner may reclassify |
 | Custom ACP agents and custom models | Partial | `src/model_providers.rs` | Any OpenAI-compatible model can be registered; ACP as above |
 | Agent instruction files (AGENTS.md); custom-instructions | Partial | `src/studio_chat.rs`, `src/agent_profiles.rs` | Persona per thread, prompt per agent profile; no instruction files |
@@ -310,7 +310,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Built-in memory with tool and prompt injection | Has | `src/agent_memory.rs` | 256 entries per agent; no separate user profile file |
 | Write approval and scanning of entries | Partial | `src/agent_tools.rs`, `src/agent_memory.rs` | Tools follow the node's permission mode, no staged review; secret material is refused, no injection or Unicode scan |
 | Background review; user modelling; external providers | Missing | — | |
-| Session search | Partial | `src/studio_chat.rs`, `src/agent_runtime.rs`, `src/chat_run_origin.rs`, `tests/studio_phase247_session_search_smoke.py` | Thread search in Studio. Phase 143 adds explicit native `session_search` for literal title matches in up to 500 recent workflow-linked threads of the current run and workspace. Phase 247 adds bounded literal search of earlier messages in the workflow conversation that originated the run. Current workspace, workflow link, retention and certified origins govern the result. Cross-workflow search remains open. |
+| Session search | Partial | `src/studio_chat.rs`, `src/agent_runtime.rs`, `src/chat_run_origin.rs`, `tests/studio_phase247_session_search_smoke.py` | Thread titles and earlier messages in the workflow conversation that originated the run remain searchable within their existing scope. Phase 254 adds bounded search of explicitly shared workflow threads by an authorized reader revision using a loopback model. Broader discovery, navigation and historical reading modes still need qualification. |
 | Learning journey | Partial | `src/agent_memory.rs` | List and delete memories, skill version list including explicit activation changes (Phase 106); no broader timeline |
 | Isolation per agent | Has | `src/profile_scope.rs`, `src/agent_memory.rs` | |
 
@@ -382,7 +382,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Personality | Has | `src/studio_chat.rs`, `web/chat-persona.js`, `tests/studio_phase188_default_persona_smoke.py` | Persona per thread; Phase 185: begun from a prompt of the workspace's library, or kept there as a preset; Phase 188: one that new threads of the workspace begin with. Chat threads only |
 | Context files and `@` references; skins, themes, pets | Missing | — | Appearance items are cosmetic: the owner may reclassify |
 | Session storage, resume, pinning; usage analytics | Has | `src/studio_chat.rs`, `src/studio_analytics.rs` | |
-| Session export | Partial | `src/studio_chat_api.rs` | Markdown and JSON |
+| Session export | Partial | `src/studio_chat_api.rs`, `src/studio_chat.rs`, `tests/studio_phase226_chat_export_privacy_smoke.py` | Markdown, JSON and single-session JSONL. Phase 253 reconciles the 226-R workspace export boundary and checks each selected representation for credential-shaped content and known sensitive workspace values. Bulk archives, import, HTML, QMD and trace formats remain open. |
 | Trajectory export and compression | Missing | — | |
 | Batch runs over a dataset | Partial | `src/eval_suites.rs` | Eval suites across providers; no resumable batch runner |
 

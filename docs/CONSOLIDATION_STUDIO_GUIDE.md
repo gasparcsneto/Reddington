@@ -6,6 +6,18 @@ This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26
 
 As an owner, open **System Health** and choose **Generate security report**. The dashboard shows findings for the current workspace. Open **Audit coverage** to see which configuration was examined. Use **Saved report** to compare the finding list before and after a configuration change.
 
+## Phase 254 — Allow a workflow to search a conversation
+
+Enable **shared_session_message_search** on an Agent node and save the reader workflow revision. In the thread to be shared, an owner opens **More actions**, chooses **Share thread for search**, and selects the saved reader revision. **Revoke** removes access for future searches. Choose a revision you trust to use the excerpts in its outputs.
+
+## Phase 253 — Export a conversation as JSONL
+
+In Chat or Split, open **More actions** and choose **Export thread JSONL**. The download contains one JSON record for the selected thread. JSON and Markdown remain available from the thread controls. The server refuses an export if the selected format would include a recognized credential or a sensitive literal recorded in that workspace.
+
+## Phase 252 — Set a chat thread's purpose
+
+In Chat or Split, the thread can show an excerpt of its first message below the title. Open **More actions** and choose **Edit thread purpose** to change it. Clear the value to hide it. **Suggest name** still asks the thread's local model only when selected and updates the title separately.
+
 ## Phase 251 — Describe and collapse canvas groups
 
 In Canvas or Split, add a group frame or open an existing one. Edit **Group description** in its header. Use **Collapse group** or the keyboard to hide its members while keeping connections to the surrounding workflow visible. Expand the frame to edit individual nodes and connections. Save a revision to reopen the workflow in the same view. Undo restores the previous view or frame position.

@@ -8,6 +8,18 @@ owner's approval (see `AGENTS.md`).
 
 Owners can generate a passive configuration report from System Health and compare the saved results. The report covers configured ingress, credential references, HTTP actions, native table changes and ingestion from the File Vault.
 
+## Phase 254 — Share a thread with an approved search workflow
+
+A Studio owner can let a saved workflow revision search a specific thread in its workspace. The Agent needs the shared-session search tool in that revision and a loopback model route. The owner can revoke access from the same dialog.
+
+## Phase 253 — Protect conversation exports
+
+Conversation exports check recognizable credentials and known sensitive literals from the thread's workspace. The Chat menu can download one session as JSONL, preserving its text, metadata and references. Markdown exports include the saved thread purpose.
+
+## Phase 252 — Give chat threads a saved purpose
+
+The first message supplies a short title and purpose when the thread has no manual value. Edit or clear the purpose from the Studio menu. The existing local title suggestion remains optional and preserves a rename made while it was waiting.
+
 ## Phase 251 — Describe and collapse canvas groups
 
 Canvas groups can save a description and collapse into a header. Connections to the surrounding workflow remain visible. Expanding or undoing restores the original view and leaves execution unchanged.

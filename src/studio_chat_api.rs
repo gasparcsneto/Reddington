@@ -8,9 +8,11 @@ use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use futures_util::stream::Stream;
+use reddington::access_roles::StudioRole;
+use reddington::chat_run_origin::ChatSearchGrantDraft;
 use reddington::model::{Error, StartRun};
 use reddington::model_providers::{
     Locality, ModelProvider, ProviderKind, contains_secret_material,
@@ -77,6 +79,16 @@ pub fn routes() -> Router<Store> {
             post(suggest_title).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/api/chat/sessions/{id}/export", get(export_session))
+        .route(
+            "/api/chat/sessions/{id}/search-grants",
+            get(list_search_grants)
+                .post(create_search_grant)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/chat/sessions/{id}/search-grants/{grant_id}",
+            delete(revoke_search_grant),
+        )
 }
 
 fn operator(access: &Access, identity: &identity::Config) -> Result<(), Error> {
@@ -104,6 +116,85 @@ fn query_value(query: Option<&str>, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn search_grant_workspace(query: Option<&str>) -> Result<String, Error> {
+    let workspace = query_value(query, "workspace_id")
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            Error::Invalid("chat search grants require an explicit workspace_id".into())
+        })?;
+    resolve_workspace_id(Some(&workspace))
+}
+
+async fn as_search_grant_owner<T: Send + 'static>(
+    store: Store,
+    identity: identity::Config,
+    access: Access,
+    operation: impl FnOnce(&mut reddington::sqlite::SqliteStore, &str) -> Result<T, Error>
+    + Send
+    + 'static,
+) -> ApiResult<T> {
+    operator(&access, &identity)?;
+    if access.studio_role() != Some(StudioRole::Owner) {
+        return Err(Error::Forbidden.into());
+    }
+    db(store, move |store| match identity {
+        Some(identity) => {
+            identity.with_live_operator(&access, |_| operation(store, access.actor()))
+        }
+        None => operation(store, access.actor()),
+    })
+    .await
+}
+
+async fn list_search_grants(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let workspace = search_grant_workspace(query.as_deref())?;
+    let grants = as_search_grant_owner(store, identity, access, move |store, _| {
+        store.chat_search_grants(&workspace, &id)
+    })
+    .await?;
+    Ok(Json(json!({"grants": grants})))
+}
+
+async fn create_search_grant(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+    Json(draft): Json<ChatSearchGrantDraft>,
+) -> ApiResult<(
+    StatusCode,
+    Json<reddington::chat_run_origin::ChatSearchGrant>,
+)> {
+    let workspace = search_grant_workspace(query.as_deref())?;
+    let grant = as_search_grant_owner(store, identity, access, move |store, actor| {
+        store.grant_chat_search(&workspace, &id, actor, &draft)
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(grant)))
+}
+
+async fn revoke_search_grant(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((id, grant)): Path<(String, i64)>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<StatusCode> {
+    let workspace = search_grant_workspace(query.as_deref())?;
+    as_search_grant_owner(store, identity, access, move |store, _| {
+        store.revoke_chat_search(&workspace, &id, grant)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn percent_decode(value: &str) -> String {
@@ -272,7 +363,7 @@ async fn suggest_title(
                 .into_iter()
                 .filter(|message| message.role == "user" || message.content != NO_COMPLETION)
                 .collect();
-            let prompt = title_prompt(&said).ok_or_else(|| {
+            let prompt = title_prompt(&said)?.ok_or_else(|| {
                 Error::Conflict("the thread has no message to take a title from".into())
             })?;
             if contains_secret_material(&prompt) {
@@ -291,7 +382,7 @@ async fn suggest_title(
                 images: Vec::new(),
                 system_prompt: Some(TITLE_INSTRUCTIONS.into()),
             };
-            Ok((session.title, request))
+            Ok((session, request))
         }
     })
     .await?;
@@ -328,7 +419,7 @@ async fn suggest_title(
         return Err(Error::Forbidden.into());
     }
     let session = db(store, move |store| {
-        store.accept_suggested_title(&id, &asked_with, &title)
+        store.accept_suggested_title(&asked_with, &title)
     })
     .await?;
     Ok(Json(session).into_response())
@@ -513,9 +604,7 @@ async fn admit_user_message(
             admission.reservation.set_protocol_seconds(granted);
             user
         } else {
-            let user = store.insert_chat_message(&id, insert)?;
-            store.maybe_autotitle_chat_session(&id, &content)?;
-            user
+            store.insert_chat_message(&id, insert)?
         };
         Ok(AdmittedMessage {
             session,
@@ -1305,17 +1394,22 @@ async fn export_session(
 ) -> ApiResult<Response> {
     operator(&access, &identity)?;
     let format = query_value(query.as_deref(), "format").unwrap_or_else(|| "markdown".into());
+    let workspace_id = query_value(query.as_deref(), "workspace_id");
     let (content_type, body) = db(store, {
         let id = id.clone();
         let format = format.clone();
-        move |store| store.export_chat_session(&id, &format)
+        move |store| store.export_chat_session_scoped(&id, &format, workspace_id.as_deref())
     })
     .await?;
-    let filename = if format == "json" {
-        format!("{id}.json")
-    } else {
-        format!("{id}.md")
+    if !access.active() {
+        return Err(Error::Forbidden.into());
+    }
+    let extension = match format.as_str() {
+        "json" => "json",
+        "jsonl" => "jsonl",
+        _ => "md",
     };
+    let filename = format!("{id}.{extension}");
     let mut response = body.into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,

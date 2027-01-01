@@ -135,6 +135,65 @@ pub fn looks_like_secret_value(value: &str) -> bool {
         && trimmed.bytes().any(|byte| byte.is_ascii_alphabetic())
 }
 
+pub(crate) fn known_sensitive_values(rows: &[WorkspaceVariable]) -> BTreeSet<&str> {
+    rows.iter()
+        .filter(|row| looks_like_secret_key(&row.key) || looks_like_secret_value(&row.value))
+        .flat_map(|row| [row.value.as_str(), row.value.trim()])
+        .filter(|value| !value.is_empty())
+        .collect()
+}
+
+fn contains_known_value(text: &str, known: &BTreeSet<&str>) -> bool {
+    known.iter().any(|value| text.contains(*value))
+}
+
+pub(crate) fn contains_export_secret(text: &str, known: &BTreeSet<&str>) -> bool {
+    contains_secret_material(text) || contains_known_value(text, known)
+}
+
+fn export_secret_error() -> Error {
+    Error::Invalid("chat export contains sensitive material".into())
+}
+
+/// Check the actual text projection and any displayed fields before escaping.
+pub(crate) fn assert_known_variable_export_text(
+    rows: &[WorkspaceVariable],
+    exported: &[&str],
+) -> Result<()> {
+    let known = known_sensitive_values(rows);
+    if exported
+        .iter()
+        .any(|text| contains_export_secret(text, &known))
+    {
+        return Err(export_secret_error());
+    }
+    Ok(())
+}
+
+/// Check structured fields before JSON escaping can hide an exact match.
+pub(crate) fn assert_known_variable_export_hygiene(
+    rows: &[WorkspaceVariable],
+    exported: &Value,
+) -> Result<()> {
+    fn contains_sensitive(value: &Value, known: &BTreeSet<&str>) -> bool {
+        match value {
+            Value::String(text) => contains_export_secret(text, known),
+            Value::Array(items) => items.iter().any(|item| contains_sensitive(item, known)),
+            Value::Object(fields) => fields.iter().any(|(key, value)| {
+                contains_export_secret(key, known) || contains_sensitive(value, known)
+            }),
+            Value::Number(number) => contains_known_value(&number.to_string(), known),
+            Value::Bool(true) => contains_known_value("true", known),
+            Value::Bool(false) => contains_known_value("false", known),
+            Value::Null => contains_known_value("null", known),
+        }
+    }
+    if contains_sensitive(exported, &known_sensitive_values(rows)) {
+        return Err(export_secret_error());
+    }
+    Ok(())
+}
+
 fn reject_secret_binding(key: &str, value: &str) -> Result<()> {
     if looks_like_secret_key(key) || looks_like_secret_value(value) {
         return Err(Error::Invalid(
