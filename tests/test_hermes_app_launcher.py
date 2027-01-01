@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -45,6 +46,98 @@ class LaunchTests(unittest.TestCase):
             routes["/actions/runs/53194603379"]["head_sha"] = "a" * 40
             with self.assertRaisesRegex(launch.Refused, "candidate_ci_unverified"):
                 launch.preflight()
+
+    def test_launcher_protection_rejects_app_bypass_or_wrong_environment(self):
+        rules = [{"type": rule, "ruleset_id": launch.LAUNCHER_RULESET} for rule in launch.REQUIRED_RULES]
+        bypass = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
+        ruleset = {"id": launch.LAUNCHER_RULESET, "target": "branch", "enforcement": "active",
+                   "conditions": {"ref_name": {"include": list(launch.PROTECTED_REFS), "exclude": []}},
+                   "bypass_actors": bypass, "rules": rules}
+        environment = {"id": launch.LAUNCHER_ENVIRONMENT_ID, "name": launch.LAUNCHER_ENVIRONMENT,
+                       "can_admins_bypass": False,
+                       "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
+                       "protection_rules": [{"type": "required_reviewers", "prevent_self_review": False,
+                                             "reviewers": [{"type": "User", "reviewer": {"login": launch.OWNER}}]}]}
+        policies = {"branch_policies": [{"name": launch.LAUNCHER_BRANCH, "type": "branch"}]}
+        with patch.object(launch, "api", side_effect=[ruleset, rules, environment, policies]):
+            launch.launcher_protection()
+        unauthorized = {**ruleset, "bypass_actors": bypass + [{"actor_type": "Integration"}]}
+        with patch.object(launch, "api", return_value=unauthorized):
+            with self.assertRaisesRegex(launch.Refused, "launcher_ruleset_mismatch"):
+                launch.launcher_protection()
+        with patch.object(launch, "api", side_effect=[ruleset, rules, environment, {"branch_policies": []}]):
+            with self.assertRaisesRegex(launch.Refused, "launcher_environment_mismatch"):
+                launch.launcher_protection()
+
+    def test_actions_launch_binds_repo_ref_job_sha_and_owner(self):
+        sha = "a" * 40
+        ref = "refs/heads/" + launch.LAUNCHER_BRANCH
+        context = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_EVENT_NAME": "push",
+                   "GITHUB_REPOSITORY": launch.REPOSITORY, "GITHUB_ACTOR": launch.OWNER,
+                   "GITHUB_TRIGGERING_ACTOR": launch.OWNER, "GITHUB_REF": ref, "GITHUB_SHA": sha,
+                   "GITHUB_WORKFLOW_REF": f"{launch.REPOSITORY}/.github/workflows/hermes-app-launcher.yml@{ref}",
+                   "GITHUB_WORKFLOW_SHA": sha, "GITHUB_JOB": "launch", launch.APPROVED_SHA_ENV: sha}
+        with (patch.dict(os.environ, context, clear=True), patch.object(launch, "launcher_protection"),
+              patch.object(launch, "preflight", return_value={}), patch.object(launch, "verify_launcher_ci") as ci,
+              patch.object(launch, "git", return_value=subprocess.CompletedProcess([], 0, stdout=sha.encode()))):
+            self.assertEqual(launch.actions_preflight(launching=True)["launcher_sha"], sha)
+            ci.assert_called_once_with(sha)
+            for name, value in (("GITHUB_REF", "refs/heads/main"), ("GITHUB_JOB", "unapproved-job"),
+                                ("GITHUB_TRIGGERING_ACTOR", "other-user"), ("GITHUB_WORKFLOW_SHA", "b" * 40)):
+                with patch.dict(os.environ, {name: value}), self.assertRaisesRegex(launch.Refused, "launcher_context"):
+                    launch.actions_preflight(launching=True)
+            with patch.dict(os.environ, {launch.APPROVED_SHA_ENV: "b" * 40}):
+                with self.assertRaisesRegex(launch.Refused, "launcher_sha_not_approved"):
+                    launch.actions_preflight(launching=True)
+
+    def test_launcher_requires_exact_successful_pr_ci(self):
+        sha = "a" * 40
+        repository = {"full_name": launch.REPOSITORY}
+        run = {"head_sha": sha, "head_branch": launch.LAUNCHER_REVIEW_BRANCH, "event": "pull_request",
+               "repository": repository, "head_repository": repository, "status": "completed", "conclusion": "success"}
+        with patch.object(launch, "api", return_value={"workflow_runs": [run]}):
+            launch.verify_launcher_ci(sha)
+            for changes in ({"head_sha": "b" * 40}, {"conclusion": "failure"},
+                            {"head_repository": {"full_name": "outside/repository"}}):
+                with patch.dict(run, changes), self.assertRaisesRegex(launch.Refused, "launcher_exact_ci_unverified"):
+                    launch.verify_launcher_ci(sha)
+
+    def test_workflow_confines_credential_to_protected_environment(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".github/workflows/hermes-app-launcher.yml").read_text()
+        preflight, launch_job = workflow.split("  launch:\n", 1)
+        self.assertNotIn("secrets.", preflight)
+        self.assertIn("environment: rades-hermes-app-launcher", launch_job)
+        self.assertIn("github.ref == 'refs/heads/ops/rades-hermes-launcher'", launch_job)
+        self.assertEqual(workflow.count("secrets." + launch.APP_KEY_ENV), 1)
+        self.assertEqual(workflow.count("persist-credentials: false"), 2)
+
+    def test_environment_key_is_private_and_removed_before_installation(self):
+        fixture = "synthetic private key material"
+        paths = []
+
+        def sign(path):
+            paths.append(path)
+            self.assertNotIn(launch.APP_KEY_ENV, os.environ)
+            self.assertEqual(path.read_text(), fixture)
+            self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+            return "synthetic-app-jwt"
+
+        def install(_jwt, _root, _hooks):
+            self.assertFalse(paths[0].exists())
+
+        with (patch.object(sys, "argv", ["launcher", "--actions-launch"]),
+              patch.dict(os.environ, {launch.APP_KEY_ENV: fixture}), patch.object(launch, "actions_preflight"),
+              patch.object(launch, "prepare_git"), patch.object(launch, "signed_app_jwt", side_effect=sign),
+              patch.object(launch, "check_app"), patch.object(launch, "install_and_push", side_effect=install),
+              patch.object(launch, "operational_run", return_value={}), patch.object(launch.signal, "signal"),
+              patch("builtins.print") as output):
+            old_umask = os.umask(0o077)
+            try:
+                self.assertEqual(launch.main(), 0)
+            finally:
+                os.umask(old_umask)
+            self.assertNotIn(fixture, str(output.call_args_list))
+        self.assertFalse(paths[0].parent.exists())
 
     def test_branch_creation_hook_refuses_existing_or_extra_ref(self):
         with tempfile.TemporaryDirectory() as directory:

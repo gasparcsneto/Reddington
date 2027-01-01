@@ -5,6 +5,7 @@ import base64
 from datetime import datetime, timezone
 import json
 import os
+import re
 from pathlib import Path
 import re
 import signal
@@ -24,6 +25,15 @@ REF = "refs/heads/" + BRANCH
 WORKFLOW = "hermes-qualification.yml"
 OWNER = "gasparcsneto"
 ENVIRONMENT = "rades-hermes-approved"
+LAUNCHER_ENVIRONMENT = "rades-hermes-app-launcher"
+LAUNCHER_ENVIRONMENT_ID = 32907881148
+LAUNCHER_BRANCH = "ops/rades-hermes-launcher"
+LAUNCHER_REVIEW_BRANCH = "docs/rades-hermes-app-launcher"
+LAUNCHER_RULESET = 31059138
+APP_KEY_ENV = "RADES_HERMES_APP_PRIVATE_KEY"
+APPROVED_SHA_ENV = "RADES_HERMES_LAUNCHER_APPROVED_SHA"
+PROTECTED_REFS = ("refs/heads/main", "refs/heads/consolidate/v0.1-editor", "refs/heads/" + LAUNCHER_BRANCH)
+REQUIRED_RULES = {"creation", "update", "deletion", "non_fast_forward"}
 APP_ID = 6500354
 APP_SLUG = "reddington-rades-hermes-qualifier"
 INSTALLATION_ID = 200323986
@@ -100,6 +110,67 @@ def preflight():
             "main_rules": len(api(REPO_API + "/rules/branches/main")),
             "qualification_rules": len(api(REPO_API + "/rules/branches/" + BRANCH.replace("/", "%2F"))),
             "environment_verified": True}
+
+
+def launcher_protection():
+    ruleset = api(REPO_API + f"/rulesets/{LAUNCHER_RULESET}")
+    refs = ruleset["conditions"]["ref_name"]
+    if (ruleset["id"] != LAUNCHER_RULESET or ruleset["target"] != "branch"
+            or ruleset["enforcement"] != "active" or refs["exclude"] != []
+            or set(refs["include"]) != set(PROTECTED_REFS)
+            or ruleset.get("bypass_actors") != [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
+            or not REQUIRED_RULES <= {rule["type"] for rule in ruleset["rules"]}):
+        raise Refused("launcher_ruleset_mismatch")
+    effective = api(REPO_API + "/rules/branches/" + LAUNCHER_BRANCH.replace("/", "%2F"))
+    if not REQUIRED_RULES <= {rule["type"] for rule in effective if rule["ruleset_id"] == LAUNCHER_RULESET}:
+        raise Refused("launcher_effective_rules_mismatch")
+    path = REPO_API + "/environments/" + LAUNCHER_ENVIRONMENT
+    environment = api(path)
+    policies = api(path + "/deployment-branch-policies")["branch_policies"]
+    reviews = [rule for rule in environment["protection_rules"] if rule["type"] == "required_reviewers"]
+    if (environment["id"] != LAUNCHER_ENVIRONMENT_ID or environment["name"] != LAUNCHER_ENVIRONMENT
+            or environment["can_admins_bypass"] is not False
+            or environment["deployment_branch_policy"] != {"protected_branches": False, "custom_branch_policies": True}
+            or len(policies) != 1 or policies[0]["name"] != LAUNCHER_BRANCH or policies[0]["type"] != "branch"
+            or len(reviews) != 1 or reviews[0]["prevent_self_review"] is not False
+            or [(entry["type"], entry["reviewer"]["login"]) for entry in reviews[0]["reviewers"]] != [("User", OWNER)]):
+        raise Refused("launcher_environment_mismatch")
+
+
+def verify_launcher_ci(sha):
+    query = urlencode({"head_sha": sha, "event": "pull_request", "branch": LAUNCHER_REVIEW_BRANCH, "per_page": 25})
+    endpoint = REPO_API + "/actions/workflows/phase-0.yml/runs?" + query
+    runs = api(endpoint)["workflow_runs"]
+    if not any(run["head_sha"] == sha and run["head_branch"] == LAUNCHER_REVIEW_BRANCH
+               and run["event"] == "pull_request" and run["repository"]["full_name"] == REPOSITORY
+               and run["head_repository"]["full_name"] == REPOSITORY and run["status"] == "completed"
+               and run["conclusion"] == "success" for run in runs):
+        raise Refused("launcher_exact_ci_unverified")
+
+
+def actions_preflight(launching):
+    ref = os.environ.get("GITHUB_REF", "")
+    sha = os.environ.get("GITHUB_SHA", "")
+    allowed_refs = {"refs/heads/" + LAUNCHER_BRANCH}
+    if not launching:
+        allowed_refs.add("refs/heads/" + LAUNCHER_REVIEW_BRANCH)
+    context = {"GITHUB_ACTIONS": "true", "RUNNER_ENVIRONMENT": "github-hosted", "GITHUB_EVENT_NAME": "push",
+               "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_ACTOR": OWNER, "GITHUB_TRIGGERING_ACTOR": OWNER,
+               "GITHUB_WORKFLOW_REF": f"{REPOSITORY}/.github/workflows/hermes-app-launcher.yml@{ref}",
+               "GITHUB_WORKFLOW_SHA": sha, "GITHUB_JOB": "launch" if launching else "preflight"}
+    if (any(os.environ.get(key) != value for key, value in context.items()) or ref not in allowed_refs
+            or not re.fullmatch(r"[a-f0-9]{40}", sha)):
+        raise Refused("launcher_context_mismatch")
+    head = git(["rev-parse", "HEAD"], Path.cwd())
+    if head.returncode or head.stdout.strip() != sha.encode("ascii"):
+        raise Refused("launcher_checkout_mismatch")
+    if launching and os.environ.get(APPROVED_SHA_ENV) != sha:
+        raise Refused("launcher_sha_not_approved")
+    launcher_protection()
+    if ref == "refs/heads/" + LAUNCHER_BRANCH:
+        verify_launcher_ci(sha)
+    return {**preflight(), "launcher_sha": sha, "launcher_ruleset": LAUNCHER_RULESET,
+            "launcher_environment": LAUNCHER_ENVIRONMENT, "launcher_ref": ref}
 
 
 def blob(value):
@@ -252,22 +323,34 @@ def main():
     modes = parser.add_mutually_exclusive_group(required=True)
     modes.add_argument("--preflight", action="store_true")
     modes.add_argument("--inspect-run", action="store_true")
-    modes.add_argument("--key-file", type=Path)
+    modes.add_argument("--actions-preflight", action="store_true")
+    modes.add_argument("--actions-launch", action="store_true")
     args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupted)
+    pem = os.environ.pop(APP_KEY_ENV, "")
     try:
         if args.inspect_run:
             print(json.dumps(operational_run(), sort_keys=True))
             return 0
-        result = preflight()
-        if args.preflight:
+        if args.preflight or args.actions_preflight:
+            result = preflight() if args.preflight else actions_preflight(launching=False)
             print(json.dumps(result, sort_keys=True))
             return 0
+        actions_preflight(launching=True)
+        if not pem or len(pem) > 65_536:
+            raise Refused("launcher_environment_key_unavailable")
         with tempfile.TemporaryDirectory(prefix="rades-hermes-git.", dir="/dev/shm") as directory:
             root = Path(directory)
             hooks = prepare_git(root)
-            jwt = signed_app_jwt(args.key_file)
+            key_file = root / "app.pem"
+            try:
+                with key_file.open("x", encoding="ascii") as handle:
+                    handle.write(pem)
+                del pem
+                jwt = signed_app_jwt(key_file)
+            finally:
+                key_file.unlink(missing_ok=True)
             check_app(jwt)
             install_and_push(jwt, root, hooks)
         print(json.dumps({"status": "ref_created_token_revoked", "candidate": CANDIDATE, "ref": REF}, sort_keys=True))
