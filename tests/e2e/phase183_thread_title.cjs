@@ -54,6 +54,20 @@ async function main() {
     await purpose.waitFor({ state: 'hidden' })
     assert.equal(asked, 1)
 
+    await page.locator('#header-overflow-toggle').click()
+    const downloading = page.waitForEvent('download')
+    await page.getByRole('button', { name: 'Export thread JSONL' }).click()
+    const download = await downloading
+    assert.equal(download.suggestedFilename(), `thread-${config.thread}.jsonl`)
+    const chunks = []
+    for await (const chunk of await download.createReadStream()) chunks.push(chunk)
+    const lines = Buffer.concat(chunks).toString('utf8').trimEnd().split('\n')
+    assert.equal(lines.length, 1)
+    const record = JSON.parse(lines[0])
+    assert.equal(record.id, config.thread)
+    assert.equal(record.title, config.title)
+    assert.equal(record.messages[0].content, 'How do I prune an apple tree?')
+
     // A thread nothing was said in keeps its name, and the page says why.
     const empty = page.locator(`.cloudroom-thread[data-session="${config.empty}"]`)
     await empty.getByRole('button', { name: 'Suggest name' }).click()

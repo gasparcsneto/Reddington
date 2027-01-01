@@ -507,12 +507,18 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
 
   // Fetched with the session (a new tab would not carry it) and handed over as a file.
   async function exportThread(format) {
-    if (!state.activeId) return
-    const text = await request(`/api/chat/sessions/${state.activeId}/export?format=${format}`, undefined, 'GET', undefined, body => body)
-    const url = URL.createObjectURL(new Blob([text], { type: format === 'json' ? 'application/json' : 'text/markdown;charset=utf-8' }))
+    const thread = state.activeId
+    if (!thread) return
+    const [extension, type] = {
+      markdown: ['md', 'text/markdown;charset=utf-8'],
+      json: ['json', 'application/json'],
+      jsonl: ['jsonl', 'application/x-ndjson'],
+    }[format]
+    const text = await request(scoped(`/api/chat/sessions/${thread}/export?format=${format}`), undefined, 'GET', undefined, body => body)
+    const url = URL.createObjectURL(new Blob([text], { type }))
     const link = document.createElement('a')
     link.href = url
-    link.download = `thread-${state.activeId}.${format === 'json' ? 'json' : 'md'}`
+    link.download = `thread-${thread}.${extension}`
     link.click()
     URL.revokeObjectURL(url)
   }
@@ -1224,6 +1230,8 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     }
     const editPurpose = byId('cloudroom-edit-purpose')
     if (editPurpose) editPurpose.disabled = !session
+    const exportJsonl = byId('cloudroom-export-jsonl')
+    if (exportJsonl) exportJsonl.disabled = !session
   }
 
   function bind() {
@@ -1254,6 +1262,11 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     })
     byId('cloudroom-export-md')?.addEventListener('click', () => exportThread('markdown').catch(error => message(error.message, true)))
     byId('cloudroom-export-json')?.addEventListener('click', () => exportThread('json').catch(error => message(error.message, true)))
+    byId('cloudroom-export-jsonl')?.addEventListener('click', () => {
+      const menu = byId('header-overflow-menu')
+      if (menu) menu.dataset.open = 'false'
+      exportThread('jsonl').catch(error => message(error.message, true))
+    })
     byId('cloudroom-mode')?.addEventListener('change', () => {
       const mode = byId('cloudroom-mode').value
       const update = { mode }

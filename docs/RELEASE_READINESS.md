@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Conversation export boundary
+
+Phase 253 reconciles the preserved 226-R export boundary at `3006f0381c4314ce42939c9476fc248f5867e358`. The exporter reads the thread, messages and known sensitive workspace variables in one SQLite snapshot. The three formats check their own output. JSONL emits a single session record with the same fields as JSON. Markdown includes the title, purpose, messages and trace labels. The browser requests the active workspace explicitly. Bulk archives, session import and the reference product's HTML, QMD and trace formats still need qualification. [Audited Hermes export formats](https://github.com/NousResearch/hermes-agent/blob/ce8adb94fa40ae36516894217f7359e12476a193/apps/docs/content/en/user-guide/sessions.mdx#exporting-sessions)
+
 ## Chat thread purpose
 
 New threads derive a title and a purpose line from the first accepted message. The purpose is literal single-line text up to 280 UTF-8 bytes. Automatic derivation makes no model request and skips credential-shaped input. A manually edited or cleared purpose takes precedence. Undo removes a generated purpose when it removes the source message. Existing messages are not rewritten. The existing explicit local model suggestion checks that the title revision still matches before committing its reply.

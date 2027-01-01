@@ -255,6 +255,7 @@ jobs:
           python3 tests/studio_phase181_cron_seconds_smoke.py
           python3 tests/studio_phase182_respond_file_smoke.py
           python3 tests/studio_phase183_thread_title_smoke.py
+          python3 tests/studio_phase226_chat_export_privacy_smoke.py
           python3 tests/studio_phase184_month_runs_smoke.py
           python3 tests/studio_phase52_run_ceilings_smoke.py
           python3 tests/studio_phase53_session_sandbox_smoke.py
