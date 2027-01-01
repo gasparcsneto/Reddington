@@ -2,6 +2,10 @@ name: Build one unapproved Hermes replica
 
 on:
   workflow_call:
+    inputs:
+      require_review_ready:
+        type: boolean
+        default: false
     outputs:
       evidence:
         description: Sanitized result, without the bundle, manifest or private findings
@@ -26,10 +30,15 @@ jobs:
       - id: build
         name: Rebuild from public digests in a private job directory
         shell: bash
+        env:
+          REQUIRE_REVIEW_READY: ${{ inputs.require_review_ready }}
         run: |
           set -eu
           umask 077
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [[ "$REQUIRE_REVIEW_READY" == true ]]; then
+            python3 -B -m rades.hermes_approval --check-only
+          fi
           directory=$(mktemp -d "$RUNNER_TEMP/hermes-source.XXXXXX")
           trap 'rm -rf -- "$directory"' EXIT
           env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 \

@@ -9,6 +9,7 @@ import sys
 import tarfile
 import tempfile
 import unittest
+from unittest.mock import patch
 import zipfile
 
 from rades import hermes_approval, hermes_rebuild, hermes_sbom
@@ -160,6 +161,20 @@ class IndependentApprovalTests(unittest.TestCase):
         unsafe["protection_rules"][0]["prevent_self_review"] = False
         with self.assertRaisesRegex(hermes_approval.NotApproved, "review_protection"):
             self.verify(environment=unsafe)
+
+    def test_preflight_refuses_either_open_attribution_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            lock = root / "hermes-rebuild-notices.lock.json"
+            complete = {"missing_notices": [], "qualification_blockers": []}
+            with patch.object(hermes_approval, "EVIDENCE", root):
+                lock.write_text(json.dumps(complete))
+                hermes_approval.require_eligibility()
+                for key, reason in (("missing_notices", "required_notices_pending"),
+                                    ("qualification_blockers", "attribution_review_pending")):
+                    lock.write_text(json.dumps({**complete, key: ["fixture"]}))
+                    with self.assertRaisesRegex(hermes_approval.NotApproved, reason):
+                        hermes_approval.require_eligibility()
 
     def test_current_lock_refuses_before_any_network_request(self):
         with tempfile.TemporaryDirectory() as directory:

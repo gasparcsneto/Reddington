@@ -1,0 +1,105 @@
+name: RADES Hermes operational qualification (protected)
+
+on:
+  push:
+    branches: [test/rades-hermes-qualification]
+
+permissions: {}
+
+concurrency:
+  group: rades-hermes-operational-qualification
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    if: github.repository == 'gasparcsneto/Reddington' && github.actor != 'gasparcsneto'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/hermes-rebuild-replica.yml
+    with:
+      require_review_ready: true
+
+  qualify:
+    needs: measure
+    runs-on: ubuntu-24.04
+    environment: rades-hermes-approved
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Deliver locally from pinned public inputs
+        env:
+          MEASURED_EVIDENCE: ${{ needs.measure.outputs.evidence }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -B -m rades.hermes_approval --check-only
+          directory=$(mktemp -d "$RUNNER_TEMP/rades-hermes-qualification.XXXXXX")
+          printf 'HERMES_PRIVATE=%s\n' "$directory" >> "$GITHUB_ENV"
+          env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 \
+            python3 -B -m rades.hermes_rebuild --download \
+              --cache "$directory/cache" --output "$directory/output"
+          python3 - "$directory/output/evidence.json" <<'PY'
+          import json
+          import os
+          from pathlib import Path
+          import sys
+
+          actual = json.loads(Path(sys.argv[1]).read_bytes())
+          if actual != json.loads(os.environ["MEASURED_EVIDENCE"]):
+              raise SystemExit("qualification_candidate_changed")
+          PY
+      - name: Verify the required independent approval for the measured candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if ! python3 -B -m rades.hermes_approval \
+            --evidence "$HERMES_PRIVATE/output/evidence.json" \
+            --manifest "$HERMES_PRIVATE/output/manifest.json" \
+            --archive "$HERMES_PRIVATE/output/bundle.tar.zst" > "$HERMES_PRIVATE/review.json"; then
+            cat "$HERMES_PRIVATE/review.json"
+            exit 1
+          fi
+          cat "$HERMES_PRIVATE/review.json"
+      - name: Qualify a real isolated turn with cancellation and recovery
+        run: |
+          set -euo pipefail
+          umask 077
+          digest=$(python3 - "$HERMES_PRIVATE/review.json" <<'PY'
+          import json
+          from pathlib import Path
+          import re
+          import sys
+
+          result = json.loads(Path(sys.argv[1]).read_bytes())
+          digest = result.get("manifest_sha256", "")
+          if result.get("status") != "independently_approved" or not re.fullmatch(r"[a-f0-9]{64}", digest):
+              raise SystemExit("qualification_candidate_not_approved")
+          print(digest)
+          PY
+          )
+          bash scripts/rades/qualify-hosted-hermes.sh \
+            "$HERMES_PRIVATE/output/bundle" "$HERMES_PRIVATE/output/manifest.json" "$digest"
+      - name: Remove candidate and any remaining qualification unit
+        if: ${{ always() && env.HERMES_PRIVATE != '' }}
+        run: |
+          set -euo pipefail
+          case "$HERMES_PRIVATE" in
+            "$RUNNER_TEMP"/rades-hermes-qualification.*) ;;
+            *) exit 1 ;;
+          esac
+          test "$(dirname -- "$HERMES_PRIVATE")" = "$RUNNER_TEMP"
+          cleanup_status=0
+          if systemctl is-active --quiet rades-hermes-qualification.service; then
+            sudo -n systemctl stop rades-hermes-qualification.service || cleanup_status=$?
+          fi
+          rm -rf -- "$HERMES_PRIVATE" || cleanup_status=$?
+          exit "$cleanup_status"

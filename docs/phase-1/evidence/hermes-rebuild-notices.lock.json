@@ -34,6 +34,7 @@
       "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
     }
   ],
+  "qualification_blockers": ["native_distribution_attribution_pending"],
   "version": 1,
   "wheel_notices": [
     {

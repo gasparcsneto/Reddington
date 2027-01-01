@@ -1,4 +1,4 @@
-"""Require independent GitHub Environment review before a future Hermes run."""
+"""Require independent GitHub Environment review before a hosted Hermes run."""
 
 import argparse
 import json
@@ -83,16 +83,31 @@ def verify_review(run, environment, reviews, head, run_id, attempt, manifest, ar
         raise NotApproved("independent_review_missing")
 
 
+def require_eligibility():
+    lock = json.loads((EVIDENCE / "hermes-rebuild-notices.lock.json").read_bytes())
+    if lock["missing_notices"]:
+        raise NotApproved("required_notices_pending")
+    if lock["qualification_blockers"]:
+        raise NotApproved("attribution_review_pending")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--evidence", type=Path, required=True)
-    parser.add_argument("--manifest", type=Path, required=True)
-    parser.add_argument("--archive", type=Path, required=True)
+    parser.add_argument("--check-only", action="store_true")
+    parser.add_argument("--evidence", type=Path)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--archive", type=Path)
     args = parser.parse_args()
+    files = (args.evidence, args.manifest, args.archive)
+    if (args.check_only and any(files)) or (not args.check_only and not all(files)):
+        parser.error("use --check-only or provide all three candidate paths")
     try:
+        require_eligibility()
+        if args.check_only:
+            print(json.dumps({"status": "eligible_for_independent_review"}))
+            return 0
         evidence = json.loads(args.evidence.read_bytes())
-        lock = json.loads((EVIDENCE / "hermes-rebuild-notices.lock.json").read_bytes())
-        if lock["missing_notices"] or evidence.get("missing_notices") != []:
+        if evidence.get("missing_notices") != []:
             raise NotApproved("required_notices_pending")
         if (evidence["status"] != "candidate_rebuilt_unapproved"
                 or any(path.is_symlink() or not path.is_file() for path in (args.manifest, args.archive))):
