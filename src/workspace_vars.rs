@@ -387,8 +387,10 @@ fn head_value(head: &str, vars: &BTreeMap<String, String>, input: &Payload) -> V
 /// or `None` when it cannot be worked out and stays in the text as written.
 fn with_functions(raw: &str, vars: &BTreeMap<String, String>, input: &Payload) -> Option<String> {
     let (head, calls) = expression_filters::split(raw)?.ok()?;
+    let starts_with_query = calls.first().is_some_and(|call| call.name == "jmespath");
     if contains_secret_material(raw)
         || !names_a_value(head)
+        || (starts_with_query && head.split('.').any(looks_like_secret_key))
         || head
             .strip_prefix("vars.")
             .is_some_and(looks_like_secret_key)

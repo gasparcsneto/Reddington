@@ -24,7 +24,7 @@ ORDER = {
 def catalog(base):
     listed = call(base, "/api/expressions/functions")
     names = [item["name"] for item in listed["functions"]]
-    assert len(names) == 38 and len(set(names)) == 38, names
+    assert len(names) == 39 and len(set(names)) == 39, names
     assert {item["group"] for item in listed["functions"]} == {"Text", "List", "Number", "Date", "Logic"}
     for expected in ["upper", "default", "length", "join", "pluck", "sum", "round", "date", "date_add", "url_encode",
                      "bool_and", "bool_or", "bool_not"]:
@@ -62,12 +62,14 @@ def previews(base, listed):
                "Date": "input.created", "Logic": "input.active"}
     special = {"join": "input.customer.tags", "sum": "input.prices", "min": "input.prices", "max": "input.prices",
                "keys": "input.customer", "number": "input.text_number", "length": "input.items", "first": "input.items",
-               "last": "input.items", "reverse": "input.items", "pluck": "input.items", "json": "input.customer"}
+               "last": "input.items", "reverse": "input.items", "pluck": "input.items", "json": "input.customer",
+               "jmespath": "input.names"}
     for item in listed["functions"]:
         head = special.get(item["name"], samples[item["group"]])
         token = f"{head} | {item['usage']}"
         done = preview(base, "{{" + token + "}}",
-                       input={**ORDER, "prices": [3, 1.5], "text_number": "12.5", "active": True})
+                       input={**ORDER, "prices": [3, 1.5], "text_number": "12.5", "active": True,
+                              "names": [{"name": "Ana"}]})
         assert done["resolved_tokens"] == [token] and not done["unresolved_tokens"], (token, done)
 
     # What cannot be worked out stays in the text and is named.

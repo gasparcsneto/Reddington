@@ -9,3 +9,6 @@ Apache License, Version 2.0.
 
 Additional local identity dependencies and their notices are recorded in
 audit/licensing/identity-dependencies.csv and audit/licensing/identity-third-party.txt.
+
+The JMESPath expression helper and its build dependencies are recorded in
+audit/licensing/jmespath-dependencies.md and audit/licensing/jmespath-third-party.txt.

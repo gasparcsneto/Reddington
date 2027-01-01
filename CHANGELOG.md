@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 256 — Query JSON in mapped expressions
+
+The shared expression picker offers a bounded JMESPath helper for JSON fields, indices, projections and filters. The preview and the workflows launched from Canvas or Chat use the same evaluator.
+
 ## Phase 255 — Save workspace security reports
 
 Owners can generate a passive configuration report from System Health and compare the saved results. The report covers configured ingress, credential references, HTTP actions, native table changes and ingestion from the File Vault.

@@ -27,6 +27,9 @@ async function main() {
     const functions = page.locator('#expression-picker [data-expression-function]')
     assert.ok(await functions.count() > 0)
     assert.notEqual(await functions.first().getAttribute('draggable'), 'true')
+    const jmespath = page.locator('#expression-picker [data-expression-function="jmespath"]')
+    await jmespath.waitFor()
+    assert.match(await jmespath.textContent(), /jmespath:.*name/)
     await mapped.dragTo(field)
     const expected = 'Hello ' + token
     await page.waitForFunction(text => document.getElementById('transform-template').value === text, expected)
