@@ -82,11 +82,13 @@ def obtain(record, path, download):
             result = subprocess.run([
                 "curl", "--disable", "--fail", "--silent", "--location", "--proto", "=https",
                 "--proto-redir", "=https", "--max-redirs", "6", "--connect-timeout", "15",
+                "--retry", "2", "--retry-connrefused", "--retry-max-time", "45",
                 "--max-time", "240", "--max-filesize", str(limit),
-                "--output", str(part), record["url"],
-            ], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=245)
+                "--output", str(part), "--write-out", "%{http_code}", record["url"],
+            ], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=290)
             if result.returncode != 0:
-                raise RebuildError("source_download_" + record["id"])
+                code = result.stdout[-3:] if re.fullmatch(rb"[0-9]+", result.stdout) else b"000"
+                raise RebuildError(f"source_download_{record['id']}_curl{result.returncode}_http{code.decode()}")
             part.rename(path)
         finally:
             part.unlink(missing_ok=True)
