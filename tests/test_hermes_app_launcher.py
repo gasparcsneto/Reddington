@@ -277,8 +277,10 @@ class LaunchTests(unittest.TestCase):
             {"name": "Qualify a real isolated turn with cancellation and recovery", "conclusion": "failure"},
             cleanup,
         ]}]}
-        with patch.object(launch, "api", side_effect=[run, jobs]):
-            launch.verify_previous_qualification()
+        with patch.object(launch, "api", side_effect=[run, jobs]) as github:
+            launch.verify_previous_qualification("synthetic-workflow-read-token")
+            self.assertTrue(all(call.kwargs == {"credential": "synthetic-workflow-read-token"}
+                                for call in github.call_args_list))
         cleanup["conclusion"] = "failure"
         with patch.object(launch, "api", side_effect=[run, jobs]):
             with self.assertRaisesRegex(launch.Refused, "previous_qualification_cleanup_unverified"):

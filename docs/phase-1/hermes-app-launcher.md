@@ -43,8 +43,9 @@ exige que o [run anterior](https://github.com/gasparcsneto/Reddington/actions/ru
 tenha falhado após a aprovação independente e concluído a limpeza. A guarda
 local exige ancestralidade, o predecessor exato e um único fast-forward para o
 sucessor. A revogação do token vem antes da confirmação por leitura do SHA novo.
-O ref e o histórico anterior são preservados. Não há force push, recriação de
-ref ou ampliação das permissões do App.
+O ref e o histórico anterior são preservados. A consulta ao run anterior
+usa o token efêmero do workflow com `actions: read`. As permissões do GitHub
+App permanecem em Contents e Metadata.
 
 O lançamento depende da revisão deste novo SHA protegido e da autorização
 operacional do proprietário. A chave anterior não é reutilizada. O run seguinte

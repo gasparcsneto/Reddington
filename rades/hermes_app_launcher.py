@@ -95,9 +95,12 @@ def require_previous_ref():
         raise Refused("qualification_predecessor_mismatch")
 
 
-def verify_previous_qualification():
+def verify_previous_qualification(read_token=None):
     path = REPO_API + f"/actions/runs/{PREVIOUS_RUN}"
-    run = api(path)
+    try:
+        run = api(path, credential=read_token)
+    except Refused as error:
+        raise Refused(f"previous_qualification_run_{error}") from None
     app_actor = APP_SLUG + "[bot]"
     if (run["id"] != PREVIOUS_RUN or run["head_sha"] != PREVIOUS_CANDIDATE
             or run["head_branch"] != BRANCH or run["path"] != ".github/workflows/" + WORKFLOW
@@ -105,7 +108,10 @@ def verify_previous_qualification():
             or run["actor"]["login"] != app_actor or run["triggering_actor"]["login"] != app_actor
             or run["run_attempt"] != 1 or run["status"] != "completed" or run["conclusion"] != "failure"):
         raise Refused("previous_qualification_not_reconciled")
-    jobs = api(path + "/attempts/1/jobs")["jobs"]
+    try:
+        jobs = api(path + "/attempts/1/jobs", credential=read_token)["jobs"]
+    except Refused as error:
+        raise Refused(f"previous_qualification_jobs_{error}") from None
     qualifications = [job for job in jobs if job["name"] == "qualify"]
     if len(qualifications) != 1 or qualifications[0]["conclusion"] != "failure":
         raise Refused("previous_qualification_not_reconciled")
@@ -116,9 +122,9 @@ def verify_previous_qualification():
         raise Refused("previous_qualification_cleanup_unverified")
 
 
-def preflight():
+def preflight(read_token=None):
     require_previous_ref()
-    verify_previous_qualification()
+    verify_previous_qualification(read_token)
     pr = api(REPO_API + f"/pulls/{CANDIDATE_PR}")
     if (pr.get("state") != "open" or not pr.get("draft") or pr["head"]["sha"] != CANDIDATE
             or pr["head"]["repo"]["full_name"] != REPOSITORY):
@@ -274,8 +280,9 @@ def actions_preflight(launching):
         raise Refused("administrative_attestation_run_binding")
     if ref == "refs/heads/" + LAUNCHER_BRANCH:
         verify_launcher_ci(sha)
-    result = preflight()
-    comment_id = hosted_attestation(binding, created, os.environ.pop(RULESET_READ_TOKEN_ENV, None))
+    read_token = os.environ.pop(RULESET_READ_TOKEN_ENV, None)
+    result = preflight(read_token)
+    comment_id = hosted_attestation(binding, created, read_token)
     return {**result, "launcher_sha": sha, "launcher_ruleset": LAUNCHER_RULESET,
             "launcher_environment": LAUNCHER_ENVIRONMENT, "launcher_ref": ref,
             "administrative_attestation_comment": comment_id}
