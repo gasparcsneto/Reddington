@@ -4,7 +4,8 @@ const { chromium } = require('playwright')
 const config = JSON.parse(process.env.REDDINGTON_TITLE)
 
 async function main() {
-  const browser = await chromium.launch()
+  const browser = await chromium.launch(process.env.REDDINGTON_TEST_CHROMIUM
+    ? { executablePath: process.env.REDDINGTON_TEST_CHROMIUM, args: ['--no-sandbox'] } : {})
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     const errors = []
@@ -27,6 +28,32 @@ async function main() {
       document.querySelector(`.cloudroom-thread[data-session="${id}"] .cloudroom-thread-title`)?.textContent === title,
     [config.thread, config.title])
     assert.equal(asked, 1)
+
+    await row.locator('.cloudroom-thread-title').click()
+    const purpose = page.locator('#cloudroom-thread-purpose')
+    await purpose.waitFor()
+    assert.equal(await purpose.textContent(), 'How do I prune an apple tree?')
+    const setPurpose = async text => {
+      await page.locator('#header-overflow-toggle').click()
+      page.once('dialog', dialog => dialog.accept(text))
+      const patched = page.waitForResponse(response =>
+        new URL(response.url()).pathname === `/api/chat/sessions/${config.thread}`
+          && response.request().method() === 'PATCH')
+      await page.getByRole('button', { name: 'Edit thread purpose' }).click()
+      assert.equal((await patched).status(), 200)
+    }
+    const literal = 'Prune <apple trees> in winter.'
+    await setPurpose(literal)
+    await page.waitForFunction(text => document.querySelector('#cloudroom-thread-purpose')?.textContent === text, literal)
+    assert.equal(await purpose.locator('apple').count(), 0)
+    await page.reload({ waitUntil: 'networkidle' })
+    await page.click('[data-studio-view="chat"]')
+    await row.locator('.cloudroom-thread-title').click()
+    await page.waitForFunction(text => document.querySelector('#cloudroom-thread-purpose')?.textContent === text, literal)
+    await setPurpose('')
+    await purpose.waitFor({ state: 'hidden' })
+    assert.equal(asked, 1)
+
     // A thread nothing was said in keeps its name, and the page says why.
     const empty = page.locator(`.cloudroom-thread[data-session="${config.empty}"]`)
     await empty.getByRole('button', { name: 'Suggest name' }).click()

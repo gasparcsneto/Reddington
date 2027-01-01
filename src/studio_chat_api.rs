@@ -272,7 +272,7 @@ async fn suggest_title(
                 .into_iter()
                 .filter(|message| message.role == "user" || message.content != NO_COMPLETION)
                 .collect();
-            let prompt = title_prompt(&said).ok_or_else(|| {
+            let prompt = title_prompt(&said)?.ok_or_else(|| {
                 Error::Conflict("the thread has no message to take a title from".into())
             })?;
             if contains_secret_material(&prompt) {
@@ -291,7 +291,7 @@ async fn suggest_title(
                 images: Vec::new(),
                 system_prompt: Some(TITLE_INSTRUCTIONS.into()),
             };
-            Ok((session.title, request))
+            Ok((session, request))
         }
     })
     .await?;
@@ -328,7 +328,7 @@ async fn suggest_title(
         return Err(Error::Forbidden.into());
     }
     let session = db(store, move |store| {
-        store.accept_suggested_title(&id, &asked_with, &title)
+        store.accept_suggested_title(&asked_with, &title)
     })
     .await?;
     Ok(Json(session).into_response())
@@ -513,9 +513,7 @@ async fn admit_user_message(
             admission.reservation.set_protocol_seconds(granted);
             user
         } else {
-            let user = store.insert_chat_message(&id, insert)?;
-            store.maybe_autotitle_chat_session(&id, &content)?;
-            user
+            store.insert_chat_message(&id, insert)?
         };
         Ok(AdmittedMessage {
             session,

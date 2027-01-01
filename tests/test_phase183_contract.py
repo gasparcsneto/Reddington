@@ -33,7 +33,7 @@ class Phase183ContractTests(unittest.TestCase):
         # Read under the lock, asked outside it, written under it.
         read_end = body.index(".await?;")
         called = body.index("workflow_model::dispatch_short(&request,TITLE_MAX_TOKENS).await")
-        stored = body.index("store.accept_suggested_title(&id,&asked_with,&title)")
+        stored = body.index("store.accept_suggested_title(&asked_with,&title)")
         self.assertTrue(read_end < called < stored)
         # Whoever lost access while the model answered changes nothing.
         self.assertTrue(called < body.index("if!access.active(){returnErr(Error::Forbidden.into());}") < stored)
@@ -57,9 +57,14 @@ class Phase183ContractTests(unittest.TestCase):
         self.assertEqual(sorted(callers), ["studio_chat_api.rs", "workflow_model.rs"])
 
     def test_a_rename_meanwhile_is_kept(self):
-        chat = squash(read("src/studio_chat.rs"))
-        self.assertIn("ifload_session(self,id)?.title!=asked_with{returnErr(Error::Conflict(", chat)
-        self.assertIn("ChatSessionUpdate{title:Some(title.to_owned()),..Default::default()}", chat)
+        source = read("src/studio_chat.rs")
+        accept = squash(body_of(source, "pub fn accept_suggested_title("))
+        self.assertIn("WHEREid=?3ANDworkspace_id=?4ANDtitle_revision=?5ANDtitle=?6", accept)
+        self.assertIn("title_revision=title_revision+1", accept)
+        self.assertIn("ifchanged!=1{", accept)
+        self.assertNotIn("update_chat_session(", accept)
+        patch = squash(body_of(source, "pub fn update_chat_session("))
+        self.assertIn("title_revision=title_revision+(?2ISNOTNULL)", patch)
 
     def test_the_button(self):
         page = read("web/cloudroom-chat.js")
@@ -79,16 +84,12 @@ class Phase183ContractTests(unittest.TestCase):
         self.assertIn("### A thread asks its local model for a name (Phase 183)", read("CHANGELOG.md"))
         limits = read("docs/RELEASE_READINESS.md")
         self.assertIn("### Limits of a suggested thread name (Phase 183)", limits)
-        self.assertIn("no purpose line", limits)
         guide = read("docs/CONSOLIDATION_STUDIO_GUIDE.md")
         self.assertLess(guide.index("## Phase 183: a thread asks its local model for a name"),
                         guide.index("## Phase 182: a webhook answered with a file of the File Vault"))
         row = next(line for line in read("docs/PARITY_MATRIX.md").splitlines()
                    if line.startswith("| Automatic thread naming and purpose line |"))
-        # Still partial: it is asked for, not automatic, and there is no purpose line.
-        self.assertIn("| Partial |", row)
         self.assertIn("Phase 183", row)
-        self.assertIn("no purpose line", row)
 
 
 if __name__ == "__main__":

@@ -1214,11 +1214,33 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     renderMessages()
     syncSendButton()
     scheduleBackgroundPoll()
+    const session = currentSession()
     const title = byId('cloudroom-thread-title')
-    if (title) title.textContent = currentSession()?.title ?? 'No thread selected'
+    if (title) title.textContent = session?.title ?? 'No thread selected'
+    const purpose = byId('cloudroom-thread-purpose')
+    if (purpose) {
+      purpose.textContent = session?.purpose ?? ''
+      purpose.hidden = !purpose.textContent
+    }
+    const editPurpose = byId('cloudroom-edit-purpose')
+    if (editPurpose) editPurpose.disabled = !session
   }
 
   function bind() {
+    byId('cloudroom-edit-purpose')?.addEventListener('click', async () => {
+      const session = currentSession()
+      if (!session) return
+      const menu = byId('header-overflow-menu')
+      if (menu) menu.dataset.open = 'false'
+      const purpose = window.prompt('Thread purpose (leave blank to clear)', session.purpose ?? '')
+      if (purpose === null) return
+      try {
+        await request(`/api/chat/sessions/${session.id}`, { purpose }, 'PATCH')
+        await refresh()
+      } catch (error) {
+        message(error.message, true)
+      }
+    })
     byId('cloudroom-new-thread')?.addEventListener('click', () => {
       createThread().catch(error => message(error.message, true))
     })
