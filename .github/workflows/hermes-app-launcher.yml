@@ -1,0 +1,62 @@
+name: RADES Hermes App launcher
+
+on:
+  push:
+    branches:
+      - docs/rades-hermes-app-launcher
+      - ops/rades-hermes-launcher
+
+permissions: {}
+
+concurrency:
+  group: rades-hermes-app-launcher-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  preflight:
+    if: github.repository == 'gasparcsneto/Reddington' && github.actor == 'gasparcsneto'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify launcher checkout, ruleset and environments without the App key
+        env:
+          RADES_HERMES_RULESET_READ_TOKEN: ${{ github.token }}
+        run: python3 -B -m rades.hermes_app_launcher --actions-preflight
+
+  launch:
+    needs: preflight
+    if: >-
+      github.repository == 'gasparcsneto/Reddington' &&
+      github.actor == 'gasparcsneto' && github.triggering_actor == 'gasparcsneto' &&
+      github.event_name == 'push' && github.ref == 'refs/heads/ops/rades-hermes-launcher'
+    environment: rades-hermes-app-launcher
+    runs-on: ubuntu-24.04
+    timeout-minutes: 7
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify the owner-pinned launcher SHA before key use
+        env:
+          RADES_HERMES_LAUNCHER_APPROVED_SHA: ${{ vars.RADES_HERMES_LAUNCHER_APPROVED_SHA }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -n "$RADES_HERMES_LAUNCHER_APPROVED_SHA"
+          test "$RADES_HERMES_LAUNCHER_APPROVED_SHA" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Start the exact qualification as the independent App
+        env:
+          RADES_HERMES_LAUNCHER_APPROVED_SHA: ${{ vars.RADES_HERMES_LAUNCHER_APPROVED_SHA }}
+          RADES_HERMES_APP_PRIVATE_KEY: ${{ secrets.RADES_HERMES_APP_PRIVATE_KEY }}
+          RADES_HERMES_RULESET_READ_TOKEN: ${{ github.token }}
+        run: python3 -B -m rades.hermes_app_launcher --actions-launch
