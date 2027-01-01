@@ -23,7 +23,7 @@ class PostgresMultihostContract(unittest.TestCase):
         config = (ROOT / ".github/workflows/rades-postgres-multihost.yml").read_text()
         self.assertIn("RADES_PG_TAILNET_APPROVED_SHA == github.sha", config)
         self.assertIn("github.actor == 'gasparcsneto'", config)
-        self.assertIn("branches: [test/rades-postgres-multihost-tailnet]", config)
+        self.assertIn("branches: [test/rades-postgres-multihost-execution]", config)
         self.assertIn("role: [db, worker]", config)
         self.assertIn("id-token: write", config)
         self.assertIn("environment: rades-pg-${{ matrix.role }}", config)
@@ -50,17 +50,34 @@ class PostgresMultihostContract(unittest.TestCase):
                 lab.trust_peer(None, parcel, "a" * 64)
 
     @patch.object(lab, "command", return_value=SimpleNamespace(returncode=0))
-    def test_listener_filters_and_outage_rule_are_cleaned_up(self, command):
+    def test_listener_filters_are_cleaned_up(self, command):
         with self.assertRaisesRegex(RuntimeError, "driver interrupted"):
-            with lab.restrict_listeners("100.64.0.1", "100.64.0.2"), \
-                    lab.suspend_private_database_route("100.64.0.1"):
+            with lab.restrict_listeners("100.64.0.1", "100.64.0.2"):
                 raise RuntimeError("driver interrupted")
         inserted = [c.args[5:6] + c.args[7:] for c in command.call_args_list if c.args[4] == "-I"]
         removed = [c.args[5:] for c in command.call_args_list if c.args[4] == "-D"]
         self.assertEqual(removed, list(reversed(inserted)))
-        self.assertEqual(len(removed), 7)
-        self.assertEqual(removed[0], ("OUTPUT", "-o", "tailscale0", "-d", "100.64.0.1", "-p", "tcp",
-                                      "--dport", str(lab.PG_PORT), "-j", "DROP"))
+        self.assertEqual(len(removed), 6)
+
+    def test_peer_route_cleanup_is_scoped_and_validated(self):
+        route = SimpleNamespace(stdout=b'[{"dev":"tailscale0"}]', returncode=0)
+        free = SimpleNamespace(stdout=b'[]', returncode=0)
+        absent = SimpleNamespace(stdout=b'', returncode=2)
+        replies = [route, free, free, absent, free, route]
+        with patch.object(lab, "command", side_effect=replies) as command:
+            with self.assertRaisesRegex(RuntimeError, "driver interrupted"):
+                with lab.suspend_private_database_route("100.64.0.1"):
+                    raise RuntimeError("driver interrupted")
+            action = ("priority", "5100", "to", "100.64.0.1/32", "unreachable")
+            self.assertEqual(command.call_args_list[2].args, ("sudo", "ip", "-4", "rule", "add", *action))
+            self.assertEqual(command.call_args_list[4].args, ("sudo", "ip", "-4", "rule", "del", *action))
+        with patch.object(lab, "command") as command, self.assertRaises(RuntimeError):
+            with lab.suspend_private_database_route("192.0.2.12"):
+                self.fail("public route mutation")
+        command.assert_not_called()
+
+    def test_percentiles_use_observations_not_estimates(self):
+        self.assertEqual(lab.quantiles([8, 3, 7, 4, 5]), {"p50": 5, "p95": 8})
 
     def test_paired_case_dispatch_is_fixed_and_route_restored_before_ack(self):
         worker = MagicMock(address="100.64.0.1")
@@ -74,7 +91,7 @@ class PostgresMultihostContract(unittest.TestCase):
             yield
             events.append("restored")
 
-        with patch.object(lab, "suspend_private_database_route", side_effect=route):
+        with patch.object(lab, "suspend_private_database_route", side_effect=route), patch.object(lab, "sleep"):
             self.assertEqual(lab.remote_case(worker, "h4", "cut", {"RUN": 5}), {"route_error_ms": 6000})
         self.assertEqual(events, ["blocked", "restored"])
         worker.held.assert_called_once_with("case-route", RUN=5)

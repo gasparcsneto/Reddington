@@ -7,9 +7,11 @@ from http.client import HTTPConnection
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from ipaddress import IPv4Address, IPv4Network
 import json
+from math import ceil
 import os
 from pathlib import Path
 import re
+from resource import RUSAGE_CHILDREN, getrusage
 from secrets import token_hex
 import shutil
 import signal
@@ -22,6 +24,7 @@ from postgres_tls_smoke import openssl
 
 CONTROL_PORT = 7443
 PG_PORT = 55432
+ROUTE_PRIORITY = 5100
 ROLE = {"db": ("worker", "rdd_worker"), "worker": ("second", "rdd_worker_second")}
 CGNAT = IPv4Network("100.64.0.0/10")
 VOLUME_PATH = "/var/lib/postgresql/data"
@@ -38,7 +41,7 @@ def command(*args, timeout=15, check=True):
 def verify_workflow():
     if (os.environ.get("GITHUB_ACTIONS"), os.environ.get("GITHUB_EVENT_NAME"),
             os.environ.get("GITHUB_REPOSITORY"), os.environ.get("GITHUB_REF")) != (
-            "true", "push", "gasparcsneto/Reddington", "refs/heads/test/rades-postgres-multihost-tailnet"):
+            "true", "push", "gasparcsneto/Reddington", "refs/heads/test/rades-postgres-multihost-execution"):
         raise RuntimeError("authorized hosted workflow required")
     if os.environ.get("RUNNER_ENVIRONMENT") != "github-hosted" or os.environ.get("GITHUB_ACTOR") != "gasparcsneto":
         raise RuntimeError("two GitHub-hosted instances required")
@@ -91,7 +94,8 @@ def peer_addresses(role):
         addresses = json.loads(command("ip", "-j", "address", "show", "dev", "tailscale0").stdout)
         route = json.loads(command("ip", "-j", "route", "get", peer).stdout)
         if (own == peer or not any(a.get("local") == own for a in addresses[0]["addr_info"])
-                or route[0].get("dev") != "tailscale0" or route[0].get("prefsrc") != own):
+                or route[0].get("dev") != "tailscale0"
+                or route[0].get("prefsrc", route[0].get("src")) != own):
             raise RuntimeError("private route or host identity was not verified")
         return own, peer
 
@@ -236,12 +240,21 @@ def restrict_listeners(own, peer):
 
 @contextmanager
 def suspend_private_database_route(address):
-    rule = ("-o", "tailscale0", "-d", address, "-p", "tcp", "--dport", str(PG_PORT), "-j", "DROP")
-    command("sudo", "iptables", "-w", "5", "-I", "OUTPUT", "1", *rule)
+    require(IPv4Address(address) in CGNAT, "only the approved peer route can be suspended")
+    before = json.loads(command("ip", "-j", "-4", "route", "get", address).stdout)
+    require(before[0].get("dev") == "tailscale0", "peer route did not use the expected overlay")
+    rules = json.loads(command("ip", "-j", "-4", "rule", "show").stdout)
+    require(not any(rule.get("priority") == ROUTE_PRIORITY for rule in rules), "route priority in use")
+    rule = ("priority", str(ROUTE_PRIORITY), "to", f"{address}/32", "unreachable")
+    command("sudo", "ip", "-4", "rule", "add", *rule)
     try:
+        unavailable = command("ip", "-4", "route", "get", address, check=False)
+        require(unavailable.returncode != 0, "peer route remained available")
         yield
     finally:
-        command("sudo", "iptables", "-w", "5", "-D", "OUTPUT", *rule)
+        command("sudo", "ip", "-4", "rule", "del", *rule)
+        after = json.loads(command("ip", "-j", "-4", "route", "get", address).stdout)
+        require(after == before, "peer route did not restore the original lookup")
 
 
 class Database:
@@ -316,6 +329,15 @@ class Database:
         require(type(run) is int and run > 0, "invalid fixture run identity")
         return sha256(self.psql(f"SELECT row_to_json(s) FROM reddington_pure.steps s "
                                 f"WHERE run_id={run} ORDER BY node_id")).hexdigest()
+
+    def resource_counters(self):
+        def cgroup_value(name):
+            return docker("exec", "-u", "postgres", self.name, "cat", f"/sys/fs/cgroup/{name}").stdout
+
+        cpu = dict(row.split() for row in cgroup_value("cpu.stat").splitlines())
+        return {"cpu_us": int(cpu[b"usage_usec"]), "memory_peak_bytes": int(cgroup_value("memory.peak")),
+                "connections": int(self.psql("SELECT count(*) FROM pg_stat_activity "
+                                             "WHERE backend_type='client backend'"))}
 
     def close(self):
         for name in (self.name, self.bootstrap):
@@ -392,12 +414,29 @@ def signal_key(state):
     return f'{state.get("case")}-{state.get("round")}-{state.get("action")}'
 
 
-def h1_db(pair, workload):
+def quantiles(samples):
+    ordered = sorted(samples)
+    return {f"p{percent}": ordered[ceil(len(ordered) * percent / 100) - 1] for percent in (50, 95)}
+
+
+def cpu_seconds(stats):
+    return stats.ru_utime + stats.ru_stime
+
+
+def child_resources(before):
+    after = getrusage(RUSAGE_CHILDREN)
+    return {"cpu_us": round((cpu_seconds(after) - cpu_seconds(before)) * 1_000_000),
+            "host_child_peak_rss_kib": after.ru_maxrss}
+
+
+def h1_db(pair, workload, database):
     workload.run("publish")
     outcomes = []
     for index in range(3):
         workload.reset_round()
         start = monotonic()
+        local_before = getrusage(RUSAGE_CHILDREN)
+        db_before = database.resource_counters()
         seed = workload.run("h1-seed", ROUND=index)
         runs = [row["run"] for row in seed["admissions"]]
         pair.state = {"phase": "claim", "round": index}
@@ -409,36 +448,56 @@ def h1_db(pair, workload):
                     or claimed.get("worker") != "rdd_worker" or claimed.get("run") not in runs
                     or peer["run"] == claimed["run"]):
                 raise RuntimeError("worker claims did not prove distinct hosts and runs")
+            simultaneous = database.resource_counters()["connections"]
+            require(simultaneous >= 5, "worker sessions were not concurrently present")
             pair.state = {"phase": "execute", "round": index}
             (workload.root / "h1-go").touch()
             local_result = workload.result(local)
         remote_result = wait_for(lambda: pair.signals.get(f"done-{index}"), 20, "peer worker completion")
         checked = workload.run("h1-audit", RUNS=json.dumps(runs))
+        db_after = database.resource_counters()
+        elapsed = monotonic() - start
         local_steps, peer_steps = local_result["completed_steps"], remote_result.get("completed_steps")
         if (type(peer_steps) is not int or peer_steps < 1 or local_steps < 1
                 or peer_steps + local_steps != checked["completed_steps"]):
             raise RuntimeError("worker totals did not match persisted completions")
         outcomes.append({"repetition": index + 1, "runs": checked["completed_runs"],
                          "db_worker_steps": local_steps, "peer_worker_steps": peer_steps,
-                         "admission_us": [row["elapsed_us"] for row in seed["admissions"]],
-                         "elapsed_ms": round((monotonic() - start) * 1000)})
+                         "admission_us": quantiles([row["elapsed_us"] for row in seed["admissions"]]),
+                         "submit_to_completion_ms": quantiles(checked["completion_ms"]),
+                         "runs_per_second_with_check": round(len(runs) / elapsed, 3),
+                         "server_peak_observed_connections": simultaneous,
+                         "server_cpu_us": db_after["cpu_us"] - db_before["cpu_us"],
+                         "server_memory_peak_bytes": db_after["memory_peak_bytes"],
+                         "worker_host": remote_result["resources"],
+                         "db_host_fixture": child_resources(local_before),
+                         "elapsed_ms": round(elapsed * 1000)})
     print(json.dumps({"scope": "independent hosted Linux runners", "case": "H1",
                       "distinct_kernel_boots": True, "mtls_and_privileges": "verified",
                       "observations": outcomes}), flush=True)
 
 
 def h1_worker(address, workload):
+    overlay_samples = []
+    for _ in range(5):
+        t0 = monotonic()
+        exchange(address, "/state")
+        overlay_samples.append(round((monotonic() - t0) * 1_000_000))
+    print(json.dumps({"private_overlay_application_rtt_us": quantiles(overlay_samples),
+                      "samples": len(overlay_samples), "build": "debug"}), flush=True)
     for index in range(3):
         def phase(expected):
             state = exchange(address, "/state")
             return True if state == {"phase": expected, "round": index} else None
         wait_for(lambda: phase("claim"), 30, "peer admission round")
         workload.reset_round()
+        before = getrusage(RUSAGE_CHILDREN)
         with workload.process("h1-worker") as worker:
             exchange(address, f"/claim-{index}", workload.marker(worker))
             wait_for(lambda: phase("execute"), 4, "simultaneous worker release")
             (workload.root / "h1-go").touch()
-            exchange(address, f"/done-{index}", workload.result(worker))
+            completed = workload.result(worker)
+            exchange(address, f"/done-{index}", completed | {"resources": child_resources(before)})
 
 
 def remote_case(workload, case, action, parameters):
@@ -455,7 +514,9 @@ def remote_case(workload, case, action, parameters):
                 workload.marker(process, "case-ready")
                 with suspend_private_database_route(workload.address):
                     (workload.root / "case-go").touch()
-                    return workload.result(process)
+                    result = workload.result(process)
+                    sleep(.75)  # Leave time for independent probes of the still-running database.
+                    return result
         case _:
             modes = {("h2", "replay"): "case-replay", ("h3", "stale"): "stale",
                      ("h4", "stale"): "stale", ("h5", "offline"): "case-unavailable",
@@ -489,11 +550,27 @@ def cases_db(pair, workload, database):
             key = f"{case}-{index}"
             started = monotonic()
 
-            def remote(action, **parameters):
+            def remote(action, require_local_connection=False, **parameters):
                 state = {"phase": "case", "case": case, "round": index,
                          "action": action, "parameters": parameters}
                 pair.state = state
-                return wait_for(lambda: pair.signals.get(signal_key(state)), 22, "peer fixture action")
+                last_probe = monotonic()
+                local_checks = 0
+
+                def reply():
+                    nonlocal last_probe, local_checks
+                    received = pair.signals.get(signal_key(state))
+                    if received is None and require_local_connection and monotonic() - last_probe >= .25:
+                        workload.run("case-stats")
+                        local_checks += 1
+                        last_probe = monotonic()
+                    return received
+
+                result = wait_for(reply, 22, "peer fixture action")
+                if require_local_connection:
+                    require(local_checks > 0, "no concurrent local PostgreSQL probe")
+                    result["db_available_checks"] = local_checks
+                return result
 
             def audit(run, expired=0):
                 return workload.run("case-audit", RUN=run, EXPIRED=expired)
@@ -507,7 +584,8 @@ def cases_db(pair, workload, database):
                     report = audit(replay["run"]) | {"receipt_reused": True}
                 case "h3" | "h4":
                     run = workload.run("case-submit", KEY=key)["run"]
-                    failure = remote("kill" if case == "h3" else "cut", RUN=run)
+                    failure = remote("kill" if case == "h3" else "cut", require_local_connection=case == "h4", RUN=run)
+                    observed = monotonic()
                     claim = failure if case == "h3" else failure["claim"]
                     require(claim["run"] == run and claim["worker"] == "rdd_worker_second",
                             "peer did not hold the expected lease")
@@ -516,8 +594,10 @@ def cases_db(pair, workload, database):
                     require(remote("stale", CLAIM=json.dumps(claim)) == {"stale_lease_refused": True},
                             "old worker lease was not refused")
                     report = audit(run, expired=1) | {"fencing_advanced": True}
+                    report["observed_recovery_ms"] = round((monotonic() - observed) * 1000)
                     if case == "h4":
                         report["route_error_ms"] = failure["route_error_ms"]
+                        report["db_available_checks"] = failure["db_available_checks"]
                 case "h5":
                     paused = workload.run("case-submit", KEY=key)["run"]
                     workload.run("case-drain", LIMIT=2)
@@ -608,7 +688,7 @@ def run(root, role):
             pair.state = {"phase": "preflight", "round": None}
             if wait_for(lambda: pair.signals.get("preflight"), 25, "peer mTLS check") != {"ok": True}:
                 raise RuntimeError("peer did not prove identity isolation")
-            h1_db(pair, workload)
+            h1_db(pair, workload, database)
             cases_db(pair, workload, database)
         finally:
             pair.shutdown()

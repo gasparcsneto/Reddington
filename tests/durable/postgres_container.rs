@@ -14,7 +14,7 @@ use std::fs;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::thread::sleep;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const COORDINATOR: &str = "rdd_coordinator";
 const ROOT: &str = "/tmp/rdd-lab";
@@ -140,7 +140,16 @@ fn postgres_multi_container_contract() {
             let started = Instant::now();
             for index in 0..count {
                 let now = Instant::now();
-                let receipt = submit(&mut queue, &format!("h1-{profile}-{index}")).unwrap();
+                let admitted_ms = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_millis();
+                let receipt = queue
+                    .submit(
+                        request("pure", Some(&format!("h1-{profile}-{index}"))),
+                        i64::try_from(admitted_ms).unwrap(),
+                    )
+                    .unwrap();
                 assert!(!receipt.reused);
                 admissions
                     .push(json!({"run":receipt.run_id,"elapsed_us":now.elapsed().as_micros()}));
@@ -151,8 +160,13 @@ fn postgres_multi_container_contract() {
             let queue = open().unwrap();
             let runs: Vec<i64> = serde_json::from_str(&env_value("RUNS")).unwrap();
             assert!([2, 4, 8].contains(&runs.len()));
+            let mut completion_ms = Vec::with_capacity(runs.len());
             for run in &runs {
-                assert_eq!(queue.run(*run).unwrap().state, "succeeded");
+                let view = queue.run(*run).unwrap();
+                assert_eq!(view.state, "succeeded");
+                let elapsed_ms = view.finished_ms.unwrap() - view.created_ms;
+                assert!(elapsed_ms >= 0);
+                completion_ms.push(elapsed_ms);
                 let events = queue.events(*run, 0, 100).unwrap();
                 let of = |kind| events.iter().filter(|event| event.kind == kind).count();
                 assert_eq!(of("run.queued"), 1);
@@ -161,7 +175,10 @@ fn postgres_multi_container_contract() {
                 assert_eq!(of("step.succeeded"), 2);
                 assert_eq!(of("run.succeeded"), 1);
             }
-            emit(json!({"completed_runs":runs.len(),"completed_steps":runs.len()*2}));
+            emit(
+                json!({"completed_runs":runs.len(),"completed_steps":runs.len()*2,
+                        "completion_ms":completion_ms}),
+            );
         }
         "case-submit" | "case-hold" | "case-replay" => {
             let key = env_value("KEY");
