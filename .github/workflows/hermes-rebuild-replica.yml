@@ -1,0 +1,39 @@
+name: Build one unapproved Hermes replica
+
+on:
+  workflow_call:
+    outputs:
+      evidence:
+        description: Sanitized result, without the bundle, manifest or private findings
+        value: ${{ jobs.replica.outputs.evidence }}
+
+permissions:
+  contents: read
+
+jobs:
+  replica:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      evidence: ${{ steps.build.outputs.evidence }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Record tested commit
+        run: git rev-parse HEAD
+      - id: build
+        name: Rebuild from public digests in a private job directory
+        shell: bash
+        run: |
+          set -eu
+          umask 077
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          directory=$(mktemp -d "$RUNNER_TEMP/hermes-source.XXXXXX")
+          trap 'rm -rf -- "$directory"' EXIT
+          env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 \
+            python3 -B -m rades.hermes_rebuild --download \
+              --cache "$directory/cache" --output "$directory/output"
+          evidence=$(cat "$directory/output/evidence.json")
+          printf 'evidence=%s\n' "$evidence" >> "$GITHUB_OUTPUT"

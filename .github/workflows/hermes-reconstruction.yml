@@ -1,0 +1,54 @@
+name: Hermes public-source reconstruction
+
+on:
+  push:
+    branches:
+      - docs/rades-hermes-reconstruction
+    paths:
+      - .github/workflows/hermes-rebuild-replica.yml
+      - .github/workflows/hermes-reconstruction.yml
+      - rades/hermes_*.py
+      - docs/phase-1/evidence/hermes-*.json
+
+permissions:
+  contents: read
+
+concurrency:
+  group: hermes-reconstruction-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  first:
+    if: github.repository == 'gasparcsneto/Reddington'
+    uses: ./.github/workflows/hermes-rebuild-replica.yml
+  second:
+    if: github.repository == 'gasparcsneto/Reddington'
+    uses: ./.github/workflows/hermes-rebuild-replica.yml
+  compare:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    needs: [first, second]
+    steps:
+      - name: Compare separately downloaded and rebuilt candidates
+        env:
+          FIRST_EVIDENCE: ${{ needs.first.outputs.evidence }}
+          SECOND_EVIDENCE: ${{ needs.second.outputs.evidence }}
+        run: |
+          python3 - <<'PY'
+          import json
+          import os
+          import re
+
+          first = json.loads(os.environ["FIRST_EVIDENCE"])
+          second = json.loads(os.environ["SECOND_EVIDENCE"])
+          expected = {"status", "manifest_sha256", "archive_sha256", "archive_bytes",
+                      "files", "expanded_bytes", "wheel_sources", "wheel_auxiliary_members_verified",
+                      "secret_signals", "signal_origins", "missing_notices", "public_components_in_sbom", "zstd"}
+          if (first != second or set(first) != expected
+                  or first["status"] != "candidate_rebuilt_unapproved"
+                  or not all(re.fullmatch(r"[a-f0-9]{64}", first[key])
+                             for key in ("manifest_sha256", "archive_sha256"))):
+              raise SystemExit("rebuild_digests_differ_or_evidence_invalid")
+          print(json.dumps({"sha": os.environ["GITHUB_SHA"], "independent_replicas_equal": True,
+                            **first}, sort_keys=True))
+          PY
