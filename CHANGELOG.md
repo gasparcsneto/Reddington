@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 250 — Replay local template loops from history
+
+Bulk replay accepts failed runs with a bounded sequential template loop and compatible local steps. At confirmation it checks the source run for pending, uncertain or confirmed external effects. The action uses the saved workflow revision and keeps its existing workspace and retry protections.
+
 ## Phase 247 — Search earlier messages in the run's workflow chat
 
 An Agent can search earlier messages in the workflow conversation that started its run. The Studio records the conversation and its originating user message during admission. Runs without that record keep their existing title search.
