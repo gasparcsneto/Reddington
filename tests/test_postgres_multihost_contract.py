@@ -4,6 +4,7 @@ from contextlib import contextmanager
 import os
 from pathlib import Path
 import sys
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import MagicMock, patch
@@ -14,6 +15,7 @@ ROOT = DIRECTORY.parent
 sys.path.insert(0, str(DIRECTORY))
 try:
     import postgres_multihost_smoke as lab
+    import postgres_tailnet_connect as tailnet
 finally:
     sys.path.remove(str(DIRECTORY))
 
@@ -27,12 +29,57 @@ class PostgresMultihostContract(unittest.TestCase):
         self.assertIn("role: [db, worker]", config)
         self.assertIn("id-token: write", config)
         self.assertIn("environment: rades-pg-${{ matrix.role }}", config)
-        self.assertIn("tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c", config)
-        self.assertIn("624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9", config)
+        self.assertIn('tests/postgres_tailnet_connect.py connect "$LAB_ROLE"', config)
         self.assertIn("if: ${{ always() }}", config)
-        self.assertIn("tailscale logout", config)
+        self.assertIn('tests/postgres_tailnet_connect.py cleanup "$LAB_ROLE"', config)
+        self.assertNotIn("tailscale/github-action@", config)
+        self.assertEqual(tailnet.RELEASE, "tailscale_1.104.4_amd64")
+        self.assertEqual(tailnet.DIGEST, "624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9")
         for forbidden in ("oauth-secret:", "authkey:", "pull_request", "workflow_dispatch", "publish"):
             self.assertNotIn(forbidden, config)
+
+    @patch.dict(os.environ, {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1",
+                            "ACTIONS_ID_TOKEN_REQUEST_URL": "https://pipelines.actions.githubusercontent.com/oidc",
+                            "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "test-request-authorization",
+                            "RADES_TS_CLIENT_ID": "test-client", "RADES_TS_AUDIENCE": "test-audience"})
+    @patch.object(tailnet, "wait_for")
+    @patch.object(tailnet, "install_client")
+    @patch.object(tailnet, "oidc_request", return_value="test.fixture.jwt")
+    def test_direct_tailnet_never_sets_duplicate_or_permissive_network_flags(self, *_mocks):
+        with tempfile.TemporaryDirectory() as base:
+            directory = Path(base) / "tailscale"
+            observed = []
+
+            def invoke(*args, **_kwargs):
+                observed.append(args)
+                if "up" in args:
+                    path = directory / "id-token"
+                    self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+                    self.assertEqual(path.read_text(), "test.fixture.jwt")
+                    self.assertNotIn("test.fixture.jwt", " ".join(args))
+                return SimpleNamespace(returncode=0)
+
+            with (patch.object(tailnet, "command", side_effect=invoke),
+                  patch("builtins.print") as report):
+                tailnet.connect(directory, "worker")
+            report.assert_called_once_with("tailnet_wif=connected routes=false dns=false ssh=false", flush=True)
+            daemon, up = observed
+            self.assertIn("--state=mem:", daemon)
+            for flag in ("accept-routes", "accept-dns", "ssh"):
+                self.assertEqual([arg for arg in up if arg.startswith("--" + flag)], [f"--{flag}=false"])
+            self.assertIn("--advertise-tags=tag:rades-pg-worker", up)
+            self.assertIn("--hostname=rdd-pg-worker-42-1", up)
+            self.assertTrue(any(arg.endswith("?preauthorized=true&ephemeral=true") for arg in up))
+            self.assertFalse((directory / "id-token").exists())
+
+    def test_oidc_request_rejects_unexpected_origin(self):
+        for url in ("http://pipelines.actions.githubusercontent.com/id",
+                    "https://actions.githubusercontent.com.invalid/id",
+                    "https://user@pipelines.actions.githubusercontent.com/id"):
+            with self.subTest(url=url), patch.object(tailnet, "build_opener") as opener:
+                with self.assertRaisesRegex(RuntimeError, "unexpected GitHub OIDC endpoint"):
+                    tailnet.oidc_request(url, "test-audience", "test-request-authorization")
+                opener.assert_not_called()
 
     @patch.dict(os.environ, {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"})
     def test_peer_must_match_run_tag_and_private_overlay_link(self):

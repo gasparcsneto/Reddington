@@ -46,19 +46,11 @@ jobs:
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             python3 -B tests/postgres_multihost_smoke.py prepare "$LAB_ROLE" "$RUNNER_TEMP/rades-postgres"
       - name: Join the dedicated tailnet by workload identity
-        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
-        with:
-          oauth-client-id: ${{ vars.RADES_TS_CLIENT_ID }}
-          audience: ${{ vars.RADES_TS_AUDIENCE }}
-          tags: tag:rades-pg-${{ matrix.role }}
-          hostname: ${{ env.LAB_HOST }}
-          version: '1.104.4'
-          sha256sum: '624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9'
-          args: --accept-dns=false --accept-routes=false --ssh=false
-          timeout: 45s
-          retry: 1
-          use-cache: false
-          log-mode: quiet
+        shell: bash
+        env:
+          RADES_TS_CLIENT_ID: ${{ vars.RADES_TS_CLIENT_ID }}
+          RADES_TS_AUDIENCE: ${{ vars.RADES_TS_AUDIENCE }}
+        run: python3 -B tests/postgres_tailnet_connect.py connect "$LAB_ROLE"
       - name: Verify private topology and run the Rust workload
         shell: bash
         run: |
@@ -74,7 +66,6 @@ jobs:
           cleanup_status=0
           env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
             python3 -B tests/postgres_multihost_smoke.py cleanup "$LAB_ROLE" "$RUNNER_TEMP/rades-postgres" || cleanup_status=$?
-          if command -v tailscale >/dev/null; then
-            sudo timeout 20s tailscale logout || cleanup_status=$?
-          fi
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -B tests/postgres_tailnet_connect.py cleanup "$LAB_ROLE" || cleanup_status=$?
           exit "$cleanup_status"

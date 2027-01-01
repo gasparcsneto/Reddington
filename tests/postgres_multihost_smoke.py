@@ -76,11 +76,13 @@ def wait_for(test, seconds, label):
     raise RuntimeError(f"deadline: {label}")
 
 
-def peer_addresses(role):
+def peer_addresses(root, role):
     other_role = "worker" if role == "db" else "db"
 
     def discover():
-        status = json.loads(command("sudo", "tailscale", "status", "--json").stdout)
+        directory = root.parent / "rades-pg-tailnet"
+        status = json.loads(command("sudo", str(directory / "tailscale"),
+                                    f"--socket={directory / 'tailscale.sock'}", "status", "--json").stdout)
         if status.get("BackendState") != "Running":
             return None
         own = private_address(status["Self"], role)
@@ -656,7 +658,7 @@ def cases_db(pair, workload, database):
 
 
 def run(root, role):
-    own, peer = peer_addresses(role)
+    own, peer = peer_addresses(root, role)
     boot = boot_fingerprint()
     parcel = {"boot": boot, "ca": (root / "local-ca.pem").read_text()}
     address = own if role == "db" else peer
