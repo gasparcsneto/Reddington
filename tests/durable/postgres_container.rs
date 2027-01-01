@@ -2,11 +2,12 @@
 
 use super::{fixture, postgres_authority::grant_fixture_roles, request};
 use postgres::{Config, NoTls};
-use reddington::model::{Claim, Error, Publication};
-use reddington::ports::{ExecutionEvents, ExecutionQueue, WorkflowStore};
+use reddington::model::{Claim, Error, MAX_OPEN_RUNS, Publication};
+use reddington::ports::{ExecutionEvents, ExecutionQueue, NodeExecutor, WorkflowStore};
 use reddington::postgres_admission::{
     ClientCertificate, LocalWorkerSession, PostgresAdmissionStore, TcpTlsEndpoint, migrate,
 };
+use reddington::worker::PureExecutor;
 use serde_json::{Value, json};
 use std::env;
 use std::fs;
@@ -23,13 +24,23 @@ fn env_value(name: &str) -> String {
     env::var(format!("REDDINGTON_LAB_{name}")).unwrap()
 }
 
+fn lab_root() -> PathBuf {
+    env::var_os("REDDINGTON_LAB_ROOT")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(ROOT))
+}
+
 fn marker(name: &str, value: &Value) {
-    fs::write(Path::new(ROOT).join(name), value.to_string()).unwrap();
+    let destination = lab_root().join(name);
+    let pending = destination.with_extension("tmp");
+    fs::write(&pending, value.to_string()).unwrap();
+    fs::rename(pending, destination).unwrap();
 }
 
 fn await_marker(name: &str) {
+    let path = lab_root().join(name);
     let deadline = Instant::now() + Duration::from_secs(20);
-    while !Path::new(ROOT).join(name).is_file() {
+    while !path.is_file() {
         assert!(Instant::now() < deadline, "fixture barrier timed out");
         sleep(Duration::from_millis(25));
     }
@@ -81,7 +92,7 @@ fn provision() {
 #[test]
 #[ignore = "run via the private Docker network fixture"]
 fn postgres_multi_container_contract() {
-    let root = Path::new(ROOT);
+    let root = lab_root();
     assert!(root.join("fixture").is_file());
     let mode = env_value("MODE");
     if mode == "provision" {
@@ -113,12 +124,110 @@ fn postgres_multi_container_contract() {
         workflow: fixture(88),
         expected_revision: None,
     };
-    let submit =
-        |queue: &mut PostgresAdmissionStore, key| queue.submit(request("pure", Some(key)), 10);
+    let submit = |queue: &mut PostgresAdmissionStore, key: &str| {
+        queue.submit(request("pure", Some(key)), 10)
+    };
 
     match mode.as_str() {
         "publish" => {
             assert_eq!(open().unwrap().publish(publication()).unwrap().revision, 1);
+        }
+        "h1-seed" => {
+            let profile: usize = env_value("ROUND").parse().unwrap();
+            let count = [2, 4, 8][profile];
+            let mut queue = open().unwrap();
+            let mut admissions = Vec::with_capacity(count);
+            let started = Instant::now();
+            for index in 0..count {
+                let now = Instant::now();
+                let receipt = submit(&mut queue, &format!("h1-{profile}-{index}")).unwrap();
+                assert!(!receipt.reused);
+                admissions
+                    .push(json!({"run":receipt.run_id,"elapsed_us":now.elapsed().as_micros()}));
+            }
+            emit(json!({"admissions":admissions,"seed_us":started.elapsed().as_micros()}));
+        }
+        "h1-audit" => {
+            let queue = open().unwrap();
+            let runs: Vec<i64> = serde_json::from_str(&env_value("RUNS")).unwrap();
+            assert!([2, 4, 8].contains(&runs.len()));
+            for run in &runs {
+                assert_eq!(queue.run(*run).unwrap().state, "succeeded");
+                let events = queue.events(*run, 0, 100).unwrap();
+                let of = |kind| events.iter().filter(|event| event.kind == kind).count();
+                assert_eq!(of("run.queued"), 1);
+                assert_eq!(of("run.started"), 1);
+                assert_eq!(of("step.lease_expired"), 0);
+                assert_eq!(of("step.succeeded"), 2);
+                assert_eq!(of("run.succeeded"), 1);
+            }
+            emit(json!({"completed_runs":runs.len(),"completed_steps":runs.len()*2}));
+        }
+        "case-submit" | "case-hold" | "case-replay" => {
+            let key = env_value("KEY");
+            let receipt = submit(&mut open().unwrap(), &key).unwrap();
+            assert_eq!(receipt.reused, mode == "case-replay");
+            let report = json!({"run":receipt.run_id,"reused":receipt.reused});
+            if mode == "case-hold" {
+                marker("case-ready", &report);
+                await_marker("case-go");
+            } else {
+                emit(report);
+            }
+        }
+        "case-audit" | "case-snapshot" => {
+            let queue = open().unwrap();
+            let run = env_value("RUN").parse::<i64>().unwrap();
+            let view = queue.run(run).unwrap();
+            let events = queue.events(run, 0, 100).unwrap();
+            if mode == "case-snapshot" {
+                emit(json!({"run":view,"events":events}));
+                return;
+            }
+            let expired = env_value("EXPIRED").parse::<usize>().unwrap();
+            let of = |kind| events.iter().filter(|event| event.kind == kind).count();
+            assert_eq!(view.state, "succeeded");
+            assert_eq!(of("run.queued"), 1);
+            assert_eq!(of("run.started"), 1);
+            assert_eq!(of("step.lease_expired"), expired);
+            assert_eq!(of("step.succeeded"), 2);
+            assert_eq!(of("run.succeeded"), 1);
+            emit(json!({"events":events.len(),"leases_expired":expired,"steps_committed":2}));
+        }
+        "case-unavailable" => {
+            let started = Instant::now();
+            assert!(matches!(open(), Err(Error::Storage(_))));
+            let elapsed = started.elapsed();
+            assert!(elapsed < Duration::from_secs(12));
+            emit(json!({"connection_refused_ms":elapsed.as_millis()}));
+        }
+        "case-stats" => {
+            let counts = open().unwrap().stats().unwrap();
+            emit(
+                json!({"queued":counts.queued,"running":counts.running,"succeeded":counts.succeeded}),
+            );
+        }
+        "case-fill" => {
+            let prefix = env_value("KEY");
+            let mut queue = open().unwrap();
+            assert_eq!(queue.stats().unwrap().queued, 0);
+            for index in 0..MAX_OPEN_RUNS {
+                let receipt = submit(&mut queue, &format!("{prefix}-{index}")).unwrap();
+                assert!(!receipt.reused);
+            }
+            assert_eq!(queue.stats().unwrap().queued, MAX_OPEN_RUNS);
+            emit(json!({"capacity":MAX_OPEN_RUNS}));
+        }
+        "case-capacity" => {
+            let prefix = env_value("KEY");
+            let mut queue = open().unwrap();
+            assert!(matches!(
+                submit(&mut queue, &format!("{prefix}-overflow")),
+                Err(Error::Capacity)
+            ));
+            assert!(submit(&mut queue, &format!("{prefix}-0")).unwrap().reused);
+            assert_eq!(queue.stats().unwrap().queued, MAX_OPEN_RUNS);
+            emit(json!({"capacity_rejected":true,"replay_reused":true}));
         }
         "submit" => {
             let mut queue = open().unwrap();
@@ -186,13 +295,22 @@ fn postgres_multi_container_contract() {
             assert_eq!((stats.succeeded, stats.queued), (1, 1));
             emit(json!({"same_volume":true,"receipts_reused":2}));
         }
-        "privileges" | "claim" | "foreign" | "takeover" | "stale" => {
+        "privileges" | "claim" | "foreign" | "takeover" | "stale" | "h1-worker" | "case-claim"
+        | "case-route" | "case-drain" | "case-revoked" => {
             let role = env_value("ROLE");
             let (chain, key) = identity(&env_value("ID"));
             let worker = ClientCertificate {
                 chain: &chain,
                 private_key: &key,
             };
+            if mode == "case-revoked" {
+                assert!(matches!(
+                    PostgresAdmissionStore::connect_tcp_tls(&endpoint, &role, Some(&worker)),
+                    Err(Error::Storage(_))
+                ));
+                emit(json!({"revoked_identity_refused":true}));
+                return;
+            }
             if mode == "privileges" {
                 assert!(matches!(
                     PostgresAdmissionStore::connect_tcp_tls(&endpoint, COORDINATOR, Some(&worker)),
@@ -221,6 +339,69 @@ fn postgres_multi_container_contract() {
             )
             .unwrap();
             match mode.as_str() {
+                "h1-worker" => {
+                    let mut claim = broker
+                        .claim()
+                        .unwrap()
+                        .expect("load must offer both hosts work");
+                    assert_eq!(claim.worker, role);
+                    assert_eq!(claim.epoch, 1);
+                    marker("h1-claimed", &claim_view(&claim));
+                    await_marker("h1-go");
+                    let mut completed = 0;
+                    loop {
+                        let output = PureExecutor
+                            .execute(&claim.node, claim.input.clone())
+                            .unwrap();
+                        broker.finish(&claim, &output).unwrap();
+                        completed += 1;
+                        assert!(completed <= 16);
+                        let Some(next) = broker.claim().unwrap() else {
+                            break;
+                        };
+                        assert_eq!(next.epoch, 1);
+                        claim = next;
+                    }
+                    emit(json!({"completed_steps":completed}));
+                }
+                "case-claim" | "case-route" => {
+                    let claim = broker
+                        .claim()
+                        .unwrap()
+                        .expect("expected active worker lease");
+                    assert_eq!(claim.run_id, env_value("RUN").parse::<i64>().unwrap());
+                    marker("case-ready", &claim_view(&claim));
+                    await_marker("case-go");
+                    if mode == "case-route" {
+                        let started = Instant::now();
+                        assert!(matches!(broker.heartbeat(&claim), Err(Error::Storage(_))));
+                        let elapsed = started.elapsed();
+                        assert!(elapsed < Duration::from_secs(12));
+                        emit(
+                            json!({"claim":claim_view(&claim),"route_error_ms":elapsed.as_millis()}),
+                        );
+                    } else {
+                        broker.finish(&claim, &claim.input).unwrap();
+                        emit(json!({"steps_committed":1}));
+                    }
+                }
+                "case-drain" => {
+                    let limit = env_value("LIMIT").parse::<u32>().unwrap();
+                    assert!((1..=MAX_OPEN_RUNS * 2).contains(&limit));
+                    let mut completed = 0;
+                    while completed < limit {
+                        let Some(claim) = broker.claim().unwrap() else {
+                            break;
+                        };
+                        let output = PureExecutor
+                            .execute(&claim.node, claim.input.clone())
+                            .unwrap();
+                        broker.finish(&claim, &output).unwrap();
+                        completed += 1;
+                    }
+                    assert_eq!(completed, limit);
+                    emit(json!({"completed_steps":completed}));
+                }
                 "claim" => {
                     marker("claim-ready", &json!(true));
                     await_marker("claim-go");
@@ -238,6 +419,7 @@ fn postgres_multi_container_contract() {
                         broker.heartbeat(&original_claim()),
                         Err(Error::StaleLease)
                     ));
+                    emit(json!({"stale_lease_refused":true}));
                 }
                 "takeover" => {
                     let original = original_claim();

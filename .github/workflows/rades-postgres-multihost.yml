@@ -1,0 +1,80 @@
+name: RADES PostgreSQL multi-host (opt-in)
+
+on:
+  push:
+    branches: [test/rades-postgres-multihost-tailnet]
+
+permissions: {}
+
+concurrency:
+  group: rades-postgres-tailnet
+  cancel-in-progress: false
+
+jobs:
+  participant:
+    if: >-
+      github.repository == 'gasparcsneto/Reddington' &&
+      github.actor == 'gasparcsneto' &&
+      github.ref == 'refs/heads/test/rades-postgres-multihost-tailnet' &&
+      vars.RADES_PG_TAILNET_APPROVED_SHA == github.sha
+    strategy:
+      fail-fast: false
+      matrix:
+        role: [db, worker]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment: rades-pg-${{ matrix.role }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      LAB_ROLE: ${{ matrix.role }}
+      LAB_HOST: rdd-pg-${{ matrix.role }}-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify exact revision and prepare disposable fixtures
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          printf 'tested_sha=%s\n' "$GITHUB_SHA"
+          umask 077
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/rades-postgres-target"
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -B tests/postgres_multihost_smoke.py prepare "$LAB_ROLE" "$RUNNER_TEMP/rades-postgres"
+      - name: Join the dedicated tailnet by workload identity
+        uses: tailscale/github-action@064b10558093f38325e838ddea35486bdc6b1d5c # v4
+        with:
+          oauth-client-id: ${{ vars.RADES_TS_CLIENT_ID }}
+          audience: ${{ vars.RADES_TS_AUDIENCE }}
+          tags: tag:rades-pg-${{ matrix.role }}
+          hostname: ${{ env.LAB_HOST }}
+          version: '1.104.4'
+          sha256sum: '624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9'
+          args: --accept-dns=false --accept-routes=false --ssh=false
+          timeout: 45s
+          retry: 1
+          use-cache: false
+          log-mode: quiet
+      - name: Verify private topology and run the Rust workload
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -B tests/postgres_multihost_smoke.py run "$LAB_ROLE" "$RUNNER_TEMP/rades-postgres"
+      - name: Remove the disposable fixture and disconnect
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          cleanup_status=0
+          env -u ACTIONS_ID_TOKEN_REQUEST_TOKEN -u ACTIONS_ID_TOKEN_REQUEST_URL \
+            python3 -B tests/postgres_multihost_smoke.py cleanup "$LAB_ROLE" "$RUNNER_TEMP/rades-postgres" || cleanup_status=$?
+          if command -v tailscale >/dev/null; then
+            sudo timeout 20s tailscale logout || cleanup_status=$?
+          fi
+          exit "$cleanup_status"

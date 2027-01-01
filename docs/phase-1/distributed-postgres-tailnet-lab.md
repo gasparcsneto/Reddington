@@ -1,0 +1,77 @@
+# Laboratório PostgreSQL multi-host no GitHub Actions
+
+O laboratório amplia a qualificação multi-container do [PR #164](https://github.com/gasparcsneto/Reddington/pull/164) com dois jobs `ubuntu-24.04` simultâneos e descartáveis. O estado de promoção continua vinculado ao protocolo [H1–H7](distributed-postgres-multihost-experiment-spec.md). A autorização de engenharia e uso do plano gratuito consta no [comentário do proprietário](https://github.com/gasparcsneto/Reddington/pull/164#issuecomment-8288124564).
+
+## Topologia e limites
+
+O job `db` aloja um PostgreSQL 17.7 e um worker Rust. O job `worker` aloja outro worker Rust e uma identidade de coordenação própria. Os jobs comparam fingerprints privados dos IDs de boot, conferem os papéis Tailscale e verificam a rota kernel por `tailscale0`. O PostgreSQL escuta somente no endereço IPv4 da interface Tailscale. Um filtro local limita o tráfego às duas origens esperadas. O overlay autoriza o worker a abrir somente as portas de coordenação do laboratório e de banco no host aprovado.
+
+Cada job gera certificados de teste em diretório efêmero. As CAs públicas seguem apenas pela rede privada autenticada por Tailscale. A chave de cada cliente fica no host que a criou e a chave do servidor permanece no host do banco. O cliente Rust valida nome do servidor, cadeia e identidade do cliente. O banco exige `hostssl` e mapeia cada par certificado/principal ao endereço de origem autorizado. As credenciais e identificadores de rede ficam fora dos relatórios e dos artefatos. A qualificação usa exclusivamente dados sintéticos e nós puros `manual` e `set`.
+
+O banco fica limitado a 1 CPU, 256 MiB, 80 processos, 20 conexões e 128 runs abertos. Usa `fsync`, `synchronous_commit` e `full_page_writes`. Cada processo de teste Rust tem afinidade com uma CPU e teto de 512 MiB de espaço de endereçamento. Cada job expira em 20 minutos. O runner remove o contêiner, volume, certificados de teste e sessão Tailscale no encerramento. Os nós efêmeros também expiram se o runner for perdido. Confira o painel da tailnet após interrupção forçada.
+
+## O que o ensaio executa
+
+| Caso | Invariante verificado pelo driver, em três repetições |
+| --- | --- |
+| H1 | Dois workers em hosts distintos recebem leases em paralelo com 2, 4 e 8 runs. Cada etapa tem uma conclusão persistida. |
+| H2 | O cliente é interrompido depois da admissão durável e antes de entregar o recibo ao chamador. Um novo processo repete a chave e recebe o mesmo run, com uma única admissão registrada. A interrupção é do processo cliente, em um ponto de sincronização explícito. |
+| H3 | O processo remoto é terminado após adquirir um lease. Outro worker assume com epoch e tentativa novos. O antigo lease é recusado e a conclusão terminal permanece única. |
+| H4 | Uma regra temporária do worker suspende só o tráfego TCP ao PostgreSQL privado durante o lease. O banco segue disponível no host local. Após a restauração, o lease antigo é recusado pelo canal mTLS e o run termina com uma recuperação registrada. |
+| H5 | O contêiner de banco é terminado e reaberto com o mesmo volume. O cliente falha durante a indisponibilidade, os recibos e snapshots duráveis sobrevivem e a fila aceita trabalho após o retorno. |
+| H6 | Certificado ausente, principal trocado, escrita direta e lease de outro principal são recusados. A revogação do papel remoto impede novo login e preserva o estado. Após restaurar o papel, a escrita direta continua recusada. |
+| H7 | A fila rejeita nova admissão quando cheia, permite replay da mesma chave e volta a admitir trabalho ao liberar capacidade. |
+
+O H2 cobre perda após commit e antes do recibo de aplicação, conforme o ponto de corte do driver. O H4 avalia interrupção real da rota do TCP específico do banco. H5 exercita recuperação de uma autoridade usando o mesmo volume. Failover automático entre servidores e replicação pertencem a ensaio posterior conforme o protocolo. A execução não evidencia garantias para efeitos externos.
+
+São coletados tempos de admissão no H1, elapsed por repetição, contadores de admissão/conclusão/expiração e tempos observados nas interrupções. O protocolo também requer RTT, p50/p95, vazão e medições de CPU/RAM e conexão. Essas métricas complementam a aprovação operacional e devem ser coletadas no runner antes de fechar o gate. O agendamento reproduzível e testes locais de contrato não qualificam H1–H7 em hosts independentes.
+
+## Ativação inicial pelo proprietário
+
+No Safari do iPhone, use **Solicitar Site para Computador** se os menus de administração estiverem ocultos. A configuração exige acesso ao plano pessoal do Tailscale e às configurações deste repositório.
+
+1. No painel **Billing** do Tailscale, confirme um plano Personal gratuito, uso não comercial e espaço para 40 minutos de nós efêmeros por execução reservada. A oferta publicada tem até 50 recursos com tags e 1.000 minutos de nós efêmeros por mês. Confirme também a disponibilidade gratuita dos runners hospedados padrão para este repositório. Interrompa a ativação se alguma das contas indicar cobrança. [Preços Tailscale](https://tailscale.com/pricing) · [Cobrança GitHub Actions](https://docs.github.com/en/billing/concepts/product-billing/github-actions)
+2. Use uma tailnet dedicada ao laboratório, sem dispositivos reais. Em **Access controls**, substitua grants ou ACLs permissivos pelo fragmento abaixo. Mantenha a administração da tailnet restrita ao proprietário e não associe esses papéis a máquinas existentes. [Controle de acesso Tailscale](https://tailscale.com/kb/1018/acls)
+3. No GitHub, em **Settings → Environments**, crie `rades-pg-db` e `rades-pg-worker`. Defina a branch permitida `test/rades-postgres-multihost-tailnet` em ambos. Nessas configurações use **Environment variables** para `RADES_TS_CLIENT_ID` e `RADES_TS_AUDIENCE`, diferentes conforme o papel provisionado no passo 4. [Ambientes GitHub](https://docs.github.com/en/actions/deployment/targeting-different-environments/managing-environments-for-deployment)
+4. No Tailscale, abra **Settings → Trust credentials → Credential → OpenID Connect**. Para cada papel crie uma credencial federada escolhendo o emissor GitHub Actions (`https://token.actions.githubusercontent.com`), o subject do ambiente descrito abaixo, o escopo **Auth Keys → Write** e apenas a tag daquele papel. Restrinja a comparação exata de claims aos valores listados abaixo. Transcreva somente o client ID e o audience gerados pelo painel para o ambiente GitHub correspondente. OIDC dispensa OAuth secret e chave de autenticação reutilizável. [Identidade federada Tailscale](https://tailscale.com/kb/1581/workload-identity-federation) · [Tailscale GitHub Action](https://tailscale.com/kb/1276/tailscale-github-action)
+5. Após revisar o PR e a CI formal, fixe `<SHA_APROVADO>` nos vínculos OIDC. No repositório, abra **Settings → Secrets and variables → Actions → Variables** e defina `RADES_PG_TAILNET_APPROVED_SHA` como esse SHA de 40 caracteres. O workflow aceita push do proprietário apenas na branch de teste definida. Após ativar os vínculos, use o mesmo SHA revisado nessa branch. Se já houver uma execução desse push, uma reexecução pode ser usada quando o GitHub reavaliar o gate com as variáveis atuais. Confirme o SHA mostrado antes de prosseguir. [Reexecutar workflows GitHub](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-workflow-runs/re-running-workflows-and-jobs)
+6. Em **Actions**, confirme dois jobs paralelos com o SHA aprovado. Ao concluir, retire `RADES_PG_TAILNET_APPROVED_SHA` para fechar a janela. Em **Machines**, verifique a remoção dos dois nós efêmeros. Remova as credenciais federadas e a política de acesso caso o laboratório seja desativado. [Nós efêmeros Tailscale](https://tailscale.com/kb/1111/ephemeral-nodes)
+
+Fragmento mínimo para a tailnet dedicada:
+
+```json
+{
+  "tagOwners": {
+    "tag:rades-pg-db": ["autogroup:admin"],
+    "tag:rades-pg-worker": ["autogroup:admin"]
+  },
+  "grants": [
+    {
+      "src": ["tag:rades-pg-worker"],
+      "dst": ["tag:rades-pg-db"],
+      "ip": ["tcp:7443", "tcp:55432"]
+    }
+  ]
+}
+```
+
+| Campo | Valor |
+| --- | --- |
+| Subject de `rades-pg-db` | `repo:gasparcsneto/Reddington:environment:rades-pg-db` |
+| Subject de `rades-pg-worker` | `repo:gasparcsneto/Reddington:environment:rades-pg-worker` |
+| `repository` | `gasparcsneto/Reddington` |
+| `event_name` | `push` |
+| `ref` | `refs/heads/test/rades-postgres-multihost-tailnet` |
+| `workflow_ref` | `gasparcsneto/Reddington/.github/workflows/rades-postgres-multihost.yml@refs/heads/test/rades-postgres-multihost-tailnet` |
+| `sha` | SHA de 40 caracteres revisado e aprovado |
+| `actor` | `gasparcsneto` |
+| `runner_environment` | `github-hosted` |
+
+## Fontes fixadas e recuperação
+
+- PostgreSQL 17.7 usa a imagem por digest já presente em `tests/postgres_container_smoke.py`. O driver recompila a fixture com `Cargo.lock`, usando o mesmo crate e o backend Rust efetivo do PR #164.
+- Tailscale GitHub Action v4 é fixada no commit `064b10558093f38325e838ddea35486bdc6b1d5c`. O binário Linux amd64 `1.104.4` é conferido pelo SHA-256 `624ea093d47d62cf56f17b8332d74b8decda4a1faa610ebc60a1de334b2b3dc9`. [Action fixada](https://github.com/tailscale/github-action/blob/064b10558093f38325e838ddea35486bdc6b1d5c/action.yml) · [SHA-256 do binário](https://pkgs.tailscale.com/stable/tailscale_1.104.4_amd64.tgz.sha256)
+- Se as identidades, a rota, a montagem privada, o digest ou os limites divergirem, o ensaio falha antes de produzir uma qualificação. Verifique o SHA, a elegibilidade do plano, os claims e cada porta autorizada. Em caso de cancelamento ou prazo excedido, confirme a expiração dos nós e recomece com os dois jobs no mesmo `run_attempt`. Preserve evidências anteriores no registro do RADES.
+- Nenhum evento de aprovação do protocolo ou alteração no checkpoint original é produzido por este workflow. Após obter os resultados, a decisão de promoção continua no registro operacional do RADES.
+
+Estado desta entrega: configuração e driver preparados. A federação, os runners pareados e o ensaio operacional ainda dependem da ativação aprovada da tailnet.
