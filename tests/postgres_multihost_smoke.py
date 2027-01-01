@@ -335,9 +335,10 @@ class Database:
             return docker("exec", "-u", "postgres", self.name, "cat", f"/sys/fs/cgroup/{name}").stdout
 
         cpu = dict(row.split() for row in cgroup_value("cpu.stat").splitlines())
-        return {"cpu_us": int(cpu[b"usage_usec"]), "memory_peak_bytes": int(cgroup_value("memory.peak")),
-                "connections": int(self.psql("SELECT count(*) FROM pg_stat_activity "
-                                             "WHERE backend_type='client backend'"))}
+        return {"cpu_us": int(cpu[b"usage_usec"]), "memory_peak_bytes": int(cgroup_value("memory.peak"))}
+
+    def client_connections(self):
+        return int(self.psql("SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend'"))
 
     def close(self):
         for name in (self.name, self.bootstrap):
@@ -448,7 +449,7 @@ def h1_db(pair, workload, database):
                     or claimed.get("worker") != "rdd_worker" or claimed.get("run") not in runs
                     or peer["run"] == claimed["run"]):
                 raise RuntimeError("worker claims did not prove distinct hosts and runs")
-            simultaneous = database.resource_counters()["connections"]
+            simultaneous = database.client_connections()
             require(simultaneous >= 5, "worker sessions were not concurrently present")
             pair.state = {"phase": "execute", "round": index}
             (workload.root / "h1-go").touch()

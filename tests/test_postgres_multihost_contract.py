@@ -76,6 +76,23 @@ class PostgresMultihostContract(unittest.TestCase):
                 self.fail("public route mutation")
         command.assert_not_called()
 
+    @patch.dict(os.environ, {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"})
+    @patch.object(lab, "docker")
+    def test_live_connection_sample_does_not_read_cgroup_files(self, docker):
+        database = lab.Database(None, "100.64.0.1", "100.64.0.2")
+        docker.return_value = SimpleNamespace(stdout=b"5\n")
+        self.assertEqual(database.client_connections(), 5)
+        docker.assert_called_once()
+        self.assertIn("SELECT count(*) FROM pg_stat_activity WHERE backend_type='client backend'",
+                      docker.call_args.args)
+
+        docker.reset_mock()
+        docker.side_effect = [SimpleNamespace(stdout=b"usage_usec 30\nsystem_usec 15\n"),
+                              SimpleNamespace(stdout=b"256\n")]
+        self.assertEqual(database.resource_counters(), {"cpu_us": 30, "memory_peak_bytes": 256})
+        self.assertEqual([observed.args[-1] for observed in docker.call_args_list],
+                         ["/sys/fs/cgroup/cpu.stat", "/sys/fs/cgroup/memory.peak"])
+
     def test_percentiles_use_observations_not_estimates(self):
         self.assertEqual(lab.quantiles([8, 3, 7, 4, 5]), {"p50": 5, "p95": 8})
 
