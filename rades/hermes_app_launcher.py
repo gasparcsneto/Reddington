@@ -17,6 +17,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from rades import hermes_ruleset_attestation as attest
+
 REPOSITORY = "gasparcsneto/Reddington"
 REPOSITORY_ID = 1495832542
 CANDIDATE = "f565d6dc575c9c11a4b0b2439eb1ea91f6b3a8f1"
@@ -27,6 +29,10 @@ OWNER = "gasparcsneto"
 ENVIRONMENT = "rades-hermes-approved"
 LAUNCHER_ENVIRONMENT = "rades-hermes-app-launcher"
 LAUNCHER_ENVIRONMENT_ID = 32907881148
+QUALIFICATION_ENVIRONMENT_ID = 32900019983
+LAUNCHER_WORKFLOW = ".github/workflows/hermes-app-launcher.yml"
+REVIEW_ISSUE = 452
+EXPECTED_BYPASS = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
 LAUNCHER_BRANCH = "ops/rades-hermes-launcher"
 LAUNCHER_REVIEW_BRANCH = "docs/rades-hermes-app-launcher"
 LAUNCHER_RULESET = 31059138
@@ -113,31 +119,94 @@ def preflight():
             "environment_verified": True}
 
 
-def launcher_protection(read_token=None):
+def environment_policy(name, identifier, branch, prevent_self_review):
+    path = REPO_API + "/environments/" + name
+    environment = api(path)
+    policies = api(path + "/deployment-branch-policies")["branch_policies"]
+    reviews = [rule for rule in environment["protection_rules"] if rule["type"] == "required_reviewers"]
+    if (environment["id"] != identifier or environment["name"] != name
+            or environment["can_admins_bypass"] is not False
+            or environment["deployment_branch_policy"] != {"protected_branches": False, "custom_branch_policies": True}
+            or sorted(rule["type"] for rule in environment["protection_rules"]) != ["branch_policy", "required_reviewers"]
+            or len(policies) != 1 or policies[0]["name"] != branch or policies[0]["type"] != "branch"
+            or len(reviews) != 1 or reviews[0]["prevent_self_review"] is not prevent_self_review
+            or [(entry["type"], entry["reviewer"]["login"], entry["reviewer"]["id"])
+                for entry in reviews[0]["reviewers"]] != [("User", OWNER, attest.OWNER_ID)]):
+        raise Refused("launcher_environment_mismatch")
+    return {"id": identifier, "name": name, "branch": branch, "branch_policy_id": policies[0]["id"],
+            "rule_ids": sorted(rule["id"] for rule in environment["protection_rules"]),
+            "updated_at": attest.timestamp(environment["updated_at"]).isoformat(),
+            "prevent_self_review": prevent_self_review, "can_admins_bypass": False, "reviewer_id": attest.OWNER_ID}
+
+
+def launcher_policies(read_token=None):
     ruleset = api(REPO_API + f"/rulesets/{LAUNCHER_RULESET}", credential=read_token)
-    if "bypass_actors" not in ruleset:
-        raise Refused("launcher_bypass_list_unavailable")
     refs = ruleset["conditions"]["ref_name"]
-    if (ruleset["id"] != LAUNCHER_RULESET or ruleset["target"] != "branch"
-            or ruleset["enforcement"] != "active" or refs["exclude"] != []
-            or set(refs["include"]) != set(PROTECTED_REFS)
-            or ruleset.get("bypass_actors") != [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
-            or not REQUIRED_RULES <= {rule["type"] for rule in ruleset["rules"]}):
+    rules = sorted(ruleset["rules"], key=lambda item: item["type"])
+    if (ruleset["id"] != LAUNCHER_RULESET or ruleset["source"] != REPOSITORY
+            or ruleset["target"] != "branch" or ruleset["enforcement"] != "active"
+            or refs["exclude"] != [] or set(refs["include"]) != set(PROTECTED_REFS)
+            or {rule["type"] for rule in rules} != REQUIRED_RULES or len(rules) != len(REQUIRED_RULES)):
         raise Refused("launcher_ruleset_mismatch")
     effective = api(REPO_API + "/rules/branches/" + LAUNCHER_BRANCH.replace("/", "%2F"))
     if not REQUIRED_RULES <= {rule["type"] for rule in effective if rule["ruleset_id"] == LAUNCHER_RULESET}:
         raise Refused("launcher_effective_rules_mismatch")
-    path = REPO_API + "/environments/" + LAUNCHER_ENVIRONMENT
-    environment = api(path)
-    policies = api(path + "/deployment-branch-policies")["branch_policies"]
-    reviews = [rule for rule in environment["protection_rules"] if rule["type"] == "required_reviewers"]
-    if (environment["id"] != LAUNCHER_ENVIRONMENT_ID or environment["name"] != LAUNCHER_ENVIRONMENT
-            or environment["can_admins_bypass"] is not False
-            or environment["deployment_branch_policy"] != {"protected_branches": False, "custom_branch_policies": True}
-            or len(policies) != 1 or policies[0]["name"] != LAUNCHER_BRANCH or policies[0]["type"] != "branch"
-            or len(reviews) != 1 or reviews[0]["prevent_self_review"] is not False
-            or [(entry["type"], entry["reviewer"]["login"]) for entry in reviews[0]["reviewers"]] != [("User", OWNER)]):
-        raise Refused("launcher_environment_mismatch")
+    bypass = ruleset.get("bypass_actors")
+    if "bypass_actors" in ruleset and bypass != EXPECTED_BYPASS:
+        raise Refused("launcher_bypass_mismatch")
+    policies = {
+        "ruleset": {"id": LAUNCHER_RULESET, "source": REPOSITORY, "target": "branch", "enforcement": "active",
+                    "revision": attest.timestamp(ruleset["updated_at"]).isoformat(),
+                    "refs": sorted(refs["include"]), "excluded_refs": refs["exclude"], "rules": rules},
+        "environments": [environment_policy(LAUNCHER_ENVIRONMENT, LAUNCHER_ENVIRONMENT_ID, LAUNCHER_BRANCH, False),
+                         environment_policy(ENVIRONMENT, QUALIFICATION_ENVIRONMENT_ID, BRANCH, True)],
+    }
+    return policies, bypass
+
+
+def attestation_binding(run_id):
+    run = api(REPO_API + f"/actions/runs/{run_id}")
+    branch = run["head_branch"]
+    sha = run["head_sha"]
+    if (run["id"] != run_id or type(run["run_attempt"]) is not int or run["run_attempt"] <= 0
+            or run["path"] != LAUNCHER_WORKFLOW or run["event"] != "push"
+            or run["repository"]["full_name"] != REPOSITORY or run["head_repository"]["full_name"] != REPOSITORY
+            or branch not in (LAUNCHER_BRANCH, LAUNCHER_REVIEW_BRANCH) or not re.fullmatch(r"[a-f0-9]{40}", sha)
+            or run["actor"]["id"] != attest.OWNER_ID or run["triggering_actor"]["id"] != attest.OWNER_ID):
+        raise Refused("administrative_attestation_run_binding")
+    return ({"repository": REPOSITORY, "launcher_sha": sha, "launcher_ref": "refs/heads/" + branch,
+             "run_id": run_id, "run_attempt": run["run_attempt"]}, attest.timestamp(run["created_at"]))
+
+
+def administrative_attestation(run_id):
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        raise Refused("administrative_attestation_requires_cloud_authority")
+    binding, _ = attestation_binding(run_id)
+    head = git(["rev-parse", "HEAD"], Path.cwd())
+    if head.returncode or head.stdout.strip() != binding["launcher_sha"].encode("ascii"):
+        raise Refused("administrative_attestation_checkout_mismatch")
+    policies, bypass = launcher_policies()
+    if bypass != EXPECTED_BYPASS:
+        raise Refused("administrative_bypass_list_unavailable")
+    return attest.render(binding, policies, bypass)
+
+
+def hosted_attestation(binding, run_created, read_token):
+    start = time.monotonic()
+    endpoint = REPO_API + f"/issues/{REVIEW_ISSUE}/comments?per_page=100&"
+    while time.monotonic() - start < 240:
+        now = datetime.now(timezone.utc)
+        query = urlencode({"since": (now - attest.MAX_AGE).isoformat()})
+        comments = api(endpoint + query)
+        result = attest.matching_attestation(comments, binding, datetime.now(timezone.utc), run_created)
+        if result is not None:
+            record, comment_id = result
+            current, observed_bypass = launcher_policies(read_token)
+            attest.verify_policies(record, current, observed_bypass, EXPECTED_BYPASS)
+            if attest.matching_attestation(comments, binding, datetime.now(timezone.utc), run_created) is not None:
+                return comment_id
+        time.sleep(12)
+    raise Refused("administrative_attestation_required")
 
 
 def verify_launcher_ci(sha):
@@ -169,11 +238,18 @@ def actions_preflight(launching):
         raise Refused("launcher_checkout_mismatch")
     if launching and os.environ.get(APPROVED_SHA_ENV) != sha:
         raise Refused("launcher_sha_not_approved")
-    launcher_protection(read_token=os.environ.pop(RULESET_READ_TOKEN_ENV, None))
+    run_id = int(os.environ["GITHUB_RUN_ID"])
+    binding, created = attestation_binding(run_id)
+    if binding != {"repository": REPOSITORY, "launcher_sha": sha, "launcher_ref": ref,
+                   "run_id": run_id, "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"])}:
+        raise Refused("administrative_attestation_run_binding")
     if ref == "refs/heads/" + LAUNCHER_BRANCH:
         verify_launcher_ci(sha)
-    return {**preflight(), "launcher_sha": sha, "launcher_ruleset": LAUNCHER_RULESET,
-            "launcher_environment": LAUNCHER_ENVIRONMENT, "launcher_ref": ref}
+    result = preflight()
+    comment_id = hosted_attestation(binding, created, os.environ.pop(RULESET_READ_TOKEN_ENV, None))
+    return {**result, "launcher_sha": sha, "launcher_ruleset": LAUNCHER_RULESET,
+            "launcher_environment": LAUNCHER_ENVIRONMENT, "launcher_ref": ref,
+            "administrative_attestation_comment": comment_id}
 
 
 def blob(value):
@@ -328,11 +404,15 @@ def main():
     modes.add_argument("--inspect-run", action="store_true")
     modes.add_argument("--actions-preflight", action="store_true")
     modes.add_argument("--actions-launch", action="store_true")
+    modes.add_argument("--administrative-attestation", type=int, metavar="RUN_ID")
     args = parser.parse_args()
     os.umask(0o077)
     signal.signal(signal.SIGTERM, interrupted)
     pem = os.environ.pop(APP_KEY_ENV, "")
     try:
+        if args.administrative_attestation is not None:
+            print(administrative_attestation(args.administrative_attestation))
+            return 0
         if args.inspect_run:
             print(json.dumps(operational_run(), sort_keys=True))
             return 0
@@ -359,7 +439,7 @@ def main():
         print(json.dumps({"status": "ref_created_token_revoked", "candidate": CANDIDATE, "ref": REF}, sort_keys=True))
         print(json.dumps(operational_run(), sort_keys=True))
         return 0
-    except Refused as error:
+    except (Refused, attest.InvalidAttestation) as error:
         print(json.dumps({"status": "blocked", "reason": str(error)}))
     except (KeyError, TypeError, ValueError, OSError, subprocess.SubprocessError) as error:
         print(json.dumps({"status": "blocked", "reason": type(error).__name__}))

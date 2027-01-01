@@ -11,6 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from rades import hermes_app_launcher as launch
+from rades import hermes_ruleset_attestation as attest
 
 
 class LaunchTests(unittest.TestCase):
@@ -47,32 +48,42 @@ class LaunchTests(unittest.TestCase):
             with self.assertRaisesRegex(launch.Refused, "candidate_ci_unverified"):
                 launch.preflight()
 
-    def test_launcher_protection_rejects_app_bypass_or_wrong_environment(self):
+    def test_launcher_policies_read_both_revisions_and_reject_an_app_bypass(self):
         rules = [{"type": rule, "ruleset_id": launch.LAUNCHER_RULESET} for rule in launch.REQUIRED_RULES]
-        bypass = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
         ruleset = {"id": launch.LAUNCHER_RULESET, "target": "branch", "enforcement": "active",
+                   "source": launch.REPOSITORY, "updated_at": "2027-01-01T22:00:11Z",
                    "conditions": {"ref_name": {"include": list(launch.PROTECTED_REFS), "exclude": []}},
-                   "bypass_actors": bypass, "rules": rules}
-        environment = {"id": launch.LAUNCHER_ENVIRONMENT_ID, "name": launch.LAUNCHER_ENVIRONMENT,
-                       "can_admins_bypass": False,
-                       "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
-                       "protection_rules": [{"type": "required_reviewers", "prevent_self_review": False,
-                                             "reviewers": [{"type": "User", "reviewer": {"login": launch.OWNER}}]}]}
-        policies = {"branch_policies": [{"name": launch.LAUNCHER_BRANCH, "type": "branch"}]}
-        with patch.object(launch, "api", side_effect=[ruleset, rules, environment, policies]):
-            launch.launcher_protection()
-        hidden_bypass = {key: value for key, value in ruleset.items() if key != "bypass_actors"}
-        with patch.object(launch, "api", return_value=hidden_bypass) as api:
-            with self.assertRaisesRegex(launch.Refused, "launcher_bypass_list_unavailable"):
-                launch.launcher_protection(read_token="synthetic-read-token")
-            self.assertEqual(api.call_args.kwargs["credential"], "synthetic-read-token")
-        unauthorized = {**ruleset, "bypass_actors": bypass + [{"actor_type": "Integration"}]}
-        with patch.object(launch, "api", return_value=unauthorized):
-            with self.assertRaisesRegex(launch.Refused, "launcher_ruleset_mismatch"):
-                launch.launcher_protection()
-        with patch.object(launch, "api", side_effect=[ruleset, rules, environment, {"branch_policies": []}]):
+                   "bypass_actors": launch.EXPECTED_BYPASS, "rules": rules}
+
+        def environment(identifier, name, branch, prevent):
+            return [{"id": identifier, "name": name, "updated_at": "2027-01-01T22:00:42Z",
+                     "can_admins_bypass": False,
+                     "deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True},
+                     "protection_rules": [{"id": 1, "type": "required_reviewers", "prevent_self_review": prevent,
+                                           "reviewers": [{"type": "User", "reviewer": {"login": launch.OWNER,
+                                                          "id": attest.OWNER_ID}}]},
+                                          {"id": 2, "type": "branch_policy"}]},
+                    {"branch_policies": [{"id": 3, "name": branch, "type": "branch"}]}]
+
+        launch_env = environment(launch.LAUNCHER_ENVIRONMENT_ID, launch.LAUNCHER_ENVIRONMENT,
+                                 launch.LAUNCHER_BRANCH, False)
+        qualification = environment(launch.QUALIFICATION_ENVIRONMENT_ID, launch.ENVIRONMENT,
+                                    launch.BRANCH, True)
+        with patch.object(launch, "api", side_effect=[ruleset, rules, *launch_env, *qualification]):
+            snapshot, bypass = launch.launcher_policies()
+            self.assertEqual(bypass, launch.EXPECTED_BYPASS)
+            self.assertEqual(len(snapshot["environments"]), 2)
+            self.assertEqual(snapshot["ruleset"]["revision"], "2027-01-01T22:00:11+00:00")
+        unauthorized = {**ruleset, "bypass_actors": launch.EXPECTED_BYPASS + [{"actor_type": "Integration"}]}
+        with patch.object(launch, "api", side_effect=[unauthorized, rules]):
+            with self.assertRaisesRegex(launch.Refused, "launcher_bypass_mismatch"):
+                launch.launcher_policies()
+        with patch.object(launch, "api", side_effect=[ruleset, rules, launch_env[0], {"branch_policies": []}]):
             with self.assertRaisesRegex(launch.Refused, "launcher_environment_mismatch"):
-                launch.launcher_protection()
+                launch.launcher_policies()
+        without_list = {key: value for key, value in ruleset.items() if key != "bypass_actors"}
+        with patch.object(launch, "api", side_effect=[without_list, rules, *launch_env, *qualification]):
+            self.assertIsNone(launch.launcher_policies()[1])
 
     def test_actions_launch_binds_repo_ref_job_sha_and_owner(self):
         sha = "a" * 40
@@ -81,8 +92,13 @@ class LaunchTests(unittest.TestCase):
                    "GITHUB_REPOSITORY": launch.REPOSITORY, "GITHUB_ACTOR": launch.OWNER,
                    "GITHUB_TRIGGERING_ACTOR": launch.OWNER, "GITHUB_REF": ref, "GITHUB_SHA": sha,
                    "GITHUB_WORKFLOW_REF": f"{launch.REPOSITORY}/.github/workflows/hermes-app-launcher.yml@{ref}",
-                   "GITHUB_WORKFLOW_SHA": sha, "GITHUB_JOB": "launch", launch.APPROVED_SHA_ENV: sha}
-        with (patch.dict(os.environ, context, clear=True), patch.object(launch, "launcher_protection"),
+                   "GITHUB_WORKFLOW_SHA": sha, "GITHUB_JOB": "launch", launch.APPROVED_SHA_ENV: sha,
+                   "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"}
+        binding = {"repository": launch.REPOSITORY, "launcher_ref": ref, "launcher_sha": sha,
+                   "run_id": 42, "run_attempt": 1}
+        with (patch.dict(os.environ, context, clear=True),
+              patch.object(launch, "attestation_binding", return_value=(binding, datetime.now(timezone.utc))),
+              patch.object(launch, "hosted_attestation", return_value=123456),
               patch.object(launch, "preflight", return_value={}), patch.object(launch, "verify_launcher_ci") as ci,
               patch.object(launch, "git", return_value=subprocess.CompletedProcess([], 0, stdout=sha.encode()))):
             self.assertEqual(launch.actions_preflight(launching=True)["launcher_sha"], sha)
