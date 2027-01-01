@@ -54,3 +54,20 @@ A integração GitHub disponível nesta sessão está autenticada como `gasparcs
 1. Depois da CI e da comparação no SHA exato, o iniciador independente cria `refs/heads/test/rades-hermes-qualification` apontando para esse commit já existente. Use `POST /repos/gasparcsneto/Reddington/git/refs` com `ref` e `sha` exatos. A publicação do ref inicia o job de medição. Confirme em Actions que tanto `actor` quanto `triggering_actor` são distintos de `gasparcsneto`.
 2. No Environment `rades-hermes-approved`, o proprietário revisa os avisos, a triagem e os dois digests do job de medição. O log de medição imprime o comentário exato para a aprovação no GitHub, com perfil, SHA, run, tentativa, manifesto e archive. A autorização depende da entrada efetivamente registrada pelo revisor obrigatório. [Revisão de deployments](https://docs.github.com/en/actions/managing-workflow-runs-and-deployments/managing-deployments/reviewing-deployments)
 3. O job de qualificação reconstrói os mesmos bytes em privado, verifica a aprovação e chama `scripts/rades/qualify-hosted-hermes.sh`. O procedimento conserva montagem somente leitura, scratch isolado e cgroup v2 com 1 CPU, 2 GiB, zero swap e 64 PIDs. O turno real, cancelamento com geração ativa, encerramento da árvore, recuperação no mesmo slot e limpeza só contam a partir da evidência desse job.
+
+
+## Correção de pré-requisitos do runner hospedado
+
+A [tentativa operacional 1](https://github.com/gasparcsneto/Reddington/actions/runs/53216778084)
+entregou privadamente o bundle e validou a revisão independente dos dois digests.
+O job falhou antes do primeiro diagnóstico do manifesto no Ubuntu 24.04. A limpeza
+do bundle e da unidade terminou com sucesso. Essa tentativa preserva o gate real
+em aberto.
+
+A receita candidata conserva o Ubuntu 24.04 usado nas réplicas e prepara
+Bubblewrap `0.9.0-1ubuntu0.3` pelo repositório oficial autenticado do Ubuntu.
+A CI executa uma cápsula de teste com os argumentos do runtime e verifica a
+delegação efetiva do subgrupo, os limites e a limpeza com um processo sintético,
+sem credenciais ou bundle. O run protegido repete a verificação do Bubblewrap.
+O ensaio real continua condicionado a um candidato fixado e a uma nova aprovação
+independente dos digests no run correspondente.
