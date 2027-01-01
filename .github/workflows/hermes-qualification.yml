@@ -21,7 +21,7 @@ jobs:
 
   qualify:
     needs: measure
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     environment: rades-hermes-approved
     timeout-minutes: 25
     permissions:
@@ -32,6 +32,8 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Verify the hosted isolation prerequisites
+        run: bash scripts/rades/prepare-hosted-hermes.sh
       - name: Deliver locally from pinned public inputs
         env:
           MEASURED_EVIDENCE: ${{ needs.measure.outputs.evidence }}

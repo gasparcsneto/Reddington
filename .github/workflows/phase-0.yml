@@ -7,6 +7,25 @@ permissions:
   contents: read
 
 jobs:
+  hermes-host:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - name: Record tested commit
+        run: git rev-parse HEAD
+      - name: Exercise the hosted Bubblewrap sandbox without credentials or bundle
+        run: bash scripts/rades/prepare-hosted-hermes.sh
+      - name: Verify the delegated subgroup and synthetic cleanup on the same image
+        shell: bash
+        run: |
+          set -euo pipefail
+          result=$(bash scripts/rades/probe-hosted-runner.sh)
+          printf '%s\n' "$result"
+          grep -Fxq 'delegation=synthetic_tree_passed variant=subgroup' <<< "$result"
   phase-0:
     runs-on: ubuntu-latest
     steps:

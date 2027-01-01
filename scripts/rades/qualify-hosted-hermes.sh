@@ -21,9 +21,15 @@ if [[ ! -d $bundle || ! -f $manifest ]]; then
     printf 'hermes=approved_artifact_unavailable\n' >&2
     exit 1
 fi
-test -x /usr/bin/bwrap
-test "$bundle" = "$(realpath -e -- "$bundle")"
-test "$manifest" = "$(realpath -e -- "$manifest")"
+if [[ ! -x /usr/bin/bwrap ]]; then
+    printf 'hermes=bubblewrap_unavailable\n' >&2
+    exit 1
+fi
+if [[ "$bundle" != "$(realpath -e -- "$bundle")" ||
+      "$manifest" != "$(realpath -e -- "$manifest")" ]]; then
+    printf 'hermes=noncanonical_bundle_or_manifest_path\n' >&2
+    exit 1
+fi
 python3 -B -m integrations.acp_manifest --manifest "$manifest" --approved-sha256 "$digest"
 
 if [[ ${RDD_HERMES_UNIT_PAYLOAD:-} == 1 ]]; then
