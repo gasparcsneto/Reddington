@@ -29,10 +29,10 @@ This file lists, capability by capability, what Reddington has, has in part, or 
 
 | Product | Rows | Has | Partial | Missing | Not planned | Unverified |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| n8n | 92 | 25 | 55 | 9 | 3 | 0 |
+| n8n | 92 | 26 | 54 | 9 | 3 | 0 |
 | Cloudroom | 59 | 6 | 33 | 16 | 4 | 0 |
 | Hermes Agent | 90 | 22 | 41 | 24 | 2 | 1 |
-| Total | 241 | 53 | 129 | 49 | 9 | 1 |
+| Total | 241 | 54 | 128 | 49 | 9 | 1 |
 
 Rows group related capabilities, so the counts weigh rows, not effort: one `Missing` row can be a desktop app and one `Has` row a single node. A `Has` row means the capability exists in Reddington, not that it was tested against the other product's behaviour.
 
@@ -133,7 +133,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Instance roles | Has | `src/access_roles.rs` | owner, editor, viewer; no custom roles |
 | Projects, project roles, sharing `[paid in n8n]` | Partial | `src/studio_workspaces.rs` | Workspaces isolate resources; roles are per instance, not per workspace or workflow |
 | 2FA, SSO (SAML, OIDC, LDAP), SCIM, secret vaults, end-user credentials, security and node policies, log streaming (mostly `[paid in n8n]`) | Missing | — | Searched `totp`, `saml`, `oidc`, `scim`, `syslog`; the audit log (`src/studio_audit.rs`) exports CSV/JSON only |
-| Security audit reports | Partial | `src/studio_system.rs`, `src/workflow_preflight.rs` | Self-check and preflight (Phase 85: rejects ACP workflow provider references and checks nested loop-router defaults and rules); no risk reports |
+| Security audit reports | Has | `src/studio_security_reports.rs`, `src/studio_system_api.rs`, `web/system-health.js`, `tests/studio_phase255_security_report_smoke.py` | Phase 255 gives Owners persistent, passive workspace reports for ingress, credential references, HTTP actions, native table changes and File Vault ingestion. Findings include remediation and declared coverage. The smoke exercises risk, remediation, exclusions, scope and persistence. |
 | SSRF protection and hardening switches | Has | `src/workflow_http.rs`, `src/workflow_web_extract.rs` | Private hosts refused unless allowed |
 
 ### 6. Data

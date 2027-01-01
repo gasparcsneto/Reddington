@@ -6,7 +6,7 @@ function secretLeak(value) {
   return encoded.includes('sk-') || encoded.includes('Bearer ') || encoded.includes('Authorization:')
 }
 
-export function systemHealth({ request, message }) {
+export function systemHealth({ request, message, getWorkspaceId = () => 'default' }) {
   const dialog = byId('system-health-dialog')
   const pill = byId('system-health-open')
   const status = byId('system-health-status')
@@ -14,6 +14,76 @@ export function systemHealth({ request, message }) {
   const checks = byId('system-health-checks')
   const envList = byId('system-health-env')
   const sandboxList = byId('system-health-sandboxes')
+  const riskSection = byId('security-reports')
+  const riskStatus = byId('security-report-status')
+  const riskSelect = byId('security-report-select')
+  const riskGenerate = byId('security-report-generate')
+  let riskReports = []
+  let riskWorkspace = ''
+
+  function renderSecurityReport() {
+    const report = riskReports.find(entry => String(entry.id) === riskSelect.value)
+    const findings = byId('security-report-findings')
+    const coverage = byId('security-report-coverage')
+    findings.replaceChildren()
+    coverage.hidden = !report
+    riskStatus.textContent = report ? `${report.findings.length} findings` : 'No saved reports.'
+    if (!report) return
+    for (const finding of report.findings) {
+      const entry = document.createElement('li')
+      entry.className = 'system-health-check'
+      entry.dataset.level = finding.severity === 'warning' ? 'warning' : 'skipped'
+      const title = document.createElement('strong')
+      title.textContent = `${finding.category} · ${finding.severity}`
+      const reason = document.createElement('p')
+      const location = [finding.workflow_id, finding.revision && `revision ${finding.revision}`,
+        finding.node_id, finding.resource_id].filter(Boolean).join(' · ')
+      reason.textContent = location ? `${finding.message} (${location})` : finding.message
+      const fix = document.createElement('p')
+      fix.className = 'system-health-fix'
+      fix.textContent = finding.remediation
+      entry.append(title, reason, fix)
+      findings.append(entry)
+    }
+    const counts = report.coverage
+    byId('security-report-counts').textContent =
+      `${counts.workflows_examined} workflows · ${counts.webhooks_examined} webhooks · ${counts.apps_examined} apps`
+      + (counts.truncated ? ' · Coverage limited' : '')
+      + (counts.unreadable_revisions ? ` · ${counts.unreadable_revisions} unreadable revisions` : '')
+      + (counts.findings_omitted ? ` · ${counts.findings_omitted} findings omitted` : '')
+    byId('security-report-exclusions').replaceChildren(...report.not_evaluated.map(control => {
+      const row = document.createElement('li')
+      row.textContent = control
+      return row
+    }))
+  }
+
+  function showSecurityReports(reports) {
+    riskReports = reports
+    riskSelect.replaceChildren(...reports.map(report => new Option(
+      `#${report.id} · ${new Date(report.created_at).toLocaleString()}`, String(report.id))))
+    riskSelect.disabled = !reports.length
+    renderSecurityReport()
+  }
+
+  async function loadSecurityReports() {
+    if (!riskSection) return
+    const role = document.body.dataset.role
+    riskSection.hidden = Boolean(role && role !== 'owner')
+    if (riskSection.hidden) return
+    const workspace = getWorkspaceId()
+    riskWorkspace = workspace
+    riskGenerate.disabled = true
+    showSecurityReports([])
+    try {
+      const { reports } = await request(`/api/system/security-reports?workspace_id=${encodeURIComponent(workspace)}`, undefined, 'GET')
+      if (workspace !== getWorkspaceId() || workspace !== riskWorkspace) return
+      showSecurityReports(reports)
+      riskGenerate.disabled = false
+    } catch (error) {
+      if (workspace === riskWorkspace) riskStatus.textContent = error.message
+    }
+  }
 
   function setStatus(text, error = false) {
     if (!status) return
@@ -179,6 +249,7 @@ export function systemHealth({ request, message }) {
   async function open() {
     if (!dialog) return
     dialog.showModal()
+    loadSecurityReports()
     setStatus('Loading system health…')
     try {
       await refresh()
@@ -190,6 +261,23 @@ export function systemHealth({ request, message }) {
   }
 
   pill?.addEventListener('click', () => { open() })
+  riskSelect?.addEventListener('change', renderSecurityReport)
+  riskGenerate?.addEventListener('click', async () => {
+    const workspace = riskWorkspace
+    if (!workspace || workspace !== getWorkspaceId()) return
+    riskGenerate.disabled = true
+    riskStatus.textContent = 'Checking saved configuration…'
+    try {
+      const report = await request(`/api/system/security-reports?workspace_id=${encodeURIComponent(workspace)}`, {}, 'POST')
+      if (workspace === riskWorkspace && workspace === getWorkspaceId()) {
+        showSecurityReports([report, ...riskReports.filter(entry => entry.id !== report.id)].slice(0, 10))
+      }
+    } catch (error) {
+      if (workspace === riskWorkspace) riskStatus.textContent = error.message
+    } finally {
+      if (workspace === riskWorkspace) riskGenerate.disabled = false
+    }
+  })
   byId('system-health-close')?.addEventListener('click', () => dialog?.close())
   byId('system-health-refresh')?.addEventListener('click', async () => {
     try {

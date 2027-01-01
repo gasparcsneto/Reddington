@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 255 — Review workspace security configuration
+
+As an owner, open **System Health** and choose **Generate security report**. The dashboard shows findings for the current workspace. Open **Audit coverage** to see which configuration was examined. Use **Saved report** to compare the finding list before and after a configuration change.
+
 ## Phase 254 — Allow a workflow to search a conversation
 
 Enable **shared_session_message_search** on an Agent node and save the reader workflow revision. In the thread to be shared, an owner opens **More actions**, chooses **Share thread for search**, and selects the saved reader revision. **Revoke** removes access for future searches. Choose a revision you trust to use the excerpts in its outputs.

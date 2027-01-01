@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Workspace security reports
+
+Phase 255 inspects saved configuration within one workspace snapshot and records a versioned report in the existing audit history. The checks cover ingress configuration, credential references, selected HTTP actions, native table changes and File Vault ingestion. The report lists its coverage and any controls outside the inspection. A review finding calls for examining a configuration choice. The inspection starts no workflows and records no credential values, paths or instruction text. Audit retention determines how long earlier reports are available. [Audited n8n documentation](https://github.com/n8n-io/n8n-docs/blob/10be55e99d76e03522f83ffc954157ffccc6e935/docs/deploy/host-n8n/configure-n8n/security/run-security-audits.md)
+
 ## Search in explicitly shared workflow conversations
 
 Phase 254 binds a thread's sharing grant to a saved reader revision in the same workspace. Only a saved Agent node that explicitly enables the separate shared-message tool can use it. Both primary and fallback model routes must be on loopback. Search checks the active grant, workspace, certified origins and expiry in SQLite before returning bounded excerpts. Its arguments control the search text and result count. A reader revision can use returned excerpts in its outputs. Revocation applies to future reads. Direct-model and harness conversation sharing and wider history navigation have separate scope and validation requirements.

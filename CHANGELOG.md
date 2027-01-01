@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 255 — Save workspace security reports
+
+Owners can generate a passive configuration report from System Health and compare the saved results. The report covers configured ingress, credential references, HTTP actions, native table changes and ingestion from the File Vault.
+
 ## Phase 254 — Share a thread with an approved search workflow
 
 A Studio owner can let a saved workflow revision search a specific thread in its workspace. The Agent needs the shared-session search tool in that revision and a loopback model route. The owner can revoke access from the same dialog.

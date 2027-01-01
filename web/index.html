@@ -290,6 +290,20 @@
     <ul id="system-health-env" class="system-health-env" aria-label="Tracked environment variable names"></ul>
     <h3>Self-check</h3>
     <ol id="system-health-checks" class="system-health-checks" aria-label="Self-check results"></ol>
+    <section id="security-reports" aria-labelledby="security-reports-title">
+      <h3 id="security-reports-title">Workspace security reports</h3>
+      <button id="security-report-generate" type="button" disabled>Generate security report</button>
+      <label for="security-report-select">Saved report
+        <select id="security-report-select" disabled></select>
+      </label>
+      <p id="security-report-status" role="status"></p>
+      <ol id="security-report-findings" class="system-health-checks" aria-label="Security findings"></ol>
+      <details id="security-report-coverage" hidden>
+        <summary>Audit coverage</summary>
+        <p id="security-report-counts"></p>
+        <ul id="security-report-exclusions"></ul>
+      </details>
+    </section>
     <div class="chat-actions">
       <button id="system-health-refresh" type="button">Refresh</button>
       <button id="system-health-self-check" class="primary" type="button">Run Self-Check</button>
