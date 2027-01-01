@@ -1,0 +1,70 @@
+{
+  "scope": "GitHub-hosted independent Linux runners, synthetic workflows, Rust debug build",
+  "pull_request": 451,
+  "reviewed_sha": "184ad8b64aa05fc30517f445979f5a942156db2f",
+  "formal_ci_run": 53207646883,
+  "operational_run": 53211758660,
+  "operational_attempt": 1,
+  "jobs": {
+    "db": 164781981614,
+    "worker": 164781981872
+  },
+  "independent_kernel_boots": true,
+  "mtls_and_privileges_verified": true,
+  "overlay_application_rtt_us": {
+    "samples": 5,
+    "p50": 107448,
+    "p95": 107580
+  },
+  "repetitions": {
+    "H1": {
+      "completed": 3,
+      "run_loads": [2, 4, 8],
+      "completion_p95_ms": [5242, 4841, 4985]
+    },
+    "H2": {
+      "completed": 3,
+      "receipt_reused": true
+    },
+    "H3": {
+      "completed": 3,
+      "fencing_advanced": true,
+      "observed_recovery_ms": [5607, 5626, 5585]
+    },
+    "H4": {
+      "completed": 3,
+      "route_error_ms": [6861, 6860, 6862],
+      "concurrent_local_db_checks": [31, 31, 31]
+    },
+    "H5": {
+      "completed": 3,
+      "same_volume": true,
+      "receipt_reused": true,
+      "resume_after_db_available_ms": [1238, 1230, 1315]
+    },
+    "H6": {
+      "completed": 3,
+      "revoked_identity_refused": true
+    },
+    "H7": {
+      "completed": 0,
+      "status": "first repetition failed after releasing two steps without freeing a run slot",
+      "remaining": 3
+    }
+  },
+  "runner_fixture_and_disconnect_cleanup": {
+    "db": "success",
+    "worker": "success"
+  },
+  "h7_reproduction_and_repair": {
+    "scope": "disposable PostgreSQL 17 and the same Rust fixture over loopback mTLS",
+    "original_error": "Capacity on new submission after two steps",
+    "fixed_repetitions_passed": 3,
+    "open_run_limit": 128,
+    "steps_to_release_one_slot": [129, 129, 129],
+    "completed_runs_per_repetition": 129
+  },
+  "completed_repetitions": 18,
+  "required_repetitions": 21,
+  "qualification": "blocked_pending_full_h1_h7_on_an_approved_fixed_sha"
+}

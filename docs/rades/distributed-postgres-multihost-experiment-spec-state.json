@@ -162,9 +162,9 @@
       "recheck": "Validar o preflight no novo executor delegado antes de ativar o provedor para perfis."
     },
     "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT": {
-      "status": "authorized_multihost_environment_not_configured",
-      "evidence": "docs/phase-1/evidence/distributed-postgres-multihost-experiment-spec.json",
-      "recheck": "Confirmar disponibilidade de dois hosts de teste, rota privada, identidades, credenciais e orçamento autorizados antes de executar H1–H7."
+      "status": "multihost_h7_fix_requires_exact_sha_approval",
+      "evidence": "docs/phase-1/evidence/distributed-postgres-tailnet-attempt.json",
+      "recheck": "Verificar a CI do novo candidato, confirmar o SHA nas duas federações Tailscale e na variável GitHub e executar novamente H1–H7 entre hosts independentes."
     }
   }
 }

@@ -19,7 +19,7 @@ import subprocess
 from threading import Thread
 from time import monotonic, sleep
 
-from postgres_container_smoke import CONTRACT, FIXTURE_SQL, IMAGE, Lab, archive, docker, executable
+from postgres_container_smoke import CONTRACT, FIXTURE_SQL, IMAGE, Lab, archive, docker, executable, exercise_capacity
 from postgres_tls_smoke import openssl
 
 CONTROL_PORT = 7443
@@ -570,7 +570,11 @@ def cases_worker(address, workload):
                     return state if signal_key(state) == expected else None
 
                 state = wait_for(current, 55, "next private fixture action")
-                result = remote_case(workload, case, action, state["parameters"])
+                try:
+                    result = remote_case(workload, case, action, state["parameters"])
+                except RuntimeError:
+                    raise RuntimeError(f"worker fixture failed during {case.upper()} repetition {index + 1} "
+                                       f"action {action}") from None
                 exchange(address, f"/{expected}", result)
     wait_for(lambda: True if exchange(address, "/state")["phase"] == "finish" else None,
              35, "server completion")
@@ -599,7 +603,7 @@ def cases_db(pair, workload, database):
                         last_probe = monotonic()
                     return received
 
-                result = wait_for(reply, 22, "peer fixture action")
+                result = wait_for(reply, 22, f"peer {case.upper()} repetition {index + 1} action {action}")
                 if require_local_connection:
                     require(local_checks > 0, "no concurrent local PostgreSQL probe")
                     result["db_available_checks"] = local_checks
@@ -673,14 +677,11 @@ def cases_db(pair, workload, database):
                     workload.run("case-drain", LIMIT=1)
                     report |= audit(admitted)
                 case "h7":
-                    capacity = workload.run("case-fill", KEY=key)["capacity"]
-                    report = remote("full", KEY=key)
-                    require(report == {"capacity_rejected": True, "replay_reused": True}, "backpressure mismatch")
-                    workload.run("case-drain", LIMIT=2)
-                    require(remote("resumed", KEY=f"{key}-overflow")["reused"] is False, "queue did not resume")
-                    workload.run("case-drain", LIMIT=capacity * 2)
-                    require(workload.run("case-stats")["queued"] == 0, "queue did not drain")
-                    report["capacity"] = capacity
+                    db_before = database.resource_counters()
+                    report = exercise_capacity(key, workload.run, workload.run, remote)
+                    db_after = database.resource_counters()
+                    report["server_cpu_us"] = db_after["cpu_us"] - db_before["cpu_us"]
+                    report["server_memory_peak_bytes"] = db_after["memory_peak_bytes"]
             print(json.dumps({"case": case.upper(), "repetition": index + 1,
                               "elapsed_ms": round((monotonic() - started) * 1000), **report}), flush=True)
     pair.state = {"phase": "finish", "round": None}

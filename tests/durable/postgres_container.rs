@@ -313,7 +313,7 @@ fn postgres_multi_container_contract() {
             emit(json!({"same_volume":true,"receipts_reused":2}));
         }
         "privileges" | "claim" | "foreign" | "takeover" | "stale" | "h1-worker" | "case-claim"
-        | "case-route" | "case-drain" | "case-revoked" => {
+        | "case-route" | "case-drain" | "case-free-slot" | "case-revoked" => {
             let role = env_value("ROLE");
             let (chain, key) = identity(&env_value("ID"));
             let worker = ClientCertificate {
@@ -402,9 +402,17 @@ fn postgres_multi_container_contract() {
                         emit(json!({"steps_committed":1}));
                     }
                 }
-                "case-drain" => {
-                    let limit = env_value("LIMIT").parse::<u32>().unwrap();
-                    assert!((1..=MAX_OPEN_RUNS * 2).contains(&limit));
+                "case-drain" | "case-free-slot" => {
+                    let (limit, queue_probe) = if mode == "case-free-slot" {
+                        let queue = open().unwrap();
+                        let counts = queue.stats().unwrap();
+                        assert_eq!(counts.queued + counts.running, MAX_OPEN_RUNS);
+                        (MAX_OPEN_RUNS * 2, Some(queue))
+                    } else {
+                        let limit = env_value("LIMIT").parse::<u32>().unwrap();
+                        assert!((1..=MAX_OPEN_RUNS * 2).contains(&limit));
+                        (limit, None)
+                    };
                     let mut completed = 0;
                     while completed < limit {
                         let Some(claim) = broker.claim().unwrap() else {
@@ -415,7 +423,16 @@ fn postgres_multi_container_contract() {
                             .unwrap();
                         broker.finish(&claim, &output).unwrap();
                         completed += 1;
+                        if let Some(queue) = &queue_probe {
+                            let counts = queue.stats().unwrap();
+                            if counts.queued + counts.running < MAX_OPEN_RUNS {
+                                assert_eq!(counts.queued + counts.running, MAX_OPEN_RUNS - 1);
+                                emit(json!({"completed_steps":completed}));
+                                return;
+                            }
+                        }
                     }
+                    assert!(queue_probe.is_none(), "no run freed a capacity slot");
                     assert_eq!(completed, limit);
                     emit(json!({"completed_steps":completed}));
                 }
