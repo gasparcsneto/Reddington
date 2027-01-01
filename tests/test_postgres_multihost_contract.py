@@ -133,6 +133,24 @@ class PostgresMultihostContract(unittest.TestCase):
               self.assertRaisesRegex(RuntimeError, r"deadline: private peer discovery \(route does not use overlay interface\)")):
             lab.peer_addresses(Path("/fixture/smoke"), "worker")
 
+    @patch.dict(os.environ, {"GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"})
+    def test_peer_discovery_does_not_poll_routes_for_invalid_node_identity(self):
+        worker = {"HostName": "rdd-pg-worker-42-1", "Tags": ["tag:rades-pg-worker"],
+                  "TailscaleIPs": ["100.64.1.1"]}
+        db = {"HostName": "rdd-pg-db-42-1", "Tags": ["tag:rades-pg-db"],
+              "TailscaleIPs": ["100.64.1.2"]}
+        for local, peer, reason in (
+            ({**worker, "Tags": ["tag:other"]}, db, "worker overlay identity mismatch"),
+            (worker, {**db, "TailscaleIPs": ["192.0.2.1"]}, "db requires one private overlay IPv4 address"),
+        ):
+            status = {"BackendState": "Running", "Self": local, "Peer": {"fixture": peer}}
+            with (self.subTest(reason=reason), patch.object(lab, "sleep") as sleep,
+                  patch.object(lab, "command", return_value=SimpleNamespace(stdout=json.dumps(status).encode())) as command,
+                  self.assertRaisesRegex(lab.TailnetIdentityError, reason)):
+                lab.peer_addresses(Path("/fixture/smoke"), "worker")
+            sleep.assert_not_called()
+            command.assert_called_once()
+
     def test_no_same_boot_or_unbounded_certificate_reaches_disk(self):
         for parcel in ({"boot": "b" * 64, "ca": "b" * 9000}, {"boot": "a" * 64, "ca": ""}):
             with self.subTest(parcel_size=len(parcel["ca"])), self.assertRaises(ValueError):

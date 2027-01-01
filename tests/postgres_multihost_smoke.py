@@ -56,13 +56,22 @@ def run_suffix():
     return "-".join(parts)
 
 
+class TailnetIdentityError(ValueError):
+    """An identity failure that can be reported without printing node details."""
+
+
 def private_address(node, role):
+    if role not in ROLE:
+        raise TailnetIdentityError("unknown overlay role")
     if (node.get("HostName") != f"rdd-pg-{role}-{run_suffix()}"
-            or set(node.get("Tags", ())) != {f"tag:rades-pg-{role}"}):
-        raise ValueError("unexpected node identity")
-    addresses = [IPv4Address(value) for value in node["TailscaleIPs"] if ":" not in value]
+            or set(node.get("Tags") or ()) != {f"tag:rades-pg-{role}"}):
+        raise TailnetIdentityError(f"{role} overlay identity mismatch")
+    try:
+        addresses = [IPv4Address(value) for value in (node.get("TailscaleIPs") or ()) if ":" not in value]
+    except ValueError:
+        raise TailnetIdentityError(f"{role} overlay IPv4 address is malformed") from None
     if len(addresses) != 1 or addresses[0] not in CGNAT:
-        raise ValueError("expected a single private IPv4 overlay address")
+        raise TailnetIdentityError(f"{role} requires one private overlay IPv4 address")
     return str(addresses[0])
 
 
@@ -753,7 +762,7 @@ def main():
                 shutil.rmtree(root)
     except (subprocess.SubprocessError, OSError, ValueError, RuntimeError) as error:
         # Low-level diagnostics can contain private addresses. Only our bounded labels are emitted.
-        label = str(error) if type(error) is RuntimeError else type(error).__name__
+        label = str(error) if type(error) in (RuntimeError, TailnetIdentityError) else type(error).__name__
         parser.exit(1, f"multi-host fixture: {label}\n")
 
 
