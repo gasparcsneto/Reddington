@@ -25,6 +25,6 @@ A atestação é uma verificação administrativa da política. O proprietário 
 
 ## Revisão independente e prova real
 
-O lançador exige `actor` e `triggering_actor` iguais a `reddington-rades-hermes-qualifier[bot]` no run criado. Se a publicação tiver sido confirmada e a API ainda estiver propagando a execução, `python3 -B -m rades.hermes_app_launcher --inspect-run` recupera a evidência sem chave ou novo push.
+O lançador exige `actor` e `triggering_actor` iguais a `reddington-rades-hermes-qualifier[bot]` no run criado. O lançador registra a aceitação do push e a revogação do token antes de consultar o ref e o run com tentativas de leitura limitadas. Se a API ainda não exibir o ref ou o run, `python3 -B -m rades.hermes_app_launcher --inspect-run` recupera a evidência sem chave ou novo push. Um SHA divergente ou múltiplos runs continuam bloqueando a confirmação.
 
 O job de medição do run de qualificação emite a frase exata para a aprovação de `gasparcsneto` em `rades-hermes-approved`. A frase vincula SHA, run, tentativa, perfil e os dois digests. Depois da aprovação autenticada, a qualificação reconstitui privadamente e verifica o candidato para realizar o turno real, com scratch isolado, bundle somente leitura, 1 CPU, 2 GiB, zero swap e 64 PIDs. A prova também cobre cancelamento durante a geração, encerramento da árvore, recuperação no mesmo slot e limpeza. [Workflow de qualificação aprovado pela CI](https://github.com/gasparcsneto/Reddington/blob/f565d6dc575c9c11a4b0b2439eb1ea91f6b3a8f1/.github/workflows/hermes-qualification.yml)

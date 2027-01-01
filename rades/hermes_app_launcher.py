@@ -337,9 +337,6 @@ def push(root, hooks, token):
     records = [line for line in result.stdout.splitlines() if b"\t" in line]
     if len(records) != 1 or not records[0].startswith(f"*\t{CANDIDATE}:{REF}\t".encode()):
         raise Refused("qualification_ref_creation_unconfirmed")
-    ref = current_ref()
-    if not ref or ref["ref"] != REF or ref["object"]["sha"] != CANDIDATE:
-        raise Refused("qualification_ref_verification_failed")
 
 
 def install_and_push(jwt, root, hooks):
@@ -366,10 +363,20 @@ def install_and_push(jwt, root, hooks):
                 raise Refused("token_revocation_unconfirmed_check_app_key_and_expiry") from None
 
 
+def verify_qualification_ref():
+    for attempt in range(8):
+        ref = current_ref()
+        if ref is not None:
+            if ref["ref"] != REF or ref["object"]["sha"] != CANDIDATE:
+                raise Refused("qualification_ref_verification_failed")
+            return
+        if attempt < 7:
+            time.sleep(4)
+    raise Refused("qualification_ref_not_yet_reported")
+
+
 def operational_run():
-    ref = current_ref()
-    if not ref or ref["ref"] != REF or ref["object"]["sha"] != CANDIDATE:
-        raise Refused("qualification_ref_verification_failed")
+    verify_qualification_ref()
     query = urlencode({"head_sha": CANDIDATE, "branch": BRANCH, "event": "push", "per_page": 10})
     endpoint = REPO_API + f"/actions/workflows/{WORKFLOW}/runs?" + query
     for _ in range(8):
@@ -435,8 +442,10 @@ def main():
                 key_file.unlink(missing_ok=True)
             check_app(jwt)
             install_and_push(jwt, root, hooks)
+        print(json.dumps({"status": "push_accepted_token_revoked", "candidate": CANDIDATE, "ref": REF}, sort_keys=True))
+        run = operational_run()
         print(json.dumps({"status": "ref_created_token_revoked", "candidate": CANDIDATE, "ref": REF}, sort_keys=True))
-        print(json.dumps(operational_run(), sort_keys=True))
+        print(json.dumps(run, sort_keys=True))
         return 0
     except (Refused, attest.InvalidAttestation) as error:
         print(json.dumps({"status": "blocked", "reason": str(error)}))
