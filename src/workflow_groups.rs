@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 pub const IR_VERSION: u32 = 26;
 pub const MAX_GROUPS: usize = 40;
 const MAX_TITLE: usize = 120;
+const MAX_DESCRIPTION: usize = 280;
 const MIN_WIDTH: i32 = 160;
 const MIN_HEIGHT: i32 = 120;
 const MAX_WIDTH: i32 = 2_400;
@@ -40,6 +41,10 @@ impl GroupColor {
 pub struct CanvasGroup {
     pub id: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub collapsed: bool,
     #[serde(default)]
     pub color: GroupColor,
     pub x: i32,
@@ -55,6 +60,12 @@ impl CanvasGroup {
         }
         if !valid_text(&self.title, MAX_TITLE, false) || contains_secret_material(&self.title) {
             return Err(Error::Invalid("invalid canvas group title".into()));
+        }
+        if !self.description.is_empty()
+            && (!valid_text(&self.description, MAX_DESCRIPTION, false)
+                || contains_secret_material(&self.description))
+        {
+            return Err(Error::Invalid("invalid canvas group description".into()));
         }
         if self.x.abs() > MAX_COORD || self.y.abs() > MAX_COORD {
             return Err(Error::Invalid(

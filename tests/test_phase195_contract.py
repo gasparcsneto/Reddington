@@ -22,12 +22,19 @@ class StickyNoteContract(unittest.TestCase):
         self.assertIn("card(note, false)", notes)
         self.assertIn("annotations.openNotes()", read("web/editor.js"))
 
-    def test_ci_runs_both_smokes_and_parity_remains_partial(self):
+    def test_ci_runs_notes_and_group_contracts_and_matrix_cites_them(self):
         smoke = "python3 tests/studio_phase195_markdown_sticky_notes_smoke.py"
         steps = [line.strip() for line in read(".github/workflows/phase-0.yml").splitlines()]
         self.assertIn(smoke, steps)
         self.assertIn(smoke + " --browser", steps)
-        self.assertIn("| Sticky notes and canvas groups | Partial |", read("docs/PARITY_MATRIX.md"))
+        self.assertIn("python3 tests/studio_phase29_api_smoke.py", steps)
+        row = next(line for line in read("docs/PARITY_MATRIX.md").splitlines()
+                   if line.startswith("| Sticky notes and canvas groups |"))
+        self.assertIn("| Has |", row)
+        for evidence in ("src/workflow_groups.rs", "web/canvas-groups.js",
+                         "tests/studio_phase29_api_smoke.py",
+                         "tests/studio_phase195_markdown_sticky_notes_smoke.py"):
+            self.assertIn(f"`{evidence}`", row)
 
 
 if __name__ == "__main__":

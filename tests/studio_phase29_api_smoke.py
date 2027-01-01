@@ -319,7 +319,9 @@ def main():
             )
             publish(base, grouped)
             saved = call(base, "/api/workflows/phase29-groups")
-            assert saved["workflow"]["groups"][0]["id"] == "group-store", saved
+            assert saved["workflow"]["groups"] == [group_frame()], saved
+            disclosure = {**group_frame(title="Storage & Alerts"),
+                          "description": "Review <alerts> before shipping.", "collapsed": True}
             updated = table_workflow(
                 "phase29-groups",
                 {
@@ -328,9 +330,9 @@ def main():
                     "limit": 50,
                     "auto_create": True,
                 },
-                groups=[group_frame(title="Storage & Alerts"), group_frame("group-ai", "Web Ingestion")],
+                groups=[disclosure, group_frame("group-ai", "Web Ingestion")],
             )
-            call(
+            updated_revision = call(
                 base,
                 scoped("/api/workflows"),
                 method="POST",
@@ -341,6 +343,12 @@ def main():
                     "version_note": "Add canvas groups",
                 },
             )
+            loaded_groups = call(base, "/api/workflows/phase29-groups")["workflow"]["groups"]
+            assert loaded_groups == updated["groups"], loaded_groups
+            for invalid in ("x" * 281, "first line\nnext line"):
+                malformed = {**updated, "groups": [{**disclosure, "description": invalid}]}
+                rejected = publish(base, malformed, expected_revision=updated_revision["revision"], status=400)
+                assert rejected["message"] == "invalid canvas group description", rejected
             versions = call(base, "/api/workflows/phase29-groups/versions")
             assert len(versions) >= 2, versions
             diff = call(
@@ -349,12 +357,13 @@ def main():
             )
             encoded_diff = json.dumps(diff)
             assert "group-ai" in encoded_diff or diff.get("added_groups") or diff.get("modified_groups"), diff
+            assert disclosure in diff["modified_groups"], diff
             restored = call(
                 base,
                 f"/api/workflows/phase29-groups/versions/{versions[-1]['version']}/restore",
                 method="POST",
             )
-            assert restored["revision"]["workflow"]["groups"], restored
+            assert restored["revision"]["workflow"]["groups"] == [group_frame()], restored
 
             bundle = call(base, f"/api/workspaces/{WORKSPACE}/bundle")
             exported = next(item for item in bundle["workflows"] if item["id"] == "phase29-groups")

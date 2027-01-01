@@ -58,7 +58,7 @@ import { edgeInsert } from './edge-insert.js'
 import { runProfiler } from './run-profiler.js'
 import { dataTableStudio } from './data-table-studio.js'
 import { tablesManager } from './tables-manager.js'
-import { canvasGroups } from './canvas-groups.js'
+import { canvasGroups, COLLAPSED_GROUP_HEIGHT } from './canvas-groups.js'
 import { nodePalette } from './node-palette.js'
 import { systemHealth } from './system-health.js'
 import { expressionPicker } from './expression-picker.js'
@@ -144,6 +144,8 @@ let webExtractNode
 let dataTableNode
 let tablesStore
 let canvasGroupFrames
+let foldedNodes = new Map()
+let foldedDocument
 let studioHealth
 let edgeInsertUi
 let profiler
@@ -892,11 +894,13 @@ function jumpToNode(id) {
   const node = state.doc?.nodes.find(item => item.id === id)
   if (!node) return
   views.apply('canvas')
-  if (state.selected !== node.id) select(node)
+  const group = foldedNodes.get(id)
+  if (group) canvasGroupFrames.focusDisclosure(group.id)
+  else if (state.selected !== node.id) select(node)
   else renderInspector()
-  const pos = point(node)
+  const pos = group ?? point(node)
   const rect = viewport.getBoundingClientRect()
-  view.x = rect.width / 2 - (pos.x + 100) * view.scale
+  view.x = rect.width / 2 - (pos.x + (group ? group.width / 2 : 100)) * view.scale
   view.y = rect.height / 2 - (pos.y + 40) * view.scale
   applyView()
 }
@@ -905,15 +909,17 @@ function focusTraceNode(id) {
   const node = state.doc?.nodes.find(item => item.id === id)
   if (!node) return
   if (views.mode() === 'chat') views.apply('split')
-  if (state.selected !== node.id) select(node)
+  const group = foldedNodes.get(id)
+  if (group) canvasGroupFrames.focusDisclosure(group.id)
+  else if (state.selected !== node.id) select(node)
   else renderInspector()
-  const pos = point(node)
+  const pos = group ?? point(node)
   const rect = viewport.getBoundingClientRect()
-  view.x = rect.width / 2 - (pos.x + 100) * view.scale
+  view.x = rect.width / 2 - (pos.x + (group ? group.width / 2 : 100)) * view.scale
   view.y = rect.height / 2 - (pos.y + 40) * view.scale
   applyView()
   viewport?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  document.querySelector('.inspector')?.scrollIntoView({ block: 'nearest' })
+  if (!group) document.querySelector('.inspector')?.scrollIntoView({ block: 'nearest' })
 }
 
 function fitGraph() {
@@ -925,6 +931,7 @@ function fitGraph() {
   let maxX = -Infinity
   let maxY = -Infinity
   for (const node of state.doc.nodes) {
+    if (foldedNodes.has(node.id)) continue
     const pos = point(node)
     minX = Math.min(minX, pos.x)
     minY = Math.min(minY, pos.y)
@@ -935,7 +942,7 @@ function fitGraph() {
     minX = Math.min(minX, group.x)
     minY = Math.min(minY, group.y)
     maxX = Math.max(maxX, group.x + group.width)
-    maxY = Math.max(maxY, group.y + group.height)
+    maxY = Math.max(maxY, group.y + (group.collapsed ? COLLAPSED_GROUP_HEIGHT : group.height))
   }
   const pad = 72
   const scale = clamp(
@@ -971,16 +978,41 @@ function wirePath(from, to) {
 
 function drawWires() {
   wires.replaceChildren()
+  const byId = new Map(state.doc.nodes.map(node => [node.id, node]))
+  const groupPorts = new Map()
+  const projected = []
+  // Give each boundary connection a stable slot in the stored edge order.
+  function reserve(group, side) {
+    if (!group) return null
+    if (!groupPorts.has(group)) groupPorts.set(group, { input: 0, output: 0 })
+    return { group, side, slot: groupPorts.get(group)[side]++ }
+  }
+  function anchor(port) {
+    const { group, side, slot } = port
+    const count = groupPorts.get(group)[side]
+    return {
+      x: group.x + (side === 'output' ? group.width : 0),
+      y: group.y + 8 + (COLLAPSED_GROUP_HEIGHT - 16) * (slot + 1) / (count + 1),
+    }
+  }
   for (const edge of state.doc.edges) {
-    const source = state.doc.nodes.find((node) => node.id === edge.from)
-    const target = state.doc.nodes.find((node) => node.id === edge.to)
+    const source = byId.get(edge.from)
+    const target = byId.get(edge.to)
     if (!source || !target) continue
-    const start = outputAnchor(source, edge.from_port)
-    const end = inputAnchor(target, edge.to_port)
+    const fromGroup = foldedNodes.get(source.id)
+    const toGroup = foldedNodes.get(target.id)
+    if (fromGroup && fromGroup === toGroup) continue
+    projected.push({ edge, source, target, from: reserve(fromGroup, 'output'), to: reserve(toGroup, 'input') })
+  }
+  for (const { edge, source, target, from, to } of projected) {
+    const start = from ? anchor(from) : outputAnchor(source, edge.from_port)
+    const end = to ? anchor(to) : inputAnchor(target, edge.to_port)
     const wire = document.createElementNS(svg, 'path')
     wire.setAttribute('d', wirePath(start, end))
     if (edge.from_port) wire.dataset.branch = edge.from_port
     if (edge.to_port) wire.dataset.toPort = edge.to_port
+    if (from) wire.dataset.fromGroup = from.group.id
+    if (to) wire.dataset.toGroup = to.group.id
     wires.append(wire)
   }
   if (connecting?.preview) wires.append(connecting.preview)
@@ -1178,8 +1210,24 @@ function selectedOrigins() {
 
 function draw() {
   if (!state.doc) return
+  const previousFolded = foldedDocument === state.doc ? foldedNodes : new Map()
+  foldedNodes = canvasGroupFrames?.foldedNodes() ?? new Map()
+  foldedDocument = state.doc
+  if (foldedNodes.size) {
+    if (connecting && (foldedNodes.has(connecting.node.id)
+      || connecting.targets.some(port => foldedNodes.has(port.dataset.node)))) finishConnect(false)
+    for (const id of foldedNodes.keys()) {
+      if (!previousFolded.has(id)) state.selection.delete(id)
+    }
+    if (foldedNodes.has(state.selected)) {
+      state.selected = [...state.selection].find(id => !foldedNodes.has(id))
+        ?? state.doc.nodes.find(node => !foldedNodes.has(node.id))?.id ?? null
+      if (state.selected) state.selection.add(state.selected)
+    }
+  }
   graph.replaceChildren()
   for (const node of state.doc.nodes) {
+    if (foldedNodes.has(node.id)) continue
     const element = document.createElement('button')
     element.type = 'button'
     element.className = node.id === failedNodeHalo ? 'graph-node dlq-failed' : 'graph-node'
@@ -1499,6 +1547,12 @@ function draw() {
       ergonomics?.record()
       const [x, y] = direction[event.key]
       moveSelectedNodes(selectedOrigins(), x, y)
+      if (state.doc.groups?.some(group => group.collapsed)) {
+        draw()
+        const group = foldedNodes.get(node.id)
+        if (group) canvasGroupFrames.focusDisclosure(group.id)
+        else graph.querySelector(`[data-node="${CSS.escape(node.id)}"]`)?.focus({ preventScroll: true })
+      }
     }))
     element.addEventListener('pointerdown', action((start) => {
       // Modified clicks toggle membership rather than starting a drag. Buttons
@@ -1519,7 +1573,10 @@ function draw() {
         }
         moveSelectedNodes(origins, dx, dy)
       }
-      element.onlostpointercapture = () => { element.onpointermove = null }
+      element.onlostpointercapture = () => {
+        element.onpointermove = null
+        if (dragged && state.doc.groups?.some(group => group.collapsed)) draw()
+      }
     }))
     graph.append(element)
   }
@@ -4391,6 +4448,7 @@ edgeInsertUi = edgeInsert({
   point,
   outputAnchor,
   inputAnchor,
+  isFolded: (id) => foldedNodes.has(id),
   defaultConfig: defaultConfigForKind,
   bumpForKind,
   selectNode: (id) => {
@@ -4415,6 +4473,7 @@ canvasGroupFrames = canvasGroups({
   markDirty,
   bumpSchema,
   draw,
+  redrawWires: drawWires,
   view,
 })
 canvasGroupFrames.bindShortcut()

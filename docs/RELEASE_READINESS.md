@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Canvas group descriptions and collapse
+
+Group descriptions are plain text up to 280 UTF-8 bytes. Existing workflows load with empty descriptions and expanded groups. A collapsed group uses the saved frame bounds to find its members. In overlapping collapsed frames, the first frame in the workflow owns the projection. The header retains connections to nodes outside the group. Expand the frame before inserting a node on a connection that touches a hidden member. The layout metadata has no effect on the execution graph.
+
 ## Bulk history replay
 
 Phase 250 adds bounded sequential template loops to the local workflow allowlist. Parallel loops, code and model loops, and any new combination with a callback Wait remain excluded. The replay checks the full saved graph and uses the original input and revision. The same SQLite transaction checks the source's effect receipts and legacy effect records, admits the new run, and records the result for that target. Pending, uncertain or previously confirmed effects block replay. A receipt for a request that never left the worker does not block an otherwise eligible graph. The existing single-run and dead-letter actions have their own policies.
