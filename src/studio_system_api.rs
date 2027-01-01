@@ -2,19 +2,27 @@
 use crate::identity::{self, Access};
 use crate::studio_triggers_api;
 use crate::{ApiResult, Store, db};
-use axum::extract::State;
+use axum::extract::{RawQuery, State};
+use axum::http::StatusCode;
 use axum::http::header::CONTENT_TYPE;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use reddington::access_roles::StudioRole;
 use reddington::model::Error;
 use reddington::studio_system::{SelfCheckReport, SystemHealth};
+use reddington::studio_workspaces::resolve_workspace_id;
+use serde_json::{Value, json};
 
 pub fn routes() -> Router<Store> {
     Router::new()
         .route("/api/system/health", get(system_health))
         .route("/api/system/self-check", post(system_self_check))
         .route("/api/system/metrics", get(system_metrics))
+        .route(
+            "/api/system/security-reports",
+            get(list_security_reports).post(create_security_report),
+        )
 }
 
 fn operator(access: &Access, identity: &identity::Config) -> Result<(), Error> {
@@ -29,6 +37,66 @@ fn operator(access: &Access, identity: &identity::Config) -> Result<(), Error> {
         return Err(Error::Forbidden);
     }
     Ok(())
+}
+
+async fn owner_report<T: Send + 'static>(
+    store: Store,
+    identity: identity::Config,
+    access: Access,
+    query: Option<&str>,
+    operation: impl FnOnce(&mut reddington::sqlite::SqliteStore, &str) -> Result<T, Error>
+    + Send
+    + 'static,
+) -> ApiResult<T> {
+    operator(&access, &identity)?;
+    if access.studio_role() != Some(StudioRole::Owner) {
+        return Err(Error::Forbidden.into());
+    }
+    let workspace = crate::studio_live_api::query_value(query, "workspace_id")
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            Error::Invalid("security reports require an explicit workspace_id".into())
+        })?;
+    let workspace = resolve_workspace_id(Some(&workspace))?;
+    db(store, move |store| match identity {
+        Some(identity) => identity.with_live_operator(&access, |_| operation(store, &workspace)),
+        None => operation(store, &workspace),
+    })
+    .await
+}
+
+async fn list_security_reports(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let reports = owner_report(
+        store,
+        identity,
+        access,
+        query.as_deref(),
+        |store, workspace| store.security_reports(workspace),
+    )
+    .await?;
+    Ok(Json(json!({"reports": reports})))
+}
+
+async fn create_security_report(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<(StatusCode, Json<Value>)> {
+    let report = owner_report(
+        store,
+        identity,
+        access,
+        query.as_deref(),
+        |store, workspace| store.create_security_report(workspace, crate::now_ms()),
+    )
+    .await?;
+    Ok((StatusCode::CREATED, Json(report)))
 }
 
 async fn system_health(

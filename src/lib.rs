@@ -96,6 +96,7 @@ pub mod studio_dlq;
 pub mod studio_doctor;
 pub mod studio_expressions;
 pub mod studio_packages;
+pub mod studio_security_reports;
 pub mod studio_system;
 pub mod studio_triggers;
 pub mod studio_workspaces;

@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Workspace security reports
+
+Phase 255 inspects saved configuration within one workspace snapshot and records a versioned report in the existing audit history. The checks cover ingress configuration, credential references, selected HTTP actions, native table changes and File Vault ingestion. The report lists its coverage and any controls outside the inspection. A review finding calls for examining a configuration choice. The inspection starts no workflows and records no credential values, paths or instruction text. Audit retention determines how long earlier reports are available. [Audited n8n documentation](https://github.com/n8n-io/n8n-docs/blob/10be55e99d76e03522f83ffc954157ffccc6e935/docs/deploy/host-n8n/configure-n8n/security/run-security-audits.md)
+
 ## Canvas group descriptions and collapse
 
 Group descriptions are plain text up to 280 UTF-8 bytes. Existing workflows load with empty descriptions and expanded groups. A collapsed group uses the saved frame bounds to find its members. In overlapping collapsed frames, the first frame in the workflow owns the projection. The header retains connections to nodes outside the group. Expand the frame before inserting a node on a connection that touches a hidden member. The layout metadata has no effect on the execution graph.

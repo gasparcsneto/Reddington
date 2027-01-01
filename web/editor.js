@@ -511,7 +511,7 @@ n8nShell({
     }
   }),
 })
-studioHealth = systemHealth({ request, message })
+studioHealth = systemHealth({ request, message, getWorkspaceId: () => live?.currentWorkspace()?.id ?? 'default' })
 mapper = expressionPicker({
   request,
   scoped,

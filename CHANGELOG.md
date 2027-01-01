@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 255 — Save workspace security reports
+
+Owners can generate a passive configuration report from System Health and compare the saved results. The report covers configured ingress, credential references, HTTP actions, native table changes and ingestion from the File Vault.
+
 ## Phase 251 — Describe and collapse canvas groups
 
 Canvas groups can save a description and collapse into a header. Connections to the surrounding workflow remain visible. Expanding or undoing restores the original view and leaves execution unchanged.

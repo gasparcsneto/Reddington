@@ -5,7 +5,8 @@ const config = JSON.parse(process.env.REDDINGTON_PHASE194)
 const signs = { ok: 'PASS', warning: 'WARN', skipped: 'SKIP' }
 
 async function main() {
-  const browser = await chromium.launch()
+  const browser = await chromium.launch(process.env.REDDINGTON_TEST_CHROMIUM
+    ? { executablePath: process.env.REDDINGTON_TEST_CHROMIUM, args: ['--no-sandbox'] } : {})
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
     await page.goto(config.base + '/', { waitUntil: 'networkidle' })
@@ -44,6 +45,22 @@ async function main() {
       await route.fulfill({ response, json: report })
     }, { times: 1 })
     await check('skipped')
+    await open()
+    const generated = page.waitForResponse(response =>
+      new URL(response.url()).pathname === '/api/system/security-reports' && response.request().method() === 'POST')
+    await health.getByRole('button', { name: 'Generate security report' }).click()
+    const response = await generated
+    assert.equal(response.status(), 201)
+    const report = await response.json()
+    assert.equal(report.workspace_id, 'default')
+    assert.equal(report.report_version, 1)
+    await health.getByText(`${report.findings.length} findings`, { exact: true }).waitFor()
+    await health.getByText('Audit coverage', { exact: true }).click()
+    assert.ok((await health.locator('#security-report-counts').textContent()).includes('workflows'))
+    await health.getByRole('button', { name: 'Close', exact: true }).click()
+    await page.reload({ waitUntil: 'networkidle' })
+    await open()
+    await health.locator(`#security-report-select option[value="${report.id}"]`).waitFor({ state: 'attached' })
   } finally {
     await browser.close()
   }
