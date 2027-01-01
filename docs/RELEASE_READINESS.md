@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Message actions while a reply is open
+
+Phase 258 redraws the active message list when streaming starts. The browser guards Undo and Edit while the same thread is streaming. The server still checks whether the thread has a reply pending and whether the requested message can be changed. The Chromium regression holds the real request open and verifies that actions return on the saved transcript.
+
 ## Server resources and diagnostic downloads
 
 Phase 257 samples the Rust server process on Linux. Queue workers in that same process contribute to CPU and RAM. Supervisors, separate worker processes and child processes have their own resource usage. The dashboard shows CPU as a percentage of one core between samples and can exceed 100% when the server uses multiple threads. Outside Linux or if a reading fails, the affected measurement is unavailable. The collector uses OS counters without starting a polling service.

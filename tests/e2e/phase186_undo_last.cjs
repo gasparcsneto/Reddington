@@ -14,9 +14,9 @@ async function main() {
     const open = async id => {
       await page.locator(`.cloudroom-thread[data-session="${id}"] .cloudroom-thread-title`).click()
     }
-    const messages = page.locator('#cloudroom-messages .cloudroom-message > p')
+    const messages = page.locator('#cloudroom-messages .cloudroom-message[data-message] > p')
     const shows = texts => page.waitForFunction(expected =>
-      JSON.stringify([...document.querySelectorAll('#cloudroom-messages .cloudroom-message > p')].map(item => item.textContent)) === expected,
+      JSON.stringify([...document.querySelectorAll('#cloudroom-messages .cloudroom-message[data-message] > p')].map(item => item.textContent)) === expected,
     JSON.stringify(texts))
     const button = name => page.locator('#cloudroom-messages').getByRole('button', { name, exact: true })
 
@@ -32,8 +32,28 @@ async function main() {
       assert.equal(await button(name).count(), 1)
       assert.equal(await button(name).locator('xpath=ancestor::article/p').textContent(), 'Second p186')
     }
-    await button('Ask again').click()
+    const streamUrl = url => url.pathname === `/api/chat/sessions/${config.thread}/messages/stream`
+    let releaseStream
+    const gate = new Promise(resolve => { releaseStream = resolve })
+    await page.route(streamUrl, async route => {
+      await gate
+      await route.continue()
+    }, { times: 1 })
+    const streamRequested = page.waitForRequest(request => streamUrl(new URL(request.url())))
+    try {
+      await button('Ask again').click()
+      await streamRequested
+      await shows(['First p186', 'One.'])
+      for (const label of ['Undo', 'Edit', 'Ask again']) {
+        assert.equal(await button(label).count(), 0, `${label} is unavailable during a reply`)
+      }
+    } finally {
+      releaseStream()
+    }
     await shows(['First p186', 'One.', 'Second p186', 'Another answer.'])
+    const lastUser = button('Undo').locator('xpath=ancestor::article')
+    assert.equal(await lastUser.locator('p').first().textContent(), 'Second p186')
+    const lastMessageId = await lastUser.getAttribute('data-message')
 
     // What is being written is not written over.
     await page.fill('#cloudroom-prompt', 'Half a thought')
@@ -42,7 +62,12 @@ async function main() {
     assert.equal(await page.inputValue('#cloudroom-prompt'), 'Half a thought')
     assert.equal(await messages.count(), 4)
     await page.fill('#cloudroom-prompt', '')
+    const takenBack = page.waitForResponse(response => response.request().method() === 'POST' &&
+      new URL(response.url()).pathname === `/api/chat/sessions/${config.thread}/undo`)
     await button('Undo').click()
+    const receipt = await takenBack
+    assert.equal(receipt.request().postDataJSON().message_id, lastMessageId)
+    assert.equal(receipt.status(), 200)
     await shows(['First p186', 'One.'])
     assert.equal(await page.inputValue('#cloudroom-prompt'), 'Second p186')
     await page.fill('#cloudroom-prompt', 'Second p186, changed')
