@@ -863,6 +863,10 @@ impl SqliteStore {
 
     pub fn list_chat_messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         load_session(self, session_id)?;
+        self.read_chat_messages(session_id)
+    }
+
+    fn read_chat_messages(&self, session_id: &str) -> Result<Vec<ChatMessage>> {
         let mut statement = self.connection.prepare(&format!(
             "{MESSAGE_SELECT} WHERE session_id=?1 ORDER BY created_at, id"
         ))?;
@@ -1268,12 +1272,61 @@ impl SqliteStore {
     }
 
     pub fn export_chat_session(&self, id: &str, format: &str) -> Result<(String, String)> {
-        let detail = self.chat_session_detail(id)?;
+        self.export_chat_session_scoped(id, format, None)
+    }
+
+    pub fn export_chat_session_scoped(
+        &self,
+        id: &str,
+        format: &str,
+        workspace_id: Option<&str>,
+    ) -> Result<(String, String)> {
+        use crate::workspace_vars::{
+            assert_known_variable_export_hygiene, assert_known_variable_export_text,
+        };
+
+        if !matches!(format, "json" | "jsonl" | "markdown" | "") {
+            return Err(Error::Invalid(
+                "format must be markdown, json or jsonl".into(),
+            ));
+        }
+        let workspace_id = workspace_id
+            .map(|id| resolve_workspace_id(Some(id)))
+            .transpose()?;
+        // Read the workspace, transcript and sensitive values in the same
+        // snapshot, including when another connection writes new versions.
+        let snapshot = self.connection.unchecked_transaction()?;
+        let session = load_session(self, id)?;
+        if workspace_id.is_some_and(|expected| expected != session.workspace_id) {
+            return Err(Error::NotFound);
+        }
+        let messages = self.read_chat_messages(id)?;
+        let variables = self.list_workspace_variables(&session.workspace_id)?;
+        snapshot.commit()?;
+        let detail = ChatSessionDetail { session, messages };
         match format {
-            "json" => {
-                let body = serde_json::to_string_pretty(&detail)
-                    .map_err(|error| Error::Storage(error.to_string()))?;
-                Ok(("application/json; charset=utf-8".into(), body))
+            "json" | "jsonl" => {
+                let value = serde_json::to_value(&detail)
+                    .map_err(|_| Error::Storage("chat export could not be encoded".into()))?;
+                assert_known_variable_export_hygiene(&variables, &value)?;
+                drop(value);
+                let (media_type, encoded) = if format == "jsonl" {
+                    (
+                        "application/x-ndjson; charset=utf-8",
+                        serde_json::to_string(&detail),
+                    )
+                } else {
+                    (
+                        "application/json; charset=utf-8",
+                        serde_json::to_string_pretty(&detail),
+                    )
+                };
+                let mut body = encoded
+                    .map_err(|_| Error::Storage("chat export could not be encoded".into()))?;
+                if format == "jsonl" {
+                    body.push('\n');
+                }
+                Ok((media_type.into(), body))
             }
             "markdown" | "" => {
                 let mut body = format!("# {}\n\n", detail.session.title);
@@ -1281,6 +1334,21 @@ impl SqliteStore {
                     "- session: `{}`\n- mode: `{}`\n- workspace: `{}`\n\n",
                     detail.session.id, detail.session.mode, detail.session.workspace_id
                 ));
+                let purpose = detail.session.purpose.as_deref().unwrap_or_default();
+                if !purpose.is_empty() {
+                    body.push_str("- purpose: ");
+                    for character in purpose.chars() {
+                        if character.is_ascii_punctuation() {
+                            body.push('\\');
+                        }
+                        body.push(if character.is_control() {
+                            ' '
+                        } else {
+                            character
+                        });
+                    }
+                    body.push_str("\n\n");
+                }
                 for message in &detail.messages {
                     body.push_str(&format!("## {}\n\n{}\n\n", message.role, message.content));
                     if !message.trace_nodes.is_empty() {
@@ -1294,9 +1362,10 @@ impl SqliteStore {
                         body.push('\n');
                     }
                 }
+                assert_known_variable_export_text(&variables, &[&body, purpose])?;
                 Ok(("text/markdown; charset=utf-8".into(), body))
             }
-            _ => Err(Error::Invalid("format must be markdown or json".into())),
+            _ => unreachable!("export format already validated"),
         }
     }
 

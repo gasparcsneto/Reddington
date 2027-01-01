@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 253 — Protect conversation exports
+
+Conversation exports check recognizable credentials and known sensitive literals from the thread's workspace. The Chat menu can download one session as JSONL, preserving its text, metadata and references. Markdown exports include the saved thread purpose.
+
 ## Phase 252 — Give chat threads a saved purpose
 
 The first message supplies a short title and purpose when the thread has no manual value. Edit or clear the purpose from the Studio menu. The existing local title suggestion remains optional and preserves a rename made while it was waiting.

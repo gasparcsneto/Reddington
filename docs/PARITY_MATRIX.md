@@ -382,7 +382,7 @@ Rows group related capabilities, so the counts weigh rows, not effort: one `Miss
 | Personality | Has | `src/studio_chat.rs`, `web/chat-persona.js`, `tests/studio_phase188_default_persona_smoke.py` | Persona per thread; Phase 185: begun from a prompt of the workspace's library, or kept there as a preset; Phase 188: one that new threads of the workspace begin with. Chat threads only |
 | Context files and `@` references; skins, themes, pets | Missing | — | Appearance items are cosmetic: the owner may reclassify |
 | Session storage, resume, pinning; usage analytics | Has | `src/studio_chat.rs`, `src/studio_analytics.rs` | |
-| Session export | Partial | `src/studio_chat_api.rs` | Markdown and JSON |
+| Session export | Partial | `src/studio_chat_api.rs`, `src/studio_chat.rs`, `tests/studio_phase226_chat_export_privacy_smoke.py` | Markdown, JSON and single-session JSONL. Phase 253 reconciles the 226-R workspace export boundary and checks each selected representation for credential-shaped content and known sensitive workspace values. Bulk archives, import, HTML, QMD and trace formats remain open. |
 | Trajectory export and compression | Missing | — | |
 | Batch runs over a dataset | Partial | `src/eval_suites.rs` | Eval suites across providers; no resumable batch runner |
 

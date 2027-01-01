@@ -1303,17 +1303,22 @@ async fn export_session(
 ) -> ApiResult<Response> {
     operator(&access, &identity)?;
     let format = query_value(query.as_deref(), "format").unwrap_or_else(|| "markdown".into());
+    let workspace_id = query_value(query.as_deref(), "workspace_id");
     let (content_type, body) = db(store, {
         let id = id.clone();
         let format = format.clone();
-        move |store| store.export_chat_session(&id, &format)
+        move |store| store.export_chat_session_scoped(&id, &format, workspace_id.as_deref())
     })
     .await?;
-    let filename = if format == "json" {
-        format!("{id}.json")
-    } else {
-        format!("{id}.md")
+    if !access.active() {
+        return Err(Error::Forbidden.into());
+    }
+    let extension = match format.as_str() {
+        "json" => "json",
+        "jsonl" => "jsonl",
+        _ => "md",
     };
+    let filename = format!("{id}.{extension}");
     let mut response = body.into_response();
     response.headers_mut().insert(
         header::CONTENT_TYPE,
