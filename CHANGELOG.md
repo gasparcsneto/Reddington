@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 258 — Bind message actions to the saved conversation
+
+While a reply is in progress, the open conversation hides Undo, Edit and Ask again. The controls return on saved messages when the reply closes.
+
 ## Phase 257 — Sample server resources and download diagnostics
 
 System Health shows server CPU time and resident memory. Owners can save a versioned snapshot of aggregate runtime, queue and database measurements.

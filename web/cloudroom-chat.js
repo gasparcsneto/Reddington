@@ -352,6 +352,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     let result = null
     let failure = null
     try {
+      if (state.activeId === thread) renderMessages()
       await streams.events(`${path}/stream`, {
         payload: { content: text, attachments, ...(background ? { background: true } : {}) },
         signal: turn.signal,
@@ -436,6 +437,9 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
   }
 
   async function backToTheBox(item, place, through) {
+    if (state.streaming?.sessionId === place.thread) {
+      throw new Error('Wait for the reply that is being written, or stop it, first.')
+    }
     emptyBox()
     const { undone, gone } = await takeBack(place, item, through)
     const inTheBox = kept.giveBack(place, undone.content)

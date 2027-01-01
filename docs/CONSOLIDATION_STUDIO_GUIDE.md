@@ -2,6 +2,10 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 258 — Undo after the reply is saved
+
+Wait for a streaming reply to finish before using **Undo**, **Edit** or **Ask again** in Chat. When the saved conversation is refreshed, the actions appear on the saved messages. The reply can still be stopped from the send controls.
+
 ## Phase 257 — View CPU and RAM and download diagnostics
 
 Open **System Health** from Canvas or Chat. **Server CPU** shows cumulative CPU time and a percentage from two samples. **Server RAM** shows current resident memory. Choose **Refresh** for another sample. An owner can choose **Download diagnostics** to save a versioned JSON report of the process, database and queue counters.
