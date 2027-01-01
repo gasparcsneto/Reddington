@@ -1,9 +1,10 @@
 //! Workspace-scoped saved history filters and operator maintenance of retained runs.
-use crate::model::{Error, NodeKind, Result, valid_id};
+use crate::model::{Error, Node, NodeKind, Result, valid_id};
 use crate::sqlite::{
     SqliteStore, check_admission, decode, encode, open_run_count, revision, seed_run,
 };
 use crate::studio_triggers::{HistoryQuery, MAX_HISTORY, history_filters};
+use crate::workflow_loop::{LoopActionKind, LoopMode};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
@@ -407,6 +408,21 @@ enum Operation {
     Busy,
 }
 
+fn has_blocking_effects(tx: &Transaction<'_>, run: i64, kind: HistoryActionKind) -> Result<bool> {
+    let replaying = kind == HistoryActionKind::Replay;
+    Ok(tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM workflow_dispatch_receipts
+                  WHERE run_id=?1 AND (state IN ('started','indeterminate')
+                         OR (?2 AND state='acknowledged')))
+             OR EXISTS(SELECT 1 FROM effects
+                  WHERE run_id=?1 AND (state IN ('awaiting_approval','queued','leased')
+                         OR failure IN ('lease_expired_outcome_unknown','transport_outcome_unknown')
+                         OR (?2 AND state='confirmed')))",
+        params![run, replaying],
+        |row| row.get(0),
+    )?)
+}
+
 fn remove_run(
     tx: &Transaction<'_>,
     run: i64,
@@ -422,16 +438,7 @@ fn remove_run(
     if already {
         return Ok(Operation::Done(None));
     }
-    let unresolved: bool = tx.query_row(
-        "SELECT EXISTS(SELECT 1 FROM workflow_dispatch_receipts
-                  WHERE run_id=?1 AND state IN ('started','indeterminate'))
-             OR EXISTS(SELECT 1 FROM effects
-                  WHERE run_id=?1 AND (state IN ('awaiting_approval','queued','leased')
-                         OR failure IN ('lease_expired_outcome_unknown','transport_outcome_unknown')))",
-        [run],
-        |row| row.get(0),
-    )?;
-    if unresolved {
+    if has_blocking_effects(tx, run, HistoryActionKind::Remove)? {
         return Ok(Operation::Refused("unresolved external effects"));
     }
     if crate::run_expiry::expired_ms(tx, run)?.is_none() {
@@ -462,6 +469,25 @@ fn remove_run(
     Ok(Operation::Done(None))
 }
 
+fn supports_bulk_replay(node: &Node) -> bool {
+    match node.kind {
+        NodeKind::Manual
+        | NodeKind::Trigger
+        | NodeKind::Set
+        | NodeKind::Condition
+        | NodeKind::Switch
+        | NodeKind::Join
+        | NodeKind::Wait
+        | NodeKind::Transform
+        | NodeKind::Batch
+        | NodeKind::Guardrail => true,
+        NodeKind::Loop => node.loop_node.as_ref().is_some_and(|binding| {
+            binding.action_kind == LoopActionKind::Template && binding.mode == LoopMode::Sequential
+        }),
+        _ => false,
+    }
+}
+
 fn replay_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<Operation> {
     let request = match SqliteStore::read_replay_request(tx, run) {
         Ok(request) => request,
@@ -469,21 +495,20 @@ fn replay_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<Operation> {
         Err(error) => return Err(error),
     };
     let selected = revision(tx, &request.workflow_id, request.revision)?;
+    if has_blocking_effects(tx, run, HistoryActionKind::Replay)? {
+        return Ok(Operation::Refused("prior effects need reconciliation"));
+    }
+    // Preserve the original allowlist. Graphs with a newly admitted template
+    // loop must not also restart a Wait that could issue a new callback.
+    let has_loop = selected
+        .workflow
+        .nodes
+        .iter()
+        .any(|node| node.kind == NodeKind::Loop);
     if crate::permission::workflow_blocks_execution(&selected.workflow)
         || selected.workflow.nodes.iter().any(|node| {
-            !matches!(
-                node.kind,
-                NodeKind::Manual
-                    | NodeKind::Trigger
-                    | NodeKind::Set
-                    | NodeKind::Condition
-                    | NodeKind::Switch
-                    | NodeKind::Join
-                    | NodeKind::Wait
-                    | NodeKind::Transform
-                    | NodeKind::Batch
-                    | NodeKind::Guardrail
-            )
+            !supports_bulk_replay(node)
+                || (has_loop && node.kind == NodeKind::Wait && node.wait_for_signal)
         })
     {
         return Ok(Operation::Refused(
@@ -499,14 +524,6 @@ fn replay_run(tx: &Transaction<'_>, run: i64, now: i64) -> Result<Operation> {
         };
     }
     if selected.workflow.item_mode {
-        if let Err(error) =
-            crate::dispatch_receipts::check_item_batch_replay(tx, run, &selected.workflow)
-        {
-            return match error {
-                Error::Conflict(_) => Ok(Operation::Refused("prior effects need reconciliation")),
-                other => Err(other),
-            };
-        }
         crate::workflow_items::validate_input(&request.input, request.stop_after.as_deref())?;
     }
     if open_run_count(tx)? >= crate::model::MAX_OPEN_RUNS {

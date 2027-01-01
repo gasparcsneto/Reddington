@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Bulk history replay
+
+Phase 250 adds bounded sequential template loops to the local workflow allowlist. Parallel loops, code and model loops, and any new combination with a callback Wait remain excluded. The replay checks the full saved graph and uses the original input and revision. The same SQLite transaction checks the source's effect receipts and legacy effect records, admits the new run, and records the result for that target. Pending, uncertain or previously confirmed effects block replay. A receipt for a request that never left the worker does not block an otherwise eligible graph. The existing single-run and dead-letter actions have their own policies.
+
 ## Scoped workflow Chat message search
 
 Both workflow Chat admission paths record the server-persisted user prompt and the conversation in the run transaction. A workflow must enable the read-only tool explicitly. It checks the current linked workflow, workspace, retention, and the earlier message's certified origin. A search reads at most 100 earlier messages and returns up to five excerpts of at most 320 UTF-8 bytes. Excerpts are untrusted data.
