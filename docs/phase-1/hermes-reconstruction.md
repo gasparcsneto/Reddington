@@ -64,10 +64,16 @@ O job falhou antes do primeiro diagnóstico do manifesto no Ubuntu 24.04. A limp
 do bundle e da unidade terminou com sucesso. Essa tentativa preserva o gate real
 em aberto.
 
-A receita candidata conserva o Ubuntu 24.04 usado nas réplicas e prepara
-Bubblewrap `0.9.0-1ubuntu0.3` pelo repositório oficial autenticado do Ubuntu.
-A CI executa uma cápsula de teste com os argumentos do runtime e verifica a
-delegação efetiva do subgrupo, os limites e a limpeza com um processo sintético,
-sem credenciais ou bundle. O run protegido repete a verificação do Bubblewrap.
-O ensaio real continua condicionado a um candidato fixado e a uma nova aprovação
-independente dos digests no run correspondente.
+A [sondagem posterior no Ubuntu 24.04](https://github.com/gasparcsneto/Reddington/actions/runs/53218754792)
+confirmou que Bubblewrap não vinha instalado. A instalação do pacote oficial
+`0.9.0-1ubuntu0.3` foi bem-sucedida, mas a cápsula sem privilégios falhou ao
+configurar o loopback no namespace isolado. Nenhuma política de namespace,
+AppArmor ou capacidades foi relaxada.
+
+O novo candidato usa Ubuntu 26.04 para as duas réplicas e para a entrega
+privada. A CI executa uma cápsula de teste com os argumentos do runtime e
+verifica a delegação efetiva, os limites e a limpeza com um processo sintético,
+sem credenciais ou bundle. O job protegido repete a verificação do Bubblewrap.
+A comparação no SHA novo mede novamente os digests e a versão do compactador.
+A qualificação real requer aprovação independente vinculada ao SHA e aos digests
+da nova tentativa.

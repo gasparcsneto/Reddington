@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - docs/rades-hermes-reconstruction
+      - fix/rades-hermes-hosted-prerequisites
     paths:
       - .github/workflows/hermes-rebuild-replica.yml
       - .github/workflows/hermes-reconstruction.yml
@@ -25,7 +26,7 @@ jobs:
     if: github.repository == 'gasparcsneto/Reddington'
     uses: ./.github/workflows/hermes-rebuild-replica.yml
   compare:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 5
     needs: [first, second]
     steps:
