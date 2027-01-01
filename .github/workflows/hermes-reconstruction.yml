@@ -43,7 +43,8 @@ jobs:
           second = json.loads(os.environ["SECOND_EVIDENCE"])
           expected = {"status", "manifest_sha256", "archive_sha256", "archive_bytes",
                       "files", "expanded_bytes", "wheel_sources", "wheel_auxiliary_members_verified",
-                      "secret_signals", "signal_origins", "missing_notices", "public_components_in_sbom", "zstd"}
+                      "secret_signals", "signal_origins", "missing_notices", "native_notices_verified",
+                      "public_components_in_sbom", "zstd"}
           if (first != second or set(first) != expected
                   or first["status"] != "candidate_rebuilt_unapproved"
                   or not all(re.fullmatch(r"[a-f0-9]{64}", first[key])

@@ -5,6 +5,7 @@
       "declared_repository": "https://github.com/browser-use/fetch-use",
       "license_declared": "MIT",
       "pypi_source_attestation_status": 404,
+      "pypi_wheel_attestation_status": 404,
       "source_bytes": 8974,
       "source_repo_public_status": 404,
       "source_sha256": "9511987d4907ec6dac501e21d66946d10098f66b5d21bc2aba4189cd81ba189a",

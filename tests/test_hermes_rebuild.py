@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import io
 import json
 import os
@@ -81,6 +82,36 @@ class SourceReconstructionTests(unittest.TestCase):
         path.write_bytes(b"bad")
         with self.assertRaisesRegex(hermes_rebuild.RebuildError, "source_digest_fixture"):
             hermes_rebuild.obtain(bad, path, False)
+
+    def test_installs_only_bound_and_verified_native_notices(self):
+        contents = b"Copyright testing fixture"
+        member = "fixture-1.0.0/LICENSE"
+        archive = self.archive([(member, contents, None), ("fixture-1.0.0/lib.rs", b"unused", None)])
+        cached = archive.rename(self.work / "fixture-1.0.0.crate")
+        wheel = "a" * 64
+        digest = hashlib.sha256(contents).hexdigest()
+        sources = {"version": 1, "package": "firecrawl-anydoc", "wheel_sha256": wheel,
+                   "registry_sources": [{
+                       "name": "fixture", "version": "1.0.0", "archive_bytes": cached.stat().st_size,
+                       "archive_sha256": hermes_rebuild.sha(cached),
+                       "archive_url": "https://static.crates.io/crates/fixture/fixture-1.0.0.crate",
+                       "public_notices": [{"member": member, "sha256": digest, "bytes": len(contents)}],
+                   }]}
+        root = self.work / "bundle"
+        inputs = {"wheel-firecrawl-anydoc": wheel}
+        installed = hermes_rebuild.install_native_notices(root, self.work, sources, inputs, False)
+        [path] = installed
+        self.assertEqual(installed[path], digest)
+        self.assertEqual((root / path).read_bytes(), contents)
+        self.assertFalse(list(root.rglob("lib.rs")))
+        self.assertEqual(hermes_rebuild.signal_origins({path: {"sha256": digest}}, [], installed),
+                         {"pinned_native_notice": 1})
+        with self.assertRaisesRegex(hermes_rebuild.RebuildError, "native_notice_wheel_digest"):
+            hermes_rebuild.install_native_notices(root, self.work, sources, {}, False)
+        row, = sources["registry_sources"]
+        row["public_notices"][0]["sha256"] = "b" * 64
+        with self.assertRaisesRegex(hermes_rebuild.RebuildError, "notice_digest"):
+            hermes_rebuild.install_native_notices(root, self.work, sources, inputs, False)
 
     def test_private_sbom_preserves_declared_requirements_and_marks_incomplete_composition(self):
         wheel = self.work / "fixture-1.0-py3-none-any.whl"

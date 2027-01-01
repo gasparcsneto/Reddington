@@ -209,6 +209,66 @@ def install_wheels(path, wheels, root):
     return dict(auxiliary)
 
 
+def read_source_notices(source, notices):
+    expected = {str(valid_member(notice["member"])): notice for notice in notices}
+    if not expected or len(expected) != len(notices):
+        raise RebuildError("notice_member")
+    found = {}
+    with tarfile.open(source, mode="r:gz") as archive:
+        for entry in archive:
+            if entry.name not in expected:
+                continue
+            notice = expected[entry.name]
+            if (entry.name in found or not entry.isfile() or entry.size != notice["bytes"]
+                    or not 0 < entry.size <= 64 * 1024):
+                raise RebuildError("notice_member")
+            with archive.extractfile(entry) as file:
+                content = file.read()
+            if hashlib.sha256(content).hexdigest() != notice["sha256"]:
+                raise RebuildError("notice_digest")
+            found[entry.name] = content
+    if found.keys() != expected.keys():
+        raise RebuildError("notice_member")
+    return found
+
+
+def install_native_notices(root, cache, sources, inputs, download):
+    component = sources["package"]
+    if (sources["version"] != 1 or component != "firecrawl-anydoc"
+            or sources["wheel_sha256"] != inputs.get("wheel-" + component)):
+        raise RebuildError("native_notice_wheel_digest")
+    if not sources["registry_sources"]:
+        raise RebuildError("native_notice_sources_empty")
+    included = {}
+    for row in sources["registry_sources"]:
+        name, version = row["name"], row["version"]
+        package = f"{name}-{version}"
+        filename = package + ".crate"
+        url = f"https://static.crates.io/crates/{name}/{filename}"
+        if (not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", name)
+                or not hermes_sources.VERSION.fullmatch(version)
+                or not hermes_sources.FILENAME.fullmatch(filename)
+                or row["archive_url"] != url or not 0 < row["archive_bytes"] <= SOURCE_LIMIT):
+            raise RebuildError("native_notice_origin")
+        source = obtain({"id": "native-notice-" + package, "url": url,
+                         "bytes": row["archive_bytes"], "sha256": row["archive_sha256"]},
+                        cache / filename, download)
+        notices = row["public_notices"]
+        archive_paths = [valid_member(notice["member"]) for notice in notices]
+        if (any(path.parts[0] != package or len(path.parts) < 2 for path in archive_paths)
+                or len({path.name for path in archive_paths}) != len(notices)):
+            raise RebuildError("native_notice_member")
+        contents = read_source_notices(source, notices)
+        dest = root / "venv/share/reddington-notices" / component / "native" / package
+        dest.mkdir(parents=True)
+        for path, notice in zip(archive_paths, notices, strict=True):
+            target = dest / path.name
+            with target.open("xb") as file:
+                file.write(contents[str(path)])
+            included[target.relative_to(root).as_posix()] = notice["sha256"]
+    return included
+
+
 def install_notices(root, cache, records, download, notices_cache=None):
     lock = json.loads((EVIDENCE / "hermes-rebuild-notices.lock.json").read_bytes())
     if lock["version"] != 1:
@@ -227,16 +287,7 @@ def install_notices(root, cache, records, download, notices_cache=None):
             raise RebuildError("notice_origin")
         source = obtain({**record, "id": "notice-" + component}, cache / record["filename"], download)
         notice = row["notice"]
-        name = str(valid_member(notice["member"]))
-        with tarfile.open(source, mode="r:gz") as archive:
-            candidates = [entry for entry in archive if entry.name == name]
-            if (len(candidates) != 1 or not candidates[0].isfile()
-                    or candidates[0].size != notice["bytes"] or notice["bytes"] > 64 * 1024):
-                raise RebuildError("notice_member")
-            with archive.extractfile(candidates[0]) as file:
-                content = file.read()
-        if hashlib.sha256(content).hexdigest() != notice["sha256"]:
-            raise RebuildError("notice_digest")
+        content = read_source_notices(source, [notice])[notice["member"]]
         target = root / "venv/share/reddington-notices" / component / "LICENSE"
         target.parent.mkdir(parents=True, exist_ok=True)
         with target.open("xb") as file:
@@ -252,7 +303,9 @@ def install_notices(root, cache, records, download, notices_cache=None):
             raise RebuildError("notice_origin")
         path = obtain({**record, "id": "model-notice"}, cache / name, download)
         shutil.copyfile(path, model_notices / name)
-    return sorted(row["component"] for row in lock["missing_notices"])
+    native_sources = json.loads((EVIDENCE / "hermes-firecrawl-observed-licenses.json").read_bytes())
+    native_notices = install_native_notices(root, cache, native_sources, inputs, download)
+    return sorted(row["component"] for row in lock["missing_notices"]), native_notices
 
 
 def inventory(root):
@@ -297,7 +350,7 @@ def digest_and_scan(path):
     return digest.hexdigest(), found
 
 
-def signal_origins(review, wheels):
+def signal_origins(review, wheels, native_notices):
     needed = {entry["sha256"] for name, entry in review.items() if name.startswith("venv/")}
     found = set()
     for wheel in wheels:
@@ -314,6 +367,8 @@ def signal_origins(review, wheels):
     for name, entry in review.items():
         if not name.startswith("venv/"):
             origin = "direct_verified_component"
+        elif native_notices.get(name) == entry["sha256"]:
+            origin = "pinned_native_notice"
         elif entry["sha256"] in found:
             origin = "pinned_wheel_payload"
         else:
@@ -366,9 +421,9 @@ def rebuild(cache, installer, output, download=False, notices_cache=None):
     shutil.copyfile(sources["gguf"], root / "model/model.gguf")
     wheels = [sources[row["id"]] for row in records if row["id"].startswith("wheel-")]
     auxiliary = install_wheels(installer, wheels, root)
-    missing_notices = install_notices(root, cache, records, download, notices_cache)
+    missing_notices, native_notices = install_notices(root, cache, records, download, notices_cache)
     files, size, signals, review = inventory(root)
-    origins = signal_origins(review, wheels)
+    origins = signal_origins(review, wheels, native_notices)
     (output / "private-signal-review.json").write_text(json.dumps(review, sort_keys=True) + "\n")
     if origins.get("derived_unverified_signal"):
         raise RebuildError("private_signal_origin_unverified")
@@ -392,6 +447,7 @@ def rebuild(cache, installer, output, download=False, notices_cache=None):
         "archive_bytes": archive.stat().st_size, "files": len(files), "expanded_bytes": size,
         "public_components_in_sbom": component_count, "wheel_sources": len(wheels), "wheel_auxiliary_members_verified": auxiliary,
         "secret_signals": signals, "signal_origins": origins, "missing_notices": missing_notices,
+        "native_notices_verified": len(native_notices),
         "zstd": subprocess.check_output(["zstd", "--version"], text=True).strip(),
     }
     (output / "evidence.json").write_text(json.dumps(result, sort_keys=True) + "\n")
