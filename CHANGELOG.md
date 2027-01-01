@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 254 — Share a thread with an approved search workflow
+
+A Studio owner can let a saved workflow revision search a specific thread in its workspace. The Agent needs the shared-session search tool in that revision and a loopback model route. The owner can revoke access from the same dialog.
+
 ## Phase 253 — Protect conversation exports
 
 Conversation exports check recognizable credentials and known sensitive literals from the thread's workspace. The Chat menu can download one session as JSONL, preserving its text, metadata and references. Markdown exports include the saved thread purpose.

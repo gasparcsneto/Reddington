@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Search in explicitly shared workflow conversations
+
+Phase 254 binds a thread's sharing grant to a saved reader revision in the same workspace. Only a saved Agent node that explicitly enables the separate shared-message tool can use it. Both primary and fallback model routes must be on loopback. Search checks the active grant, workspace, certified origins and expiry in SQLite before returning bounded excerpts. Its arguments control the search text and result count. A reader revision can use returned excerpts in its outputs. Revocation applies to future reads. Direct-model and harness conversation sharing and wider history navigation have separate scope and validation requirements.
+
 ## Conversation export boundary
 
 Phase 253 reconciles the preserved 226-R export boundary at `3006f0381c4314ce42939c9476fc248f5867e358`. The exporter reads the thread, messages and known sensitive workspace variables in one SQLite snapshot. The three formats check their own output. JSONL emits a single session record with the same fields as JSON. Markdown includes the title, purpose, messages and trace labels. The browser requests the active workspace explicitly. Bulk archives, session import and the reference product's HTML, QMD and trace formats still need qualification. [Audited Hermes export formats](https://github.com/NousResearch/hermes-agent/blob/ce8adb94fa40ae36516894217f7359e12476a193/apps/docs/content/en/user-guide/sessions.mdx#exporting-sessions)

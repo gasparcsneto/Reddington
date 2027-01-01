@@ -135,7 +135,7 @@ pub fn looks_like_secret_value(value: &str) -> bool {
         && trimmed.bytes().any(|byte| byte.is_ascii_alphabetic())
 }
 
-fn known_sensitive_values(rows: &[WorkspaceVariable]) -> BTreeSet<&str> {
+pub(crate) fn known_sensitive_values(rows: &[WorkspaceVariable]) -> BTreeSet<&str> {
     rows.iter()
         .filter(|row| looks_like_secret_key(&row.key) || looks_like_secret_value(&row.value))
         .flat_map(|row| [row.value.as_str(), row.value.trim()])
@@ -147,7 +147,7 @@ fn contains_known_value(text: &str, known: &BTreeSet<&str>) -> bool {
     known.iter().any(|value| text.contains(*value))
 }
 
-fn contains_export_secret(text: &str, known: &BTreeSet<&str>) -> bool {
+pub(crate) fn contains_export_secret(text: &str, known: &BTreeSet<&str>) -> bool {
     contains_secret_material(text) || contains_known_value(text, known)
 }
 

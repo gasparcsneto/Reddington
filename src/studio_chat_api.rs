@@ -8,9 +8,11 @@ use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
 use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::sse::{Event as SseEvent, Sse};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, post};
+use axum::routing::{delete, get, post};
 use axum::{Extension, Json, Router};
 use futures_util::stream::Stream;
+use reddington::access_roles::StudioRole;
+use reddington::chat_run_origin::ChatSearchGrantDraft;
 use reddington::model::{Error, StartRun};
 use reddington::model_providers::{
     Locality, ModelProvider, ProviderKind, contains_secret_material,
@@ -77,6 +79,16 @@ pub fn routes() -> Router<Store> {
             post(suggest_title).layer(DefaultBodyLimit::max(1024)),
         )
         .route("/api/chat/sessions/{id}/export", get(export_session))
+        .route(
+            "/api/chat/sessions/{id}/search-grants",
+            get(list_search_grants)
+                .post(create_search_grant)
+                .layer(DefaultBodyLimit::max(1024)),
+        )
+        .route(
+            "/api/chat/sessions/{id}/search-grants/{grant_id}",
+            delete(revoke_search_grant),
+        )
 }
 
 fn operator(access: &Access, identity: &identity::Config) -> Result<(), Error> {
@@ -104,6 +116,85 @@ fn query_value(query: Option<&str>, key: &str) -> Option<String> {
         }
     }
     None
+}
+
+fn search_grant_workspace(query: Option<&str>) -> Result<String, Error> {
+    let workspace = query_value(query, "workspace_id")
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| {
+            Error::Invalid("chat search grants require an explicit workspace_id".into())
+        })?;
+    resolve_workspace_id(Some(&workspace))
+}
+
+async fn as_search_grant_owner<T: Send + 'static>(
+    store: Store,
+    identity: identity::Config,
+    access: Access,
+    operation: impl FnOnce(&mut reddington::sqlite::SqliteStore, &str) -> Result<T, Error>
+    + Send
+    + 'static,
+) -> ApiResult<T> {
+    operator(&access, &identity)?;
+    if access.studio_role() != Some(StudioRole::Owner) {
+        return Err(Error::Forbidden.into());
+    }
+    db(store, move |store| match identity {
+        Some(identity) => {
+            identity.with_live_operator(&access, |_| operation(store, access.actor()))
+        }
+        None => operation(store, access.actor()),
+    })
+    .await
+}
+
+async fn list_search_grants(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<Json<Value>> {
+    let workspace = search_grant_workspace(query.as_deref())?;
+    let grants = as_search_grant_owner(store, identity, access, move |store, _| {
+        store.chat_search_grants(&workspace, &id)
+    })
+    .await?;
+    Ok(Json(json!({"grants": grants})))
+}
+
+async fn create_search_grant(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path(id): Path<String>,
+    RawQuery(query): RawQuery,
+    Json(draft): Json<ChatSearchGrantDraft>,
+) -> ApiResult<(
+    StatusCode,
+    Json<reddington::chat_run_origin::ChatSearchGrant>,
+)> {
+    let workspace = search_grant_workspace(query.as_deref())?;
+    let grant = as_search_grant_owner(store, identity, access, move |store, actor| {
+        store.grant_chat_search(&workspace, &id, actor, &draft)
+    })
+    .await?;
+    Ok((StatusCode::CREATED, Json(grant)))
+}
+
+async fn revoke_search_grant(
+    State(store): State<Store>,
+    Extension(identity): Extension<identity::Config>,
+    Extension(access): Extension<Access>,
+    Path((id, grant)): Path<(String, i64)>,
+    RawQuery(query): RawQuery,
+) -> ApiResult<StatusCode> {
+    let workspace = search_grant_workspace(query.as_deref())?;
+    as_search_grant_owner(store, identity, access, move |store, _| {
+        store.revoke_chat_search(&workspace, &id, grant)
+    })
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 fn percent_decode(value: &str) -> String {
