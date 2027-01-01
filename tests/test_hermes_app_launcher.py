@@ -61,6 +61,11 @@ class LaunchTests(unittest.TestCase):
         policies = {"branch_policies": [{"name": launch.LAUNCHER_BRANCH, "type": "branch"}]}
         with patch.object(launch, "api", side_effect=[ruleset, rules, environment, policies]):
             launch.launcher_protection()
+        hidden_bypass = {key: value for key, value in ruleset.items() if key != "bypass_actors"}
+        with patch.object(launch, "api", return_value=hidden_bypass) as api:
+            with self.assertRaisesRegex(launch.Refused, "launcher_bypass_list_unavailable"):
+                launch.launcher_protection(read_token="synthetic-read-token")
+            self.assertEqual(api.call_args.kwargs["credential"], "synthetic-read-token")
         unauthorized = {**ruleset, "bypass_actors": bypass + [{"actor_type": "Integration"}]}
         with patch.object(launch, "api", return_value=unauthorized):
             with self.assertRaisesRegex(launch.Refused, "launcher_ruleset_mismatch"):

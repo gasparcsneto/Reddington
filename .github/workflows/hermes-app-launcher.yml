@@ -24,7 +24,9 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Verify launcher checkout, ruleset and environments without credentials
+      - name: Verify launcher checkout, ruleset and environments without the App key
+        env:
+          RADES_HERMES_RULESET_READ_TOKEN: ${{ github.token }}
         run: python3 -B -m rades.hermes_app_launcher --actions-preflight
 
   launch:
@@ -56,4 +58,5 @@ jobs:
         env:
           RADES_HERMES_LAUNCHER_APPROVED_SHA: ${{ vars.RADES_HERMES_LAUNCHER_APPROVED_SHA }}
           RADES_HERMES_APP_PRIVATE_KEY: ${{ secrets.RADES_HERMES_APP_PRIVATE_KEY }}
+          RADES_HERMES_RULESET_READ_TOKEN: ${{ github.token }}
         run: python3 -B -m rades.hermes_app_launcher --actions-launch

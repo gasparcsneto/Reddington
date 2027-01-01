@@ -31,6 +31,7 @@ LAUNCHER_BRANCH = "ops/rades-hermes-launcher"
 LAUNCHER_REVIEW_BRANCH = "docs/rades-hermes-app-launcher"
 LAUNCHER_RULESET = 31059138
 APP_KEY_ENV = "RADES_HERMES_APP_PRIVATE_KEY"
+RULESET_READ_TOKEN_ENV = "RADES_HERMES_RULESET_READ_TOKEN"
 APPROVED_SHA_ENV = "RADES_HERMES_LAUNCHER_APPROVED_SHA"
 PROTECTED_REFS = ("refs/heads/main", "refs/heads/consolidate/v0.1-editor", "refs/heads/" + LAUNCHER_BRANCH)
 REQUIRED_RULES = {"creation", "update", "deletion", "non_fast_forward"}
@@ -112,8 +113,10 @@ def preflight():
             "environment_verified": True}
 
 
-def launcher_protection():
-    ruleset = api(REPO_API + f"/rulesets/{LAUNCHER_RULESET}")
+def launcher_protection(read_token=None):
+    ruleset = api(REPO_API + f"/rulesets/{LAUNCHER_RULESET}", credential=read_token)
+    if "bypass_actors" not in ruleset:
+        raise Refused("launcher_bypass_list_unavailable")
     refs = ruleset["conditions"]["ref_name"]
     if (ruleset["id"] != LAUNCHER_RULESET or ruleset["target"] != "branch"
             or ruleset["enforcement"] != "active" or refs["exclude"] != []
@@ -166,7 +169,7 @@ def actions_preflight(launching):
         raise Refused("launcher_checkout_mismatch")
     if launching and os.environ.get(APPROVED_SHA_ENV) != sha:
         raise Refused("launcher_sha_not_approved")
-    launcher_protection()
+    launcher_protection(read_token=os.environ.pop(RULESET_READ_TOKEN_ENV, None))
     if ref == "refs/heads/" + LAUNCHER_BRANCH:
         verify_launcher_ci(sha)
     return {**preflight(), "launcher_sha": sha, "launcher_ruleset": LAUNCHER_RULESET,
