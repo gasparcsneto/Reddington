@@ -30,6 +30,36 @@ class StudioChainTests(unittest.TestCase):
         rows.append(run(6, "push", head, conclusion="cancelled"))
         self.assertFalse(studio_chain.exact_ci(rows, head, 50)["both_passed"])
 
+    def test_new_attempt_supersedes_the_same_run_in_either_order(self):
+        head = "a" * 40
+        failed = {**run(7, "push", head, conclusion="failure"), "run_attempt": 1}
+        passed = {**run(7, "push", head), "run_attempt": 2}
+        running = {**run(7, "push", head, status="in_progress", conclusion=None), "run_attempt": 3}
+        pr = run(8, "pull_request", head)
+        for rows in ([failed, passed, pr], [passed, pr, failed]):
+            with self.subTest(rows=rows):
+                result = studio_chain.exact_ci(rows, head, 50)
+                self.assertTrue(result["both_passed"])
+                self.assertEqual(result["events"]["push"]["attempt"], 2)
+        result = studio_chain.exact_ci([running, passed, pr], head, 50)
+        self.assertFalse(result["both_passed"])
+        self.assertEqual(result["events"]["push"]["status"], "in_progress")
+        self.assertEqual(result["events"]["push"]["attempt"], 3)
+
+    def test_conflicting_snapshots_of_one_attempt_cannot_attest(self):
+        head = "a" * 40
+        success = {**run(7, "push", head), "run_attempt": 2}
+        cancelled = {**success, "conclusion": "cancelled"}
+        pr = run(8, "pull_request", head)
+        for rows in ([success, cancelled, pr], [cancelled, success, pr]):
+            result = studio_chain.exact_ci(rows, head, 50)
+            self.assertFalse(result["both_passed"])
+            self.assertEqual(result["events"]["push"]["status"], "conflicting_snapshots")
+        current = {**run(9, "push", head), "run_attempt": 1}
+        self.assertTrue(studio_chain.exact_ci([success, cancelled, current, pr], head, 50)["both_passed"])
+        with self.assertRaisesRegex(ValueError, "attempt"):
+            studio_chain.exact_ci([{**success, "run_attempt": True}, pr], head, 50)
+
     def test_preserved_chain_detects_overlap_and_refuses_wrong_phase_numbers(self):
         with TemporaryDirectory() as folder:
             repo = Path(folder)

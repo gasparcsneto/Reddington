@@ -23,6 +23,8 @@ python3 -B -m rades.studio_chain ci SHA WORKFLOW_ID RUNS.json
 python3 -B -m rades.studio_chain handoff LEDGER.sqlite docs/rades/studio-continuity-complement-plan.json
 ```
 
+Para cada evento, a evidência usa o run mais recente e a maior tentativa informada em `run_attempt`. Uma nova tentativa em andamento bloqueia a promoção mesmo se a anterior teve sucesso. Uma nova tentativa aprovada substitui um resultado anterior do mesmo run. Entradas antigas sem o campo são interpretadas como primeira tentativa. Ao reunir snapshots, preserve `run_attempt` da resposta REST do GitHub. Se dois snapshots da mesma tentativa discordarem, o estado `conflicting_snapshots` exige uma observação atual independente. Esta classificação é somente leitura. A decisão de reexecutar um job segue a autorização e o orçamento existentes.
+
 ### Instruções de handoff
 
 Trabalhe em português, no Codex Cloud e no GitHub. Antes de editar, recupere os SHAs e a CI atuais, confira as três superfícies de revisão e confirme o ledger. Preserve a branch principal, os PRs dos demais agentes e o histórico da cadeia. A próxima promoção proposta é a 172-R, sujeita à reserva e à coordenação aceitas pelo preflight apropriado. Em checkout novo do SHA vigente, reaplique apenas o delta preservado, resolva os conflitos de admissão e matriz, cubra a cota mensal e a concorrência e rode a validação completa. Abra seu próprio PR em rascunho, use as duas CIs do SHA reconciliado e confira revisões imediatamente antes de um merge autorizado apenas na consolidação. Depois registre a árvore integrada e selecione a 173-R. Se a reserva estiver bloqueada, preserve os candidatos e avance nas tarefas independentes do plano complementar.
