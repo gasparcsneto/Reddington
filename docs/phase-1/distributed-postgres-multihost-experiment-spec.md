@@ -88,9 +88,11 @@ em todos os casos.
 O protocolo pode avançar quando houver dois hosts de teste autorizados,
 rota privada, autoridade responsável pelo provisionamento, identidades
 segregadas, mecanismo aprovado de credenciais e orçamento confirmado.
-O ambiente selecionado não apresenta essa topologia e o PR do
-laboratório permanece em rascunho. O RADES registra a execução como
-bloqueada pelo ambiente. O gate do Hermes permanece independente.
+O laboratório autorizado no GitHub Actions satisfez o protocolo com
+21 repetições em dois hosts independentes. A conclusão se aplica ao
+experimento sintético. SQLite continua padrão, a promoção em produção
+preserva seus critérios e o gate do Hermes permanece independente.
+[Qualificação operacional](distributed-postgres-tailnet-lab.md#qualificação-operacional-concluída)
 
 [ADR 0032](../decisions/0032-optional-postgres-queue-adapter.md) ·
 [Parecer local](distributed-postgres-lab-qualification-review.md) ·

@@ -1,0 +1,302 @@
+{
+  "qualification": "H1–H7 passed on independent GitHub-hosted Linux runners",
+  "scope": "synthetic pure workflows, PostgreSQL 17.7, Rust debug build",
+  "operational_sha": "42c1baf0d83ee6ac1faf8011d5dad1db068449c0",
+  "pull_request": 451,
+  "formal_ci_run": 53213252458,
+  "operational_run": 53215176488,
+  "run_attempt": 1,
+  "jobs": {
+    "db": 164792844731,
+    "worker": 164792845176
+  },
+  "authorization_comment": 8293328095,
+  "completed_repetitions": 21,
+  "required_repetitions": 21,
+  "distinct_kernel_boots": true,
+  "mtls_and_privileges_verified": true,
+  "transport": {
+    "private_tailnet": true,
+    "ephemeral_federated_identities": true,
+    "daemon_accepts_routes": false,
+    "daemon_accepts_dns": false,
+    "daemon_ssh_enabled": false,
+    "application_rtt_us": {
+      "p50": 9469,
+      "p95": 11141
+    },
+    "samples": 5
+  },
+  "repetitions": {
+    "H1": [
+      {
+        "repetition": 1,
+        "runs": 2,
+        "db_worker_steps": 2,
+        "peer_worker_steps": 2,
+        "admission_us": {
+          "p50": 2164,
+          "p95": 4868
+        },
+        "submit_to_completion_ms": {
+          "p50": 542,
+          "p95": 1009
+        },
+        "runs_per_second_with_check": 1.296,
+        "server_peak_observed_connections": 5,
+        "server_cpu_us": 136388,
+        "server_memory_peak_bytes": 31490048,
+        "worker_host": {
+          "cpu_us": 55723,
+          "host_child_peak_rss_kib": 24992
+        },
+        "db_host_fixture": {
+          "cpu_us": 160772,
+          "host_child_peak_rss_kib": 27528
+        },
+        "elapsed_ms": 1543
+      },
+      {
+        "repetition": 2,
+        "runs": 4,
+        "db_worker_steps": 6,
+        "peer_worker_steps": 2,
+        "admission_us": {
+          "p50": 2086,
+          "p95": 4491
+        },
+        "submit_to_completion_ms": {
+          "p50": 660,
+          "p95": 1566
+        },
+        "runs_per_second_with_check": 2.005,
+        "server_peak_observed_connections": 5,
+        "server_cpu_us": 161041,
+        "server_memory_peak_bytes": 31580160,
+        "worker_host": {
+          "cpu_us": 55662,
+          "host_child_peak_rss_kib": 24992
+        },
+        "db_host_fixture": {
+          "cpu_us": 178278,
+          "host_child_peak_rss_kib": 27528
+        },
+        "elapsed_ms": 1995
+      },
+      {
+        "repetition": 3,
+        "runs": 8,
+        "db_worker_steps": 14,
+        "peer_worker_steps": 2,
+        "admission_us": {
+          "p50": 2102,
+          "p95": 4454
+        },
+        "submit_to_completion_ms": {
+          "p50": 594,
+          "p95": 902
+        },
+        "runs_per_second_with_check": 6.09,
+        "server_peak_observed_connections": 5,
+        "server_cpu_us": 191536,
+        "server_memory_peak_bytes": 31580160,
+        "worker_host": {
+          "cpu_us": 53841,
+          "host_child_peak_rss_kib": 24992
+        },
+        "db_host_fixture": {
+          "cpu_us": 213002,
+          "host_child_peak_rss_kib": 27528
+        },
+        "elapsed_ms": 1314
+      }
+    ],
+    "H2": [
+      {
+        "repetition": 1,
+        "elapsed_ms": 968,
+        "events": 7,
+        "leases_expired": 0,
+        "steps_committed": 2,
+        "receipt_reused": true
+      },
+      {
+        "repetition": 2,
+        "elapsed_ms": 887,
+        "events": 7,
+        "leases_expired": 0,
+        "steps_committed": 2,
+        "receipt_reused": true
+      },
+      {
+        "repetition": 3,
+        "elapsed_ms": 571,
+        "events": 7,
+        "leases_expired": 0,
+        "steps_committed": 2,
+        "receipt_reused": true
+      }
+    ],
+    "H3": [
+      {
+        "repetition": 1,
+        "elapsed_ms": 5656,
+        "events": 9,
+        "leases_expired": 1,
+        "steps_committed": 2,
+        "fencing_advanced": true,
+        "observed_recovery_ms": 5308
+      },
+      {
+        "repetition": 2,
+        "elapsed_ms": 5688,
+        "events": 9,
+        "leases_expired": 1,
+        "steps_committed": 2,
+        "fencing_advanced": true,
+        "observed_recovery_ms": 5179
+      },
+      {
+        "repetition": 3,
+        "elapsed_ms": 5677,
+        "events": 9,
+        "leases_expired": 1,
+        "steps_committed": 2,
+        "fencing_advanced": true,
+        "observed_recovery_ms": 5086
+      }
+    ],
+    "H4": [
+      {
+        "repetition": 1,
+        "elapsed_ms": 9862,
+        "events": 9,
+        "leases_expired": 1,
+        "steps_committed": 2,
+        "fencing_advanced": true,
+        "observed_recovery_ms": 496,
+        "route_error_ms": 7650,
+        "db_available_checks": 26
+      },
+      {
+        "repetition": 2,
+        "elapsed_ms": 9778,
+        "events": 9,
+        "leases_expired": 1,
+        "steps_committed": 2,
+        "fencing_advanced": true,
+        "observed_recovery_ms": 494,
+        "route_error_ms": 7832,
+        "db_available_checks": 26
+      },
+      {
+        "repetition": 3,
+        "elapsed_ms": 9701,
+        "events": 9,
+        "leases_expired": 1,
+        "steps_committed": 2,
+        "fencing_advanced": true,
+        "observed_recovery_ms": 492,
+        "route_error_ms": 7720,
+        "db_available_checks": 26
+      }
+    ],
+    "H5": [
+      {
+        "repetition": 1,
+        "elapsed_ms": 919,
+        "same_volume": true,
+        "receipt_reused": true,
+        "connection_refused_ms": 25,
+        "availability_ms": 345,
+        "resume_ms": 396
+      },
+      {
+        "repetition": 2,
+        "elapsed_ms": 999,
+        "same_volume": true,
+        "receipt_reused": true,
+        "connection_refused_ms": 34,
+        "availability_ms": 427,
+        "resume_ms": 395
+      },
+      {
+        "repetition": 3,
+        "elapsed_ms": 851,
+        "same_volume": true,
+        "receipt_reused": true,
+        "connection_refused_ms": 22,
+        "availability_ms": 277,
+        "resume_ms": 396
+      }
+    ],
+    "H6": [
+      {
+        "repetition": 1,
+        "elapsed_ms": 1219,
+        "revoked_identity_refused": true,
+        "events": 7,
+        "leases_expired": 0,
+        "steps_committed": 2
+      },
+      {
+        "repetition": 2,
+        "elapsed_ms": 1316,
+        "revoked_identity_refused": true,
+        "events": 7,
+        "leases_expired": 0,
+        "steps_committed": 2
+      },
+      {
+        "repetition": 3,
+        "elapsed_ms": 1392,
+        "revoked_identity_refused": true,
+        "events": 7,
+        "leases_expired": 0,
+        "steps_committed": 2
+      }
+    ],
+    "H7": [
+      {
+        "repetition": 1,
+        "elapsed_ms": 2969,
+        "capacity_rejected": true,
+        "replay_reused": true,
+        "capacity": 128,
+        "steps_until_slot_freed": 129,
+        "completed_runs": 129,
+        "server_cpu_us": 1168232,
+        "server_memory_peak_bytes": 27164672
+      },
+      {
+        "repetition": 2,
+        "elapsed_ms": 3327,
+        "capacity_rejected": true,
+        "replay_reused": true,
+        "capacity": 128,
+        "steps_until_slot_freed": 129,
+        "completed_runs": 129,
+        "server_cpu_us": 1188864,
+        "server_memory_peak_bytes": 27164672
+      },
+      {
+        "repetition": 3,
+        "elapsed_ms": 3094,
+        "capacity_rejected": true,
+        "replay_reused": true,
+        "capacity": 128,
+        "steps_until_slot_freed": 129,
+        "completed_runs": 129,
+        "server_cpu_us": 1182817,
+        "server_memory_peak_bytes": 27164672
+      }
+    ]
+  },
+  "cleanup": {
+    "db_job": "success",
+    "worker_job": "success",
+    "scope": "registered job teardown: disposable container, volume, certificate directories, firewall and route changes, and tailnet logout"
+  },
+  "production_promotion": false,
+  "hermes_gate": "independent and unchanged"
+}

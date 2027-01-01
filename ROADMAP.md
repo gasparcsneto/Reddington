@@ -1585,3 +1585,13 @@ capability probe for the existing GitHub-hosted runner. Real Hermes
 execution and the PostgreSQL multi-host matrix retain their existing gates.
 [Qualification](docs/phase-1/cloud-only-execution.md) ·
 [Evidence](docs/phase-1/evidence/cloud-only-execution.json)
+
+### Cloud Only PostgreSQL multi-host qualification
+
+The approved PostgreSQL experiment passed all 21 H1–H7 repetitions on
+two independent GitHub-hosted Linux runners with private routing and
+mutual TLS. Both jobs completed teardown. This qualifies the
+experimental workload and keeps PostgreSQL opt-in. The RADES advances
+to 149 of 150 tasks with the Hermes qualification pending.
+[Operational results](docs/phase-1/distributed-postgres-tailnet-lab.md#qualificação-operacional-concluída) ·
+[Checkpoint](docs/rades/distributed-postgres-multihost-experiment-spec-state.json)
