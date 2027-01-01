@@ -118,6 +118,7 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/effects", Viewer, Owner),
     ("/api/system", Viewer, Owner),
     ("/api/system/security-reports", Owner, Owner),
+    ("/api/system/diagnostics", Owner, Owner),
     // The description of the API: anyone who may read may read it.
     ("/api/openapi.json", Viewer, Owner),
 ];
@@ -285,6 +286,7 @@ mod tests {
         assert_eq!(required_role("GET", "/api/access/members"), Owner);
         assert_eq!(required_role("POST", "/api/system/self-check"), Owner);
         assert_eq!(required_role("GET", "/api/system/security-reports"), Owner);
+        assert_eq!(required_role("GET", "/api/system/diagnostics"), Owner);
         assert_eq!(required_role("POST", "/api/system/security-reports"), Owner);
         assert_eq!(required_role("GET", "/api/system/health"), Viewer);
         assert_eq!(required_role("GET", "/api/system/metrics"), Viewer);

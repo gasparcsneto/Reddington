@@ -50,7 +50,8 @@ class Phase152ContractTests(unittest.TestCase):
             if operation["security"] == [{"studio": []}]:
                 # With sign-in on, a call without a token is refused before the route.
                 self.assertIn("401", operation["responses"], where)
-        self.assertEqual(len(names), 29)
+        self.assertEqual(len(names), 30)
+        self.assertIn("systemDiagnostics", names)
         wait = self.document["paths"]["/api/webhooks/local/v1/waits/{id}/{node_id}"]["post"]
         self.assertEqual(wait["security"], [{"waitWebhook": []}])
 

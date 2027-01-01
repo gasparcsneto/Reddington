@@ -57,6 +57,7 @@ pub mod openai_responses;
 pub mod ops_guard;
 pub mod permission;
 pub mod ports;
+pub mod process_usage;
 pub mod profile_goals;
 pub mod profile_kanban;
 pub mod profile_routine_delivery;

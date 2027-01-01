@@ -198,6 +198,8 @@ def every_operation(api, base, peer_url):
     assert "llm" in health["node_kinds"], health["node_kinds"]
     _, metrics = api.call(base, "systemMetrics", expect=200)
     assert "# TYPE " in metrics, metrics[:200]
+    _, diagnostics = api.call(base, "systemDiagnostics", expect=200)
+    assert diagnostics["version"] == 1 and diagnostics["workflow_schema"] == health["schema_version"]
 
     # ---- Workflows ----
     document = workflow("p152-model")
@@ -445,6 +447,8 @@ def with_sign_in(api, binary, tmp, peer_url):
             api.call(base, "openApiDocument", token=reader, expect=200)
             api.call(base, "listWorkflows", token=reader, expect=200)
             api.call(base, "systemHealth", token=reader, expect=200)
+            api.call(base, "systemDiagnostics", token=reader, expect=403)
+            api.call(base, "systemDiagnostics", token=owner, expect=200)
             check_wait_webhook_contract(api, base, owner, reader)
             model_provider(base, peer_url, owner)
             document = workflow("p152-model")

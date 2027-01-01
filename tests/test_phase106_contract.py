@@ -52,9 +52,9 @@ class Phase106ContractTests(unittest.TestCase):
         self.assertIn('assert!(self.families.insert(name), "declared twice: {name}");', metrics)
         families = re.findall(r'"(reddington_[a-z_]+)",', metrics)
         self.assertEqual(len(families), len(set(families)))
-        self.assertEqual(len(families), 19)
+        self.assertEqual(len(families), 20)
         for name in families:
-            counter = f'"{name}",\n        Kind::Counter' in metrics
+            counter = bool(re.search(rf'"{name}",\s*Kind::Counter\b', metrics))
             self.assertEqual(counter, name.endswith("_total"), name)
 
     def test_the_database_size_counts_the_log(self):

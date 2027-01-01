@@ -113,6 +113,7 @@ pub struct SystemHealth {
     pub providers: ProviderCounts,
     pub database: DatabaseHealth,
     pub runtime: RuntimeHealth,
+    pub process_usage: crate::process_usage::ProcessUsage,
     /// Execution queue and worker concurrency numbers.
     pub queue: serde_json::Value,
     /// Operational protection: the limits in force, what the guards refused
@@ -256,6 +257,7 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
         providers,
         database,
         runtime,
+        process_usage: crate::process_usage::snapshot(),
         queue,
         protection: {
             let mut protection = crate::ops_guard::snapshot();
@@ -281,6 +283,71 @@ pub fn health(store: &SqliteStore, scheduler_active: bool) -> Result<SystemHealt
     };
     reject_leaked_secrets(&report)?;
     Ok(report)
+}
+
+/// Export schema keeps configuration, labels and raw operational records out.
+#[derive(Serialize)]
+pub struct Diagnostics {
+    version: u32,
+    sampled_at_ms: i64,
+    workflow_schema: u32,
+    process_usage: crate::process_usage::ProcessUsage,
+    database: DiagnosticDatabase,
+    queue: DiagnosticQueue,
+    scheduler_active: bool,
+    watchdog_failed_checks: u64,
+}
+
+#[derive(Serialize)]
+struct DiagnosticDatabase {
+    ok: bool,
+    size_bytes: u64,
+    workspaces_count: i64,
+    workflows_count: i64,
+    runs_count: i64,
+}
+
+#[derive(Serialize)]
+struct DiagnosticQueue {
+    workers_configured: u64,
+    workers_alive: u64,
+    workers_busy: u64,
+    ready_steps: u64,
+    leased_steps: u64,
+    sleeping_steps: u64,
+    open_runs: u64,
+    lease_recoveries: u64,
+}
+
+pub fn diagnostics(store: &SqliteStore, now: i64, scheduler_active: bool) -> Result<Diagnostics> {
+    let queue = store.queue_health(now)?;
+    let database = database_health(store)?;
+    let count = |key: &str| queue[key].as_u64().unwrap_or(0);
+    Ok(Diagnostics {
+        version: 1,
+        sampled_at_ms: now,
+        workflow_schema: WORKFLOW_SCHEMA,
+        process_usage: crate::process_usage::snapshot(),
+        database: DiagnosticDatabase {
+            ok: database.ok,
+            size_bytes: database.size_bytes,
+            workspaces_count: database.workspaces_count,
+            workflows_count: database.workflows_count,
+            runs_count: database.runs_count,
+        },
+        queue: DiagnosticQueue {
+            workers_configured: count("workers_configured"),
+            workers_alive: count("workers_alive"),
+            workers_busy: count("workers_busy"),
+            ready_steps: count("ready_steps"),
+            leased_steps: count("leased_steps"),
+            sleeping_steps: count("sleeping_steps"),
+            open_runs: count("open_runs"),
+            lease_recoveries: count("lease_recoveries"),
+        },
+        scheduler_active,
+        watchdog_failed_checks: crate::ops_guard::run_time_watch_unresolved(),
+    })
 }
 
 pub fn self_check(store: &mut SqliteStore) -> Result<SelfCheckReport> {

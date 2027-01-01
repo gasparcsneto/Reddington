@@ -1774,6 +1774,28 @@
         }
       }
     },
+    "/api/system/diagnostics": {
+      "get": {
+        "operationId": "systemDiagnostics",
+        "tags": ["System"],
+        "security": [{"studio": []}],
+        "summary": "Download an owner-only diagnostic snapshot with numeric aggregates",
+        "responses": {
+          "200": {
+            "description": "Versioned diagnostic file.",
+            "headers": {
+              "Content-Disposition": {"schema": {"const": "attachment; filename=reddington-diagnostics.json"}},
+              "Cache-Control": {"schema": {"const": "no-store"}}
+            },
+            "content": {
+              "application/json": {"schema": {"$ref": "#/components/schemas/SystemDiagnostics"}}
+            }
+          },
+          "401": {"$ref": "#/components/responses/SignInNeeded"},
+          "403": {"$ref": "#/components/responses/Forbidden"}
+        }
+      }
+    },
     "/api/system/metrics": {
       "get": {
         "operationId": "systemMetrics",
@@ -3028,6 +3050,57 @@
           }
         }
       },
+      "ProcessUsage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["supported", "sampled_monotonic_micros", "cpu_total_micros", "resident_memory_bytes"],
+        "properties": {
+          "supported": {"type": "boolean"},
+          "sampled_monotonic_micros": {"type": "integer", "minimum": 0},
+          "cpu_total_micros": {"type": ["integer", "null"], "minimum": 0},
+          "resident_memory_bytes": {"type": ["integer", "null"], "minimum": 0}
+        }
+      },
+      "SystemDiagnostics": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["version", "sampled_at_ms", "workflow_schema", "process_usage", "database", "queue", "scheduler_active", "watchdog_failed_checks"],
+        "properties": {
+          "version": {"const": 1},
+          "sampled_at_ms": {"type": "integer"},
+          "workflow_schema": {"type": "integer"},
+          "process_usage": {"$ref": "#/components/schemas/ProcessUsage"},
+          "database": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["ok", "size_bytes", "workspaces_count", "workflows_count", "runs_count"],
+            "properties": {
+              "ok": {"type": "boolean"},
+              "size_bytes": {"type": "integer", "minimum": 0},
+              "workspaces_count": {"type": "integer", "minimum": 0},
+              "workflows_count": {"type": "integer", "minimum": 0},
+              "runs_count": {"type": "integer", "minimum": 0}
+            }
+          },
+          "queue": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["workers_configured", "workers_alive", "workers_busy", "ready_steps", "leased_steps", "sleeping_steps", "open_runs", "lease_recoveries"],
+            "properties": {
+              "workers_configured": {"type": "integer", "minimum": 0},
+              "workers_alive": {"type": "integer", "minimum": 0},
+              "workers_busy": {"type": "integer", "minimum": 0},
+              "ready_steps": {"type": "integer", "minimum": 0},
+              "leased_steps": {"type": "integer", "minimum": 0},
+              "sleeping_steps": {"type": "integer", "minimum": 0},
+              "open_runs": {"type": "integer", "minimum": 0},
+              "lease_recoveries": {"type": "integer", "minimum": 0}
+            }
+          },
+          "scheduler_active": {"type": "boolean"},
+          "watchdog_failed_checks": {"type": "integer", "minimum": 0}
+        }
+      },
       "SystemHealth": {
         "type": "object",
         "additionalProperties": true,
@@ -3039,6 +3112,7 @@
           "node_kind_count",
           "database",
           "runtime",
+          "process_usage",
           "queue",
           "protection"
         ],
@@ -3072,6 +3146,7 @@
             "type": "object",
             "additionalProperties": true
           },
+          "process_usage": {"$ref": "#/components/schemas/ProcessUsage"},
           "queue": {
             "type": "object",
             "additionalProperties": true

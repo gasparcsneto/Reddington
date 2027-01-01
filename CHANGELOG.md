@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 257 — Sample server resources and download diagnostics
+
+System Health shows server CPU time and resident memory. Owners can save a versioned snapshot of aggregate runtime, queue and database measurements.
+
 ## Phase 256 — Query JSON in mapped expressions
 
 The shared expression picker offers a bounded JMESPath helper for JSON fields, indices, projections and filters. The preview and the workflows launched from Canvas or Chat use the same evaluator.
