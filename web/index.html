@@ -60,6 +60,7 @@
         <button id="prompt-library-open" type="button">Prompts &amp; Evals</button>
         <button id="eval-suites-open" type="button">Evals</button>
         <button id="triggers-history-open" type="button">Triggers &amp; Run History</button>
+        <button id="cloudroom-edit-purpose" type="button" disabled>Edit thread purpose</button>
         <button id="dlq-open" type="button" aria-haspopup="dialog" aria-controls="dlq-drawer">
           DLQ
           <span id="dlq-badge" class="approvals-badge" hidden>0</span>
@@ -1238,7 +1239,10 @@
           <div class="cloudroom-main">
             <div class="cloudroom-thread-bar">
               <button id="cloudroom-threads-toggle" type="button" aria-pressed="true">Threads</button>
-              <strong id="cloudroom-thread-title">No thread selected</strong>
+              <div class="cloudroom-thread-summary">
+                <strong id="cloudroom-thread-title">No thread selected</strong>
+                <p id="cloudroom-thread-purpose" class="cloudroom-thread-purpose" hidden></p>
+              </div>
               <label for="cloudroom-mode">Mode
                 <select id="cloudroom-mode">
                   <option value="workflow">Workflow</option>

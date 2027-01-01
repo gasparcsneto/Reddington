@@ -368,6 +368,7 @@ impl SqliteStore {
         crate::studio_audit::migrate(&tx)?;
         crate::studio_chat::migrate_persona(&tx)?;
         crate::studio_chat::migrate_default_persona(&tx)?;
+        crate::studio_chat::migrate_thread_metadata(&tx)?;
         crate::run_annotations::migrate(&tx)?;
         crate::workflow_subworkflow::migrate(&tx)?;
         crate::agent_memory::migrate(&tx)?;

@@ -20,7 +20,7 @@ from urllib.parse import urlparse
 from urllib.request import Request, urlopen
 
 from server_harness import launch, test_binary
-from studio_phase60_stop_and_respond_smoke import call
+from studio_phase60_stop_and_respond_smoke import call, chain, save
 
 CHECKS = 0
 
@@ -98,11 +98,14 @@ def named_by_its_model(base, scripted):
     refused = suggest(base, one, 409)
     check("no message to take a title from" in refused["message"] and not scripted.asked, refused)
     scripted.reply = "First answer p183."
-    call(base, link + "/messages", method="POST", payload={"content": "How do I prune an apple tree in winter, p183?"})
+    first = "How do I prune an apple tree in winter, p183?"
+    turn = call(base, link + "/messages", method="POST", payload={"content": first})
+    check(turn["session"]["purpose"] == first, turn["session"])
     scripted.reply = "Later answer p183."
     call(base, link + "/messages", method="POST", payload={"content": "And a later question p183"})
     check(title(base, one) == "How do I prune an apple tree in winter, p183?", title(base, one))
     before = call(base, link)
+    check(before["purpose"] == first and len(scripted.asked) == 2, before)
     scripted.asked.clear()
     # A message alone names nothing by the model: the call is made when asked for.
     scripted.reply = '<think>A tree, so gardening.</think>\n\n**Title: "Pruning apple trees in winter."**\nHope this helps!'
@@ -126,6 +129,52 @@ def named_by_its_model(base, scripted):
     call(base, link, method="PATCH", payload={"model_id": "thread-model"})
     scripted.reply = "Apple trees"
     check(suggest(base, one)["title"] == "Apple trees" and scripted.asked[-1]["model"] == "thread-model")
+
+
+def purpose_on_workflow_and_manual_overrides(base, scripted):
+    workflow_id = "p183-purpose"
+    save(base, chain(workflow_id, [{"id": "answer", "kind": "set", "fields": {"done": True}}]))
+    one = thread(base, mode="workflow", workflow_id=workflow_id, title="Manually named")
+    link = f"/api/chat/sessions/{one}"
+    scripted.asked.clear()
+    first = "Plan the task.\nVerify the delivery."
+    turn = call(base, link + "/messages", method="POST", payload={"content": first})
+    check(turn["session"]["title"] == "Manually named", turn["session"])
+    check(turn["session"]["purpose"] == "Plan the task. Verify the delivery." and not scripted.asked,
+          turn["session"])
+    check(call(base, link + "/export?format=json")["purpose"] == turn["session"]["purpose"])
+
+    def take_back(turn):
+        return call(base, link + "/undo", method="POST", payload={"message_id": turn["user"]["id"]})
+
+    take_back(turn)
+    check("purpose" not in call(base, link), "the removed prompt must not remain in metadata")
+    current = call(base, link + "/messages", method="POST", payload={"content": "Use only this replacement"})
+    check(current["session"]["purpose"] == "Use only this replacement")
+    call(base, link, method="PATCH", payload={"purpose": " Set by hand "})
+    take_back(current)
+    check(call(base, link)["purpose"] == "Set by hand")
+    cleared = call(base, link, method="PATCH", payload={"purpose": ""})
+    check("purpose" not in cleared)
+    again = call(base, link + "/messages", method="POST", payload={"content": first})
+    check("purpose" not in again["session"] and not scripted.asked, again["session"])
+
+    bad = "Ordinary text " * 30 + "authorization" + ": synthetic"
+    other = thread(base, mode="workflow", workflow_id=workflow_id)
+    other_link = f"/api/chat/sessions/{other}"
+    call(base, other_link + "/messages", method="POST", payload={"content": bad}, status=400)
+    call(base, other_link, method="PATCH", payload={"purpose": bad}, status=400)
+    detail = call(base, other_link)
+    check("purpose" not in detail and detail["title"] == "Untitled thread" and not detail["messages"], detail)
+
+    unicode_prompt = "é" * 200
+    request = Request(base + other_link + "/messages/stream", json.dumps({"content": unicode_prompt}).encode(),
+                      {"Content-Type": "application/json", "Accept": "text/event-stream"}, method="POST")
+    with urlopen(request, timeout=40) as response:
+        events = response.read().decode()
+    check("event: done" in events and "event: error" not in events, events)
+    detail = call(base, other_link)
+    check(detail["title"] == "é" * 48 and detail["purpose"] == "é" * 140 and not scripted.asked, detail)
 
 
 def talked(base, scripted, content="Which apple trees bear early, p183?", **draft):
@@ -293,7 +342,7 @@ def nothing_that_looks_like_a_secret(base, scripted, path):
     one = talked(base, scripted)
     with sqlite3.connect(path, timeout=20) as db:
         changed = db.execute("UPDATE chat_messages SET content=? WHERE session_id=? AND role='assistant'",
-                             ("The key is sk-" + "a" * 40, one)).rowcount
+                             ("Filler " * 250 + "The key is sk-" + "a" * 40, one)).rowcount
     check(changed == 1)
     said = suggest(base, one, 409)
     check("look like they hold a secret" in said["message"] and "sk-" not in said["message"], said)
@@ -318,6 +367,7 @@ def a_model_that_never_answers(base, outcome):
 
 def a_rename_meanwhile_wins(base, scripted):
     one = talked(base, scripted)
+    original = title(base, one)
     scripted.gate, scripted.reply = threading.Event(), "From the model"
     scripted.asked.clear()
     said = {}
@@ -329,11 +379,13 @@ def a_rename_meanwhile_wins(base, scripted):
     check(scripted.asked, "the model was never asked")
     # The server answers others while the model thinks.
     call(base, f"/api/chat/sessions/{one}", method="PATCH", payload={"title": "Named by hand"})
+    call(base, f"/api/chat/sessions/{one}", method="PATCH", payload={"title": original, "purpose": "Written by hand"})
     scripted.gate.set()
     asking.join(30)
     scripted.gate = None
     check("renamed while a title was being suggested" in said.get("message", ""), said)
-    check(title(base, one) == "Named by hand")
+    final = call(base, f"/api/chat/sessions/{one}")
+    check(final["title"] == original and final["purpose"] == "Written by hand", final)
 
 
 def refused(base, scripted, url):
@@ -379,6 +431,7 @@ def main():
                 print(json.dumps({"studio_phase183_thread_title_browser": "passed"}))
                 return
             named_by_its_model(base, scripted)
+            purpose_on_workflow_and_manual_overrides(base, scripted)
             gone = []
             waiting = threading.Thread(target=a_model_that_never_answers, args=(base, gone))
             waiting.start()

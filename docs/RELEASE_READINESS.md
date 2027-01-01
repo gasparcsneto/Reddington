@@ -4,6 +4,10 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Chat thread purpose
+
+New threads derive a title and a purpose line from the first accepted message. The purpose is literal single-line text up to 280 UTF-8 bytes. Automatic derivation makes no model request and skips credential-shaped input. A manually edited or cleared purpose takes precedence. Undo removes a generated purpose when it removes the source message. Existing messages are not rewritten. The existing explicit local model suggestion checks that the title revision still matches before committing its reply.
+
 ## Canvas group descriptions and collapse
 
 Group descriptions are plain text up to 280 UTF-8 bytes. Existing workflows load with empty descriptions and expanded groups. A collapsed group uses the saved frame bounds to find its members. In overlapping collapsed frames, the first frame in the workflow owns the projection. The header retains connections to nodes outside the group. Expand the frame before inserting a node on a connection that touches a hidden member. The layout metadata has no effect on the execution graph.
@@ -714,8 +718,8 @@ The harness calls `apply_transform` directly. Build each revision with `cargo bu
 - One row a workspace a month, never pruned.
 
 ### Limits of a suggested thread name (Phase 183)
-- It is asked for, one thread at a time. No thread is named by a model on
-  its own, and there is no purpose line under a thread's name.
+- It is asked for, one thread at a time. The first-message title and purpose
+  use local text processing.
 - **Local providers only.** A thread on a cloud provider cannot ask: the
   call is outside a workflow step, so nothing would count its cost, and
   the thread's first messages may be older than its provider. Local is
