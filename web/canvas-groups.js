@@ -1,6 +1,8 @@
 const COLORS = ['indigo', 'emerald', 'amber', 'rose', 'slate']
 const NODE_WIDTH = 220
 const NODE_HEIGHT = 88
+const MAX_DESCRIPTION_BYTES = 280
+export const COLLAPSED_GROUP_HEIGHT = 64
 
 function nextId(groups) {
   let index = groups.length + 1
@@ -28,6 +30,7 @@ export function canvasGroups({
   markDirty,
   bumpSchema,
   draw,
+  redrawWires,
   view,
 }) {
   const layer = document.getElementById('groups')
@@ -42,6 +45,22 @@ export function canvasGroups({
   function members(group) {
     const doc = getDoc()
     return (doc?.nodes ?? []).filter(node => inside(group, node))
+  }
+
+  function foldedNodes() {
+    const hidden = new Map()
+    for (const group of groups()) {
+      if (!group.collapsed) continue
+      for (const node of members(group)) {
+        // Overlapping frames use the first collapsed group in document order.
+        if (!hidden.has(node.id)) hidden.set(node.id, group)
+      }
+    }
+    return hidden
+  }
+
+  function focusDisclosure(id) {
+    layer?.querySelector(`[data-group="${CSS.escape(id)}"] .canvas-group-disclosure`)?.focus({ preventScroll: true })
   }
 
   function addGroup() {
@@ -97,13 +116,32 @@ export function canvasGroups({
     const element = document.createElement('article')
     element.className = `canvas-group canvas-group-${group.color || 'indigo'}`
     element.dataset.group = group.id
+    element.dataset.collapsed = String(Boolean(group.collapsed))
     element.style.left = `${group.x}px`
     element.style.top = `${group.y}px`
     element.style.width = `${group.width}px`
-    element.style.height = `${group.height}px`
+    element.style.height = `${group.collapsed ? COLLAPSED_GROUP_HEIGHT : group.height}px`
 
     const header = document.createElement('header')
     header.className = 'canvas-group-header'
+    const disclosure = document.createElement('button')
+    disclosure.type = 'button'
+    disclosure.className = 'canvas-group-disclosure'
+    disclosure.textContent = group.collapsed ? '▸' : '▾'
+    disclosure.setAttribute('aria-label', group.collapsed ? 'Expand group' : 'Collapse group')
+    disclosure.setAttribute('aria-expanded', String(!group.collapsed))
+    disclosure.addEventListener('keydown', (event) => {
+      if (event.code === 'Space') event.stopPropagation()
+    })
+    disclosure.addEventListener('click', (event) => {
+      event.stopPropagation()
+      record?.()
+      if (group.collapsed) delete group.collapsed
+      else group.collapsed = true
+      markDirty?.()
+      draw?.()
+      focusDisclosure(group.id)
+    })
     const title = document.createElement('input')
     title.className = 'canvas-group-title'
     title.value = group.title ?? ''
@@ -141,7 +179,31 @@ export function canvasGroups({
       markDirty?.()
       draw?.()
     })
-    header.append(title, colors, remove)
+    const details = document.createElement('div')
+    details.className = 'canvas-group-details'
+    const description = document.createElement('input')
+    description.className = 'canvas-group-description'
+    description.placeholder = 'Group description'
+    description.value = group.description ?? ''
+    description.maxLength = MAX_DESCRIPTION_BYTES
+    description.setAttribute('aria-label', 'Canvas group description')
+    description.addEventListener('input', () => description.setCustomValidity(''))
+    description.addEventListener('change', () => {
+      const next = description.value.trim()
+      if (new TextEncoder().encode(next).length > MAX_DESCRIPTION_BYTES || /[\x00-\x1f\x7f-\x9f]/u.test(next)) {
+        description.setCustomValidity('Use plain text up to 280 UTF-8 bytes.')
+        description.reportValidity()
+        return
+      }
+      description.value = next
+      if (next === (group.description ?? '')) return
+      record?.()
+      if (next) group.description = next
+      else delete group.description
+      markDirty?.()
+    })
+    details.append(description, colors)
+    header.append(disclosure, title, remove, details)
 
     const persist = () => {
       const nextTitle = title.value.trim() || 'Group'
@@ -181,6 +243,7 @@ export function canvasGroups({
             nodeEl.style.top = `${item.node.position.y}px`
           }
         }
+        redrawWires?.()
       }
       header.onlostpointercapture = () => {
         header.onpointermove = null
@@ -212,10 +275,12 @@ export function canvasGroups({
         resize.onpointermove = null
         bumpSchema?.(26)
         markDirty?.()
+        draw?.()
       }
     })
 
-    element.append(header, resize)
+    element.append(header)
+    if (!group.collapsed) element.append(resize)
     return element
   }
 
@@ -230,5 +295,5 @@ export function canvasGroups({
     })
   }
 
-  return { addGroup, render, bindShortcut }
+  return { addGroup, render, bindShortcut, foldedNodes, focusDisclosure }
 }

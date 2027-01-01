@@ -39,6 +39,7 @@ export function edgeInsert({
   point,
   outputAnchor,
   inputAnchor,
+  isFolded,
   defaultConfig,
   bumpForKind,
   selectNode,
@@ -186,7 +187,12 @@ export function edgeInsert({
     const doc = getDoc()
     layer.replaceChildren()
     if (!doc) return
+    if (pending && (isFolded?.(pending.edge.from) || isFolded?.(pending.edge.to))) {
+      selectedKey = null
+      hidePopover()
+    }
     for (const edge of doc.edges) {
+      if (isFolded?.(edge.from) || isFolded?.(edge.to)) continue
       const source = doc.nodes.find((node) => node.id === edge.from)
       const target = doc.nodes.find((node) => node.id === edge.to)
       if (!source || !target) continue

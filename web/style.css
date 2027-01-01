@@ -335,8 +335,11 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 #wires { z-index: 1; }
 #nodes { z-index: 2; }
 .canvas-group { pointer-events: none; position: absolute; border-radius: 14px; border: 1.5px solid transparent; }
-.canvas-group-header { pointer-events: auto; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center; padding: 6px 8px; cursor: grab; }
+.canvas-group-header { pointer-events: auto; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 3px 6px; align-items: center; padding: 4px 8px; cursor: grab; }
 .canvas-group-title { min-width: 0; width: 100%; border: 0; background: transparent; font-weight: 650; }
+.canvas-group-disclosure { padding: 1px 6px; }
+.canvas-group-details { grid-column: 1 / -1; display: flex; align-items: center; gap: 6px; }
+.canvas-group-description { flex: 1; min-width: 0; border: 0; background: transparent; padding: 2px; font-size: .72rem; }
 .canvas-group-colors { display: flex; gap: 3px; }
 .canvas-group-swatch { width: 12px; height: 12px; padding: 0; border-radius: 999px; }
 .canvas-group-delete { padding: 1px 6px; font-size: .68rem; }
