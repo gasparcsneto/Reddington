@@ -2,7 +2,11 @@
 
 O lançador usa a instalação privada `200323986` do App `reddington-rades-hermes-qualifier` (`6500354`), restrita a `gasparcsneto/Reddington`. O candidato ACP permanece em `f565d6dc575c9c11a4b0b2439eb1ea91f6b3a8f1`. A única publicação feita com a credencial do App cria `refs/heads/test/rades-hermes-qualification` no SHA desse candidato. [Autorização de custódia](https://github.com/gasparcsneto/Reddington/pull/452#issuecomment-8291917925)
 
-## Publicação e verificação sem credencial
+As instruções de criação e os SHAs nesta primeira parte registram o procedimento
+da tentativa inicial. A seção final fixa os SHAs e os controles da tentativa
+sucessora.
+
+## Publicação inicial e verificação sem credencial
 
 1. O push de desenvolvimento em `docs/rades-hermes-app-launcher` executa somente o preflight público do [workflow](../../.github/workflows/hermes-app-launcher.yml). Confira a comparação de reconstrução e a CI do candidato ACP, a CI Phase 0 do SHA exato do lançador e o preflight nesse mesmo SHA. O preflight verifica o checkout e a identidade do iniciador, além do ruleset ativo `31059138` e dos dois Environments. [Infraestrutura confirmada](https://github.com/gasparcsneto/Reddington/pull/452#issuecomment-8291967458)
 2. Após revisão e CI, publique o SHA exato do lançador pelo proprietário no ref `refs/heads/ops/rades-hermes-launcher`. O ruleset restringe criação, atualização, exclusão e force push de `main`, `consolidate/v0.1-editor` e do ref operacional do lançador. A única exceção verificada é o administrador do repositório. O App tem permissão por repositório e não integra essa exceção. A API do GitHub restringe a lista de bypass a quem pode escrever no ruleset. O runner exige uma atestação administrativa autenticada com a lista integral e compara o restante do estado atual, incluindo revisões e regras efetivas. Uma resposta que omite a lista, sozinha, mantém o workflow bloqueado. [API de rulesets](https://docs.github.com/en/rest/repos/rules#get-a-repository-ruleset) Use `Re-run all jobs` em caso de falha anterior à criação do ref Hermes, depois de verificar a causa e a revogação. [Ruleset](https://github.com/gasparcsneto/Reddington/settings/rules/31059138)
@@ -28,3 +32,21 @@ A atestação é uma verificação administrativa da política. O proprietário 
 O lançador exige `actor` e `triggering_actor` iguais a `reddington-rades-hermes-qualifier[bot]` no run criado. O lançador registra a aceitação do push e a revogação do token antes de consultar o ref e o run com tentativas de leitura limitadas. Se a API ainda não exibir o ref ou o run, `python3 -B -m rades.hermes_app_launcher --inspect-run` recupera a evidência sem chave ou novo push. Um SHA divergente ou múltiplos runs continuam bloqueando a confirmação.
 
 O job de medição do run de qualificação emite a frase exata para a aprovação de `gasparcsneto` em `rades-hermes-approved`. A frase vincula SHA, run, tentativa, perfil e os dois digests. Depois da aprovação autenticada, a qualificação reconstitui privadamente e verifica o candidato para realizar o turno real, com scratch isolado, bundle somente leitura, 1 CPU, 2 GiB, zero swap e 64 PIDs. A prova também cobre cancelamento durante a geração, encerramento da árvore, recuperação no mesmo slot e limpeza. [Workflow de qualificação aprovado pela CI](https://github.com/gasparcsneto/Reddington/blob/f565d6dc575c9c11a4b0b2439eb1ea91f6b3a8f1/.github/workflows/hermes-qualification.yml)
+
+
+## Lançamento do sucessor deste ensaio
+
+O candidato `323a8e60139cd2e90086f150ae2f8b9473bcb278` é o SHA exato do
+[PR #454](https://github.com/gasparcsneto/Reddington/pull/454). O lançador
+confere o ref no predecessor `f565d6dc575c9c11a4b0b2439eb1ea91f6b3a8f1` e
+exige que o [run anterior](https://github.com/gasparcsneto/Reddington/actions/runs/53216778084)
+tenha falhado após a aprovação independente e concluído a limpeza. A guarda
+local exige ancestralidade, o predecessor exato e um único fast-forward para o
+sucessor. A revogação do token vem antes da confirmação por leitura do SHA novo.
+O ref e o histórico anterior são preservados. Não há force push, recriação de
+ref ou ampliação das permissões do App.
+
+O lançamento depende da revisão deste novo SHA protegido e da autorização
+operacional do proprietário. A chave anterior não é reutilizada. O run seguinte
+emite sua própria aprovação independente vinculada ao SHA, à tentativa e aos
+digests reconstruídos.

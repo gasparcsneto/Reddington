@@ -3,7 +3,7 @@ name: RADES Hermes App launcher
 on:
   push:
     branches:
-      - docs/rades-hermes-app-launcher
+      - fix/rades-hermes-launcher-successor
       - ops/rades-hermes-launcher
 
 permissions: {}

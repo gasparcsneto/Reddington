@@ -20,7 +20,10 @@ from rades import hermes_ruleset_attestation as attest
 
 REPOSITORY = "gasparcsneto/Reddington"
 REPOSITORY_ID = 1495832542
-CANDIDATE = "f565d6dc575c9c11a4b0b2439eb1ea91f6b3a8f1"
+PREVIOUS_CANDIDATE = "f565d6dc575c9c11a4b0b2439eb1ea91f6b3a8f1"
+PREVIOUS_RUN = 53216778084
+CANDIDATE = "323a8e60139cd2e90086f150ae2f8b9473bcb278"
+CANDIDATE_PR = 454
 BRANCH = "test/rades-hermes-qualification"
 REF = "refs/heads/" + BRANCH
 WORKFLOW = "hermes-qualification.yml"
@@ -33,7 +36,7 @@ LAUNCHER_WORKFLOW = ".github/workflows/hermes-app-launcher.yml"
 REVIEW_ISSUE = 452
 EXPECTED_BYPASS = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
 LAUNCHER_BRANCH = "ops/rades-hermes-launcher"
-LAUNCHER_REVIEW_BRANCH = "docs/rades-hermes-app-launcher"
+LAUNCHER_REVIEW_BRANCH = "fix/rades-hermes-launcher-successor"
 LAUNCHER_RULESET = 31059138
 APP_KEY_ENV = "RADES_HERMES_APP_PRIVATE_KEY"
 RULESET_READ_TOKEN_ENV = "RADES_HERMES_RULESET_READ_TOKEN"
@@ -46,7 +49,7 @@ INSTALLATION_ID = 200323986
 REMOTE = "https://github.com/" + REPOSITORY + ".git"
 API = "https://api.github.com"
 REPO_API = "/repos/" + REPOSITORY
-CI_RUNS = {53194603379: "pull_request", 53194599209: "push"}
+CI_RUNS = {53218921059: "pull_request", 53218917073: "push"}
 PERMISSIONS = {"contents": "write", "metadata": "read"}
 MAX_RESPONSE = 2 * 1024 * 1024
 
@@ -86,10 +89,37 @@ def current_ref():
     return api(REPO_API + "/git/ref/" + REF.removeprefix("refs/"), allowed=(404,))
 
 
+def require_previous_ref():
+    ref = current_ref()
+    if not ref or ref["ref"] != REF or ref["object"]["sha"] != PREVIOUS_CANDIDATE:
+        raise Refused("qualification_predecessor_mismatch")
+
+
+def verify_previous_qualification():
+    path = REPO_API + f"/actions/runs/{PREVIOUS_RUN}"
+    run = api(path)
+    app_actor = APP_SLUG + "[bot]"
+    if (run["id"] != PREVIOUS_RUN or run["head_sha"] != PREVIOUS_CANDIDATE
+            or run["head_branch"] != BRANCH or run["path"] != ".github/workflows/" + WORKFLOW
+            or run["event"] != "push" or run["repository"]["full_name"] != REPOSITORY
+            or run["actor"]["login"] != app_actor or run["triggering_actor"]["login"] != app_actor
+            or run["run_attempt"] != 1 or run["status"] != "completed" or run["conclusion"] != "failure"):
+        raise Refused("previous_qualification_not_reconciled")
+    jobs = api(path + "/attempts/1/jobs")["jobs"]
+    qualifications = [job for job in jobs if job["name"] == "qualify"]
+    if len(qualifications) != 1 or qualifications[0]["conclusion"] != "failure":
+        raise Refused("previous_qualification_not_reconciled")
+    steps = {step["name"]: step["conclusion"] for step in qualifications[0]["steps"]}
+    if (steps.get("Verify the required independent approval for the measured candidate") != "success"
+            or steps.get("Qualify a real isolated turn with cancellation and recovery") != "failure"
+            or steps.get("Remove candidate and any remaining qualification unit") != "success"):
+        raise Refused("previous_qualification_cleanup_unverified")
+
+
 def preflight():
-    if current_ref() is not None:
-        raise Refused("qualification_ref_exists")
-    pr = api(REPO_API + "/pulls/450")
+    require_previous_ref()
+    verify_previous_qualification()
+    pr = api(REPO_API + f"/pulls/{CANDIDATE_PR}")
     if (pr.get("state") != "open" or not pr.get("draft") or pr["head"]["sha"] != CANDIDATE
             or pr["head"]["repo"]["full_name"] != REPOSITORY):
         raise Refused("unexpected_candidate")
@@ -305,13 +335,13 @@ def git(args, root, *, token=None, hooks=None):
                           env=forwarded, timeout=80, check=False)
 
 
-def creation_hook(directory):
+def fast_forward_hook(directory):
     directory.mkdir(mode=0o700)
     hook = directory / "pre-push"
     hook.write_text("#!/bin/sh\n"
                     "IFS=' ' read -r local sha ref old || exit 1\n"
                     f"[ \"$sha\" = '{CANDIDATE}' ] && [ \"$ref\" = '{REF}' ] && "
-                    f"[ \"$old\" = '{'0' * 40}' ] || exit 1\n"
+                    f"[ \"$old\" = '{PREVIOUS_CANDIDATE}' ] || exit 1\n"
                     "if IFS= read -r extra; then exit 1; fi\n")
     hook.chmod(0o700)
     return directory
@@ -319,15 +349,16 @@ def creation_hook(directory):
 
 def prepare_git(root):
     if (git(["init", "--bare", "--template=", "-q"], root).returncode
-            or git(["fetch", "--no-tags", "--depth=1", REMOTE, CANDIDATE], root).returncode
+            or git(["fetch", "--no-tags", "--depth=8", REMOTE, CANDIDATE], root).returncode
             or git(["cat-file", "-t", CANDIDATE], root).stdout != b"commit\n"):
         raise Refused("approved_commit_fetch_failed")
-    return creation_hook(root / "private-hooks")
+    if git(["merge-base", "--is-ancestor", PREVIOUS_CANDIDATE, CANDIDATE], root).returncode:
+        raise Refused("qualification_push_not_fast_forward")
+    return fast_forward_hook(root / "private-hooks")
 
 
 def push(root, hooks, token):
-    if current_ref() is not None:
-        raise Refused("qualification_ref_exists")
+    require_previous_ref()
     result = git(["push", "--porcelain", REMOTE, f"{CANDIDATE}:{REF}"], root, token=token, hooks=hooks)
     if result.returncode:
         reason = result.stderr.lower() + result.stdout.lower()
@@ -335,8 +366,8 @@ def push(root, hooks, token):
             raise Refused("workflows_write_required_stop")
         raise Refused("qualification_push_refused")
     records = [line for line in result.stdout.splitlines() if b"\t" in line]
-    if len(records) != 1 or not records[0].startswith(f"*\t{CANDIDATE}:{REF}\t".encode()):
-        raise Refused("qualification_ref_creation_unconfirmed")
+    if len(records) != 1 or not records[0].startswith(f" \t{CANDIDATE}:{REF}\t".encode()):
+        raise Refused("qualification_ref_update_unconfirmed")
 
 
 def install_and_push(jwt, root, hooks):
@@ -367,9 +398,11 @@ def verify_qualification_ref():
     for attempt in range(8):
         ref = current_ref()
         if ref is not None:
-            if ref["ref"] != REF or ref["object"]["sha"] != CANDIDATE:
+            sha = ref["object"]["sha"]
+            if ref["ref"] != REF or sha not in {PREVIOUS_CANDIDATE, CANDIDATE}:
                 raise Refused("qualification_ref_verification_failed")
-            return
+            if sha == CANDIDATE:
+                return
         if attempt < 7:
             time.sleep(4)
     raise Refused("qualification_ref_not_yet_reported")
@@ -444,7 +477,7 @@ def main():
             install_and_push(jwt, root, hooks)
         print(json.dumps({"status": "push_accepted_token_revoked", "candidate": CANDIDATE, "ref": REF}, sort_keys=True))
         run = operational_run()
-        print(json.dumps({"status": "ref_created_token_revoked", "candidate": CANDIDATE, "ref": REF}, sort_keys=True))
+        print(json.dumps({"status": "ref_updated_token_revoked", "candidate": CANDIDATE, "ref": REF}, sort_keys=True))
         print(json.dumps(run, sort_keys=True))
         return 0
     except (Refused, attest.InvalidAttestation) as error:
