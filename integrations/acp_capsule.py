@@ -42,8 +42,10 @@ def configure(home, port, model, capacity):
     (home / "config.yaml").write_text(json.dumps({
         "model": {"provider": "lmstudio", "default": model, "context_length": capacity,
                   "base_url": f"http://127.0.0.1:{port}/v1"},
-        "platform_toolsets": {"acp": [], "local": []}, "mcp_servers": {},
-        "agent": {"reasoning_effort": "none", "max_turns": 1},
+        # The ACP frontend's gateway resolves the CLI toolsets. In Hermes an
+        # explicit empty list denies all tools, including default MCP servers.
+        "platform_toolsets": {"acp": [], "cli": [], "local": [], "tui": []}, "mcp_servers": {},
+        "agent": {"reasoning_effort": "none", "max_turns": 1, "coding_context": "off"},
         "display": {"streaming": True}, "auxiliary": {"title_generation": {"enabled": False}},
     }))
 
@@ -84,8 +86,10 @@ def run(front, hermes, venv, model, capacity):
     if [name for _, name in socket.if_nameindex()] != ["lo"] or not front.is_socket():
         raise ProtocolError("capsule isolation unverified")
     home = Path(PEER_HOME)
+    # The pinned ACP frontend uses this upstream switch to auto-start a
+    # sessions-only owner inside the same capsule and delegated attempt.
     command = ["/usr/bin/env", f"HOME={home}", f"PYTHONPATH={hermes}",
-               str(venv / "bin/python"), "-P", "-m", "acp_adapter.entry"]
+               "HERMES_SINGLE_QUERY_SESSION=1", str(venv / "bin/python"), "-P", "-m", "acp_adapter.entry"]
     with loopback_relay(front, monotonic() + 45) as port:
         configure(home, port, model, capacity)
         with contextlib.closing(CancelClient(command, home, home, 35, peer_workdir=PEER_HOME)) as client:

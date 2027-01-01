@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 from integrations.acp_manifest import (
     BUNDLE_BYTES, CHAT_TEMPLATE, HERMES_COMMIT, MAX_FILES, ROOTS, read_manifest,
 )
-from rades import hermes_sbom, hermes_sources
+from rades import hermes_acp_profile, hermes_sbom, hermes_sources
 
 EVIDENCE = Path(__file__).resolve().parents[1] / "docs/phase-1/evidence"
 MOUNT = "/run/rddq-bundle"
@@ -277,6 +277,8 @@ def install_notices(root, cache, records, download, notices_cache=None):
     cache = notices_cache or cache
     for row in lock["wheel_notices"]:
         component = row["component"]
+        if "wheel-" + component not in inputs:
+            continue
         if inputs["wheel-" + component] != row["wheel_sha256"]:
             raise RebuildError("notice_wheel_digest")
         record = row["public_source"]
@@ -304,8 +306,11 @@ def install_notices(root, cache, records, download, notices_cache=None):
         path = obtain({**record, "id": "model-notice"}, cache / name, download)
         shutil.copyfile(path, model_notices / name)
     native_sources = json.loads((EVIDENCE / "hermes-firecrawl-observed-licenses.json").read_bytes())
-    native_notices = install_native_notices(root, cache, native_sources, inputs, download)
-    return sorted(row["component"] for row in lock["missing_notices"]), native_notices
+    native_notices = (install_native_notices(root, cache, native_sources, inputs, download)
+                      if "wheel-" + native_sources["package"] in inputs else {})
+    missing_notices = sorted(row["component"] for row in lock["missing_notices"]
+                             if "wheel-" + row["component"] in inputs)
+    return missing_notices, native_notices
 
 
 def inventory(root):
@@ -405,17 +410,20 @@ def pack(root, output):
     return destination
 
 
-def rebuild(cache, installer, output, download=False, notices_cache=None):
+def rebuild(cache, installer, output, download=False, notices_cache=None,
+            profile=hermes_acp_profile.TEXT_PROFILE):
     os.umask(0o077)
     cache.mkdir(mode=0o700, parents=True, exist_ok=True)
     output.mkdir(mode=0o700)
-    records = read_sources()
+    records = hermes_acp_profile.select_sources(read_sources(), profile)
     sources = {row["id"]: obtain(row, cache / row["filename"], download) for row in records}
     installer = obtain(INSTALLER, installer or cache / INSTALLER["filename"], download)
     root = output / "bundle"
     for name in ROOTS:
         (root / name).mkdir(parents=True)
     unpack_archive(sources["hermes-source"], root / "hermes", "hermes-agent-" + HERMES_COMMIT, output)
+    if profile == hermes_acp_profile.TEXT_PROFILE:
+        hermes_acp_profile.verify_text_profile(root / "hermes", sources)
     unpack_archive(sources["cpython"], root / "python", "python", output)
     unpack_archive(sources["llama-cpp"], root / "model", "llama-b7966", output)
     shutil.copyfile(sources["gguf"], root / "model/model.gguf")
@@ -442,7 +450,7 @@ def rebuild(cache, installer, output, download=False, notices_cache=None):
          "llama-cpp": POLICY["build_info"], "gguf": sources["gguf"].name},
     )
     result = {
-        "status": "candidate_rebuilt_unapproved",
+        "status": "candidate_rebuilt_unapproved", "profile": profile,
         "manifest_sha256": digest, "archive_sha256": archive_digest,
         "archive_bytes": archive.stat().st_size, "files": len(files), "expanded_bytes": size,
         "public_components_in_sbom": component_count, "wheel_sources": len(wheels), "wheel_auxiliary_members_verified": auxiliary,
@@ -461,9 +469,12 @@ def main():
     parser.add_argument("--installer", type=Path)
     parser.add_argument("--notices-cache", type=Path)
     parser.add_argument("--download", action="store_true")
+    parser.add_argument("--profile", default=hermes_acp_profile.TEXT_PROFILE,
+                        choices=(hermes_acp_profile.TEXT_PROFILE, hermes_acp_profile.FULL_PROFILE))
     args = parser.parse_args()
     try:
-        result = rebuild(args.cache, args.installer, args.output, args.download, args.notices_cache)
+        result = rebuild(args.cache, args.installer, args.output, args.download, args.notices_cache,
+                         args.profile)
     except Exception as error:
         # Keep member names, data, URL redirects and local paths out of CI logs.
         code = str(error) if isinstance(error, RebuildError) else type(error).__name__

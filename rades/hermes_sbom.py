@@ -8,7 +8,7 @@ import zipfile
 from rades.hermes_sources import canonical_name
 
 
-def wheel_metadata(path, source_id):
+def read_wheel_metadata(path, source_id):
     with zipfile.ZipFile(path) as archive:
         entries = [entry for entry in archive.infolist() if entry.filename.endswith(".dist-info/METADATA")]
         if len(entries) != 1 or entries[0].file_size > 1024 * 1024:
@@ -17,7 +17,12 @@ def wheel_metadata(path, source_id):
     names, versions = metadata.get_all("Name", []), metadata.get_all("Version", [])
     if len(names) != 1 or len(versions) != 1 or "wheel-" + canonical_name(names[0]) != source_id:
         raise ValueError("wheel metadata identity mismatch")
-    return names[0], versions[0], [
+    return metadata
+
+
+def wheel_metadata(path, source_id):
+    metadata = read_wheel_metadata(path, source_id)
+    return metadata["Name"], metadata["Version"], [
         {"name": "reddington:wheel:" + header, "value": entry}
         for header in ("Requires-Dist", "License-Expression", "License-File")
         for entry in metadata.get_all(header, [])

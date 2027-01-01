@@ -42,7 +42,7 @@ jobs:
           directory=$(mktemp -d "$RUNNER_TEMP/hermes-source.XXXXXX")
           trap 'rm -rf -- "$directory"' EXIT
           env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 \
-            python3 -B -m rades.hermes_rebuild --download \
+            python3 -B -m rades.hermes_rebuild --download --profile acp-text-v1 \
               --cache "$directory/cache" --output "$directory/output"
           evidence=$(cat "$directory/output/evidence.json")
           printf 'evidence=%s\n' "$evidence" >> "$GITHUB_OUTPUT"

@@ -9,11 +9,58 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 import zipfile
 
-from rades import hermes_approval, hermes_rebuild, hermes_sbom
+from rades import hermes_acp_profile, hermes_approval, hermes_rebuild, hermes_sbom
+
+
+class TextProfileTests(unittest.TestCase):
+    @staticmethod
+    def require(name, *, version=None, extras=(), marker=None):
+        return SimpleNamespace(name=name, url=None, marker=marker, extras=extras,
+                               specifier=SimpleNamespace(contains=lambda actual, **_: version in (None, actual)))
+
+    def core(self):
+        return [self.require(name) for name in sorted(hermes_acp_profile.CORE_EXCEPTIONS)]
+
+    def test_profile_removes_only_the_three_reviewed_wheels(self):
+        records = hermes_rebuild.read_sources()
+        selected = hermes_acp_profile.select_sources(records, hermes_acp_profile.TEXT_PROFILE)
+        original_ids = {row["id"] for row in records}
+        self.assertEqual(original_ids - {row["id"] for row in selected},
+                         {"wheel-browser-harness", "wheel-fetch-use", "wheel-firecrawl-anydoc"})
+        self.assertEqual(hermes_acp_profile.select_sources(records, hermes_acp_profile.FULL_PROFILE), records)
+        with self.assertRaisesRegex(hermes_acp_profile.ProfileError, "profile_sources_changed"):
+            hermes_acp_profile.select_sources(selected, hermes_acp_profile.TEXT_PROFILE)
+
+    def test_profile_rejects_even_optional_dependencies_on_an_excluded_wheel(self):
+        closure = hermes_acp_profile.dependency_closure
+        distributions = {"adapter": hermes_acp_profile.Distribution("1.0", frozenset(), ())}
+        closure(distributions, self.core(), {"acp": [self.require("adapter", version="1.0")]})
+        with self.assertRaisesRegex(hermes_acp_profile.ProfileError, "unsatisfied_profile_dependency"):
+            closure(distributions, self.core(), {"acp": [self.require("adapter", version="2.0")]})
+        distributions["adapter"] = hermes_acp_profile.Distribution(
+            "1.0", frozenset(), (self.require("fetch-use", marker=SimpleNamespace(evaluate=lambda _: False)),),
+        )
+        with self.assertRaisesRegex(hermes_acp_profile.ProfileError, "excluded_transitive_dependency"):
+            closure(distributions, self.core(), {})
+        with self.assertRaisesRegex(hermes_acp_profile.ProfileError, "profile_roots_changed"):
+            closure({}, [], {})
+
+    def test_profile_checks_transitive_extras_when_they_are_requested(self):
+        requested = {"acp": [self.require("adapter", extras={"secure"})]}
+        extra_marker = SimpleNamespace(evaluate=lambda env: env["extra"] == "secure")
+        adapter = hermes_acp_profile.Distribution(
+            "1.0", frozenset({"secure"}), (self.require("transport", marker=extra_marker),),
+        )
+        with self.assertRaisesRegex(hermes_acp_profile.ProfileError, "unsatisfied_profile_dependency"):
+            hermes_acp_profile.dependency_closure({"adapter": adapter}, self.core(), requested)
+        hermes_acp_profile.dependency_closure({"adapter": adapter,
+                                              "transport": hermes_acp_profile.Distribution("1.0", frozenset(), ())},
+                                             self.core(), requested)
 
 
 class SourceReconstructionTests(unittest.TestCase):

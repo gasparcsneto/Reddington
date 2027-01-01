@@ -41,12 +41,13 @@ jobs:
 
           first = json.loads(os.environ["FIRST_EVIDENCE"])
           second = json.loads(os.environ["SECOND_EVIDENCE"])
-          expected = {"status", "manifest_sha256", "archive_sha256", "archive_bytes",
+          expected = {"status", "profile", "manifest_sha256", "archive_sha256", "archive_bytes",
                       "files", "expanded_bytes", "wheel_sources", "wheel_auxiliary_members_verified",
                       "secret_signals", "signal_origins", "missing_notices", "native_notices_verified",
                       "public_components_in_sbom", "zstd"}
           if (first != second or set(first) != expected
                   or first["status"] != "candidate_rebuilt_unapproved"
+                  or first["profile"] != "acp-text-v1"
                   or not all(re.fullmatch(r"[a-f0-9]{64}", first[key])
                              for key in ("manifest_sha256", "archive_sha256"))):
               raise SystemExit("rebuild_digests_differ_or_evidence_invalid")
