@@ -1,0 +1,19 @@
+{
+  "classification_file_counts": {
+    "documentation_literal": 1,
+    "embedded_nonstandalone_shape": 5,
+    "non_parseable_pem_marker": 2,
+    "number_sequence_or_placeholder_example": 5,
+    "numeric_dotenv_template": 1,
+    "test_pem_marker": 13,
+    "test_token_literal": 96
+  },
+  "manifest_sha256": "31424c63af86bc418b9525b534795fcfa86a6de5f888f8c1ad786c355a2e2d79",
+  "parseable_pem_keys": 0,
+  "profile": "acp-text-v1",
+  "review_scope": "Static per-file contextual triage. Independent review remains required.",
+  "reviewed_files": 122,
+  "signals_sha256": "8de93119f603f4c5e3e6e8f39a4c08b4b5331ed93bc3bcd070e225498c2472d1",
+  "unresolved_files": 0,
+  "version": 1
+}

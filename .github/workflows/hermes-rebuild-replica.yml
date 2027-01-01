@@ -44,5 +44,8 @@ jobs:
           env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 \
             python3 -B -m rades.hermes_rebuild --download --profile acp-text-v1 \
               --cache "$directory/cache" --output "$directory/output"
+          if [[ "$REQUIRE_REVIEW_READY" == true ]]; then
+            python3 -B -m rades.hermes_approval --review-instructions --evidence "$directory/output/evidence.json"
+          fi
           evidence=$(cat "$directory/output/evidence.json")
           printf 'evidence=%s\n' "$evidence" >> "$GITHUB_OUTPUT"

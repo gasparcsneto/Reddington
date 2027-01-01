@@ -44,12 +44,12 @@ jobs:
           expected = {"status", "profile", "manifest_sha256", "archive_sha256", "archive_bytes",
                       "files", "expanded_bytes", "wheel_sources", "wheel_auxiliary_members_verified",
                       "secret_signals", "signal_origins", "missing_notices", "native_notices_verified",
-                      "public_components_in_sbom", "zstd"}
+                      "public_components_in_sbom", "signal_files", "signals_sha256", "zstd"}
           if (first != second or set(first) != expected
                   or first["status"] != "candidate_rebuilt_unapproved"
                   or first["profile"] != "acp-text-v1"
                   or not all(re.fullmatch(r"[a-f0-9]{64}", first[key])
-                             for key in ("manifest_sha256", "archive_sha256"))):
+                             for key in ("manifest_sha256", "archive_sha256", "signals_sha256"))):
               raise SystemExit("rebuild_digests_differ_or_evidence_invalid")
           print(json.dumps({"sha": os.environ["GITHUB_SHA"], "independent_replicas_equal": True,
                             **first}, sort_keys=True))

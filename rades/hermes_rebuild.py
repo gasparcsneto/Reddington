@@ -432,7 +432,8 @@ def rebuild(cache, installer, output, download=False, notices_cache=None,
     missing_notices, native_notices = install_notices(root, cache, records, download, notices_cache)
     files, size, signals, review = inventory(root)
     origins = signal_origins(review, wheels, native_notices)
-    (output / "private-signal-review.json").write_text(json.dumps(review, sort_keys=True) + "\n")
+    review_bytes = json.dumps(review, sort_keys=True, separators=(",", ":")).encode()
+    (output / "private-signal-review.json").write_bytes(review_bytes + b"\n")
     if origins.get("derived_unverified_signal"):
         raise RebuildError("private_signal_origin_unverified")
     manifest = output / "manifest.json"
@@ -456,6 +457,7 @@ def rebuild(cache, installer, output, download=False, notices_cache=None,
         "public_components_in_sbom": component_count, "wheel_sources": len(wheels), "wheel_auxiliary_members_verified": auxiliary,
         "secret_signals": signals, "signal_origins": origins, "missing_notices": missing_notices,
         "native_notices_verified": len(native_notices),
+        "signal_files": len(review), "signals_sha256": hashlib.sha256(review_bytes).hexdigest(),
         "zstd": subprocess.check_output(["zstd", "--version"], text=True).strip(),
     }
     (output / "evidence.json").write_text(json.dumps(result, sort_keys=True) + "\n")

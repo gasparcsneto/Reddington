@@ -239,8 +239,13 @@ class IndependentApprovalTests(unittest.TestCase):
         unsafe["protection_rules"][0]["prevent_self_review"] = False
         with self.assertRaisesRegex(hermes_approval.NotApproved, "review_protection"):
             self.verify(environment=unsafe)
+        with self.assertRaisesRegex(hermes_approval.NotApproved, "review_protection"):
+            self.verify(environment={**self.environment, "can_admins_bypass": True})
 
-    def test_preflight_refuses_either_open_attribution_gate(self):
+    def test_attribution_gates_stay_bound_to_the_included_distributions(self):
+        hermes_approval.require_eligibility()
+        with self.assertRaisesRegex(hermes_approval.NotApproved, "required_notices_pending"):
+            hermes_approval.require_eligibility("full-v1")
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             lock = root / "hermes-rebuild-notices.lock.json"
@@ -250,9 +255,21 @@ class IndependentApprovalTests(unittest.TestCase):
                 hermes_approval.require_eligibility()
                 for key, reason in (("missing_notices", "required_notices_pending"),
                                     ("qualification_blockers", "attribution_review_pending")):
-                    lock.write_text(json.dumps({**complete, key: ["fixture"]}))
+                    lock.write_text(json.dumps({**complete, key: [{"component": "pypng"}]}))
                     with self.assertRaisesRegex(hermes_approval.NotApproved, reason):
                         hermes_approval.require_eligibility()
+
+    def test_operational_candidate_must_match_the_private_signal_review(self):
+        lock = json.loads((hermes_approval.EVIDENCE / "hermes-signal-triage.json").read_bytes())
+        evidence = {"status": "candidate_rebuilt_unapproved", "profile": "acp-text-v1",
+                    "missing_notices": [], "native_notices_verified": 0,
+                    "manifest_sha256": lock["manifest_sha256"], "signals_sha256": lock["signals_sha256"],
+                    "signal_files": lock["reviewed_files"]}
+        hermes_approval.review_triage(evidence)
+        with self.assertRaisesRegex(hermes_approval.NotApproved, "signal_triage_digest"):
+            hermes_approval.review_triage({**evidence, "signals_sha256": "a" * 64})
+        with self.assertRaisesRegex(hermes_approval.NotApproved, "candidate_profile"):
+            hermes_approval.review_triage({**evidence, "profile": "full-v1"})
 
     def test_current_lock_refuses_before_any_network_request(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -264,7 +281,7 @@ class IndependentApprovalTests(unittest.TestCase):
                 capture_output=True, text=True, check=False,
             )
         self.assertNotEqual(completed.returncode, 0)
-        self.assertEqual(json.loads(completed.stdout)["code"], "required_notices_pending")
+        self.assertEqual(json.loads(completed.stdout)["code"], "candidate_profile")
 
 
 if __name__ == "__main__":
