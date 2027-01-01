@@ -1,6 +1,6 @@
 """Verify a time-bounded GitHub-authenticated administrative review record."""
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 import json
 
 MARKER = "RADES-HERMES-ADMIN-ATTESTATION v1\n"
@@ -18,7 +18,7 @@ def timestamp(value):
     parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
     if parsed.utcoffset() is None:
         raise ValueError("timestamp_without_offset")
-    return parsed
+    return parsed.astimezone(timezone.utc)
 
 
 def unique_object(fields):
@@ -64,7 +64,13 @@ def matching_attestation(comments, binding, now, run_created):
 
 
 def verify_policies(record, policies, observed_bypass, required_bypass):
-    if record["policies"] != policies or record["bypass_actors"] != required_bypass:
+    if record["bypass_actors"] != required_bypass:
+        raise InvalidAttestation("administrative_attestation_policy_mismatch_bypass")
+    recorded = record["policies"]
+    if not isinstance(recorded, dict) or set(recorded) != set(policies):
         raise InvalidAttestation("administrative_attestation_policy_mismatch")
+    for scope in ("ruleset", "environments"):
+        if recorded[scope] != policies[scope]:
+            raise InvalidAttestation(f"administrative_attestation_policy_mismatch_{scope}")
     if observed_bypass is not None and observed_bypass != record["bypass_actors"]:
         raise InvalidAttestation("administrative_attestation_bypass_mismatch")

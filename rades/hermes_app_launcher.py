@@ -5,7 +5,6 @@ import base64
 from datetime import datetime, timezone
 import json
 import os
-import re
 from pathlib import Path
 import re
 import signal

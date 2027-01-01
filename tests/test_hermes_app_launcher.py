@@ -51,7 +51,7 @@ class LaunchTests(unittest.TestCase):
     def test_launcher_policies_read_both_revisions_and_reject_an_app_bypass(self):
         rules = [{"type": rule, "ruleset_id": launch.LAUNCHER_RULESET} for rule in launch.REQUIRED_RULES]
         ruleset = {"id": launch.LAUNCHER_RULESET, "target": "branch", "enforcement": "active",
-                   "source": launch.REPOSITORY, "updated_at": "2027-01-01T22:00:11Z",
+                   "source": launch.REPOSITORY, "updated_at": "2027-01-01T19:00:11.160-03:00",
                    "conditions": {"ref_name": {"include": list(launch.PROTECTED_REFS), "exclude": []}},
                    "bypass_actors": launch.EXPECTED_BYPASS, "rules": rules}
 
@@ -73,7 +73,7 @@ class LaunchTests(unittest.TestCase):
             snapshot, bypass = launch.launcher_policies()
             self.assertEqual(bypass, launch.EXPECTED_BYPASS)
             self.assertEqual(len(snapshot["environments"]), 2)
-            self.assertEqual(snapshot["ruleset"]["revision"], "2027-01-01T22:00:11+00:00")
+            self.assertEqual(snapshot["ruleset"]["revision"], "2027-01-01T22:00:11.160000+00:00")
         unauthorized = {**ruleset, "bypass_actors": launch.EXPECTED_BYPASS + [{"actor_type": "Integration"}]}
         with patch.object(launch, "api", side_effect=[unauthorized, rules]):
             with self.assertRaisesRegex(launch.Refused, "launcher_bypass_mismatch"):

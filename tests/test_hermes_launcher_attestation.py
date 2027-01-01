@@ -25,6 +25,14 @@ class AttestationTests(unittest.TestCase):
         return attest.matching_attestation(comments, self.binding if binding is None else binding,
                                            self.now, self.run_created)
 
+    def test_policy_revision_compares_the_same_instant_across_timezones(self):
+        hosted = attest.timestamp("2027-01-01T22:00:11.160Z")
+        admin = attest.timestamp("2027-01-01T19:00:11.160-03:00")
+        self.assertEqual(hosted.isoformat(), admin.isoformat())
+        self.assertNotEqual(hosted, attest.timestamp("2027-01-01T22:00:11.161Z"))
+        with self.assertRaisesRegex(ValueError, "timestamp_without_offset"):
+            attest.timestamp("2027-01-01T22:00:11")
+
     def test_authenticated_complete_record_matches_live_policy(self):
         record, identifier = self.match([self.comment])
         self.assertEqual(identifier, 19)
