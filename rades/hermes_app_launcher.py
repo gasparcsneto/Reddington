@@ -77,7 +77,9 @@ def api(path, *, method="GET", credential=None, payload=None, allowed=()):
     except HTTPError as error:
         if error.code in allowed:
             return None
-        raise Refused(f"github_request_http_{error.code}") from None
+        reason = ("github_rate_limit" if error.code == 403 and error.headers.get("X-RateLimit-Remaining") == "0"
+                  else f"github_request_http_{error.code}")
+        raise Refused(reason) from None
     except (URLError, TimeoutError):
         raise Refused("github_request_unavailable") from None
     if len(data) > MAX_RESPONSE:
@@ -85,12 +87,16 @@ def api(path, *, method="GET", credential=None, payload=None, allowed=()):
     return json.loads(data) if data else None
 
 
-def current_ref():
-    return api(REPO_API + "/git/ref/" + REF.removeprefix("refs/"), allowed=(404,))
+def current_ref(read_token=None):
+    try:
+        return api(REPO_API + "/git/ref/" + REF.removeprefix("refs/"),
+                   credential=read_token, allowed=(404,))
+    except Refused as error:
+        raise Refused(f"qualification_ref_{error}") from None
 
 
-def require_previous_ref():
-    ref = current_ref()
+def require_previous_ref(read_token=None):
+    ref = current_ref(read_token)
     if not ref or ref["ref"] != REF or ref["object"]["sha"] != PREVIOUS_CANDIDATE:
         raise Refused("qualification_predecessor_mismatch")
 
@@ -122,10 +128,13 @@ def verify_previous_qualification(read_token=None):
         raise Refused("previous_qualification_cleanup_unverified")
 
 
-def preflight(read_token=None):
-    require_previous_ref()
+def preflight(read_token=None, *, hosted=False):
+    require_previous_ref(read_token)
     verify_previous_qualification(read_token)
-    pr = api(REPO_API + f"/pulls/{CANDIDATE_PR}")
+    try:
+        pr = api(REPO_API + f"/pulls/{CANDIDATE_PR}", credential=read_token)
+    except Refused as error:
+        raise Refused(f"candidate_pr_{error}") from None
     if (pr.get("state") != "open" or not pr.get("draft") or pr["head"]["sha"] != CANDIDATE
             or pr["head"]["repo"]["full_name"] != REPOSITORY):
         raise Refused("unexpected_candidate")
@@ -138,6 +147,9 @@ def preflight(read_token=None):
                 or run["repository"]["full_name"] != REPOSITORY
                 or run["status"] != "completed" or run["conclusion"] != "success"):
             raise Refused("candidate_ci_unverified")
+    if hosted:
+        # The mandatory hosted attestation verifies both live environments and effective rules.
+        return {"candidate": CANDIDATE, "qualification_ref": REF}
     path = REPO_API + "/environments/" + ENVIRONMENT
     environment = api(path)
     reviewers = [rule for rule in environment.get("protection_rules", []) if rule.get("type") == "required_reviewers"]
@@ -186,7 +198,7 @@ def launcher_policies(read_token=None):
             or refs["exclude"] != [] or set(refs["include"]) != set(PROTECTED_REFS)
             or {rule["type"] for rule in rules} != REQUIRED_RULES or len(rules) != len(REQUIRED_RULES)):
         raise Refused("launcher_ruleset_mismatch")
-    effective = api(REPO_API + "/rules/branches/" + LAUNCHER_BRANCH.replace("/", "%2F"))
+    effective = api(REPO_API + "/rules/branches/" + LAUNCHER_BRANCH.replace("/", "%2F"), credential=read_token)
     if not REQUIRED_RULES <= {rule["type"] for rule in effective if rule["ruleset_id"] == LAUNCHER_RULESET}:
         raise Refused("launcher_effective_rules_mismatch")
     bypass = ruleset.get("bypass_actors")
@@ -238,11 +250,17 @@ def hosted_attestation(binding, run_created, read_token):
     while time.monotonic() - start < 240:
         now = datetime.now(timezone.utc)
         query = urlencode({"since": (now - attest.MAX_AGE).isoformat()})
-        comments = api(endpoint + query)
+        try:
+            comments = api(endpoint + query, credential=read_token)
+        except Refused as error:
+            raise Refused(f"administrative_attestation_comments_{error}") from None
         result = attest.matching_attestation(comments, binding, datetime.now(timezone.utc), run_created)
         if result is not None:
             record, comment_id = result
-            current, observed_bypass = launcher_policies(read_token)
+            try:
+                current, observed_bypass = launcher_policies(read_token)
+            except Refused as error:
+                raise Refused(f"administrative_attestation_live_policies_{error}") from None
             attest.verify_policies(record, current, observed_bypass, EXPECTED_BYPASS)
             if attest.matching_attestation(comments, binding, datetime.now(timezone.utc), run_created) is not None:
                 return comment_id
@@ -264,7 +282,7 @@ def verify_launcher_ci(sha, read_token=None):
         raise Refused("launcher_exact_ci_unverified")
 
 
-def actions_preflight(launching):
+def actions_preflight(launching, read_token=None):
     ref = os.environ.get("GITHUB_REF", "")
     sha = os.environ.get("GITHUB_SHA", "")
     allowed_refs = {"refs/heads/" + LAUNCHER_BRANCH}
@@ -283,16 +301,17 @@ def actions_preflight(launching):
     if launching and os.environ.get(APPROVED_SHA_ENV) != sha:
         raise Refused("launcher_sha_not_approved")
     run_id = int(os.environ["GITHUB_RUN_ID"])
-    read_token = os.environ.pop(RULESET_READ_TOKEN_ENV, None)
+    if read_token is None:
+        read_token = os.environ.pop(RULESET_READ_TOKEN_ENV, None)
     binding, created = attestation_binding(run_id, read_token)
     if binding != {"repository": REPOSITORY, "launcher_sha": sha, "launcher_ref": ref,
                    "run_id": run_id, "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"])}:
         raise Refused("administrative_attestation_run_binding")
     if ref == "refs/heads/" + LAUNCHER_BRANCH:
         verify_launcher_ci(sha, read_token)
-    result = preflight(read_token)
+    result = preflight(read_token, hosted=True)
     comment_id = hosted_attestation(binding, created, read_token)
-    return {**result, "launcher_sha": sha, "launcher_ruleset": LAUNCHER_RULESET,
+    return {**result, "environment_verified": True, "launcher_sha": sha, "launcher_ruleset": LAUNCHER_RULESET,
             "launcher_environment": LAUNCHER_ENVIRONMENT, "launcher_ref": ref,
             "administrative_attestation_comment": comment_id}
 
@@ -374,7 +393,7 @@ def prepare_git(root):
 
 
 def push(root, hooks, token):
-    require_previous_ref()
+    require_previous_ref(token)
     result = git(["push", "--porcelain", REMOTE, f"{CANDIDATE}:{REF}"], root, token=token, hooks=hooks)
     if result.returncode:
         reason = result.stderr.lower() + result.stdout.lower()
@@ -410,9 +429,9 @@ def install_and_push(jwt, root, hooks):
                 raise Refused("token_revocation_unconfirmed_check_app_key_and_expiry") from None
 
 
-def verify_qualification_ref():
+def verify_qualification_ref(read_token=None):
     for attempt in range(8):
-        ref = current_ref()
+        ref = current_ref(read_token)
         if ref is not None:
             sha = ref["object"]["sha"]
             if ref["ref"] != REF or sha not in {PREVIOUS_CANDIDATE, CANDIDATE}:
@@ -424,13 +443,13 @@ def verify_qualification_ref():
     raise Refused("qualification_ref_not_yet_reported")
 
 
-def operational_run():
-    verify_qualification_ref()
+def operational_run(read_token=None):
+    verify_qualification_ref(read_token)
     query = urlencode({"head_sha": CANDIDATE, "branch": BRANCH, "event": "push", "per_page": 10})
     endpoint = REPO_API + f"/actions/workflows/{WORKFLOW}/runs?" + query
     for _ in range(8):
         try:
-            runs = api(endpoint, allowed=(404,))
+            runs = api(endpoint, credential=read_token, allowed=(404,))
         except Refused:
             raise Refused("qualification_run_check_unavailable") from None
         candidates = [] if not runs else [r for r in runs["workflow_runs"] if r["head_sha"] == CANDIDATE and r["head_branch"] == BRANCH]
@@ -475,7 +494,8 @@ def main():
             result = preflight() if args.preflight else actions_preflight(launching=False)
             print(json.dumps(result, sort_keys=True))
             return 0
-        actions_preflight(launching=True)
+        read_token = os.environ.pop(RULESET_READ_TOKEN_ENV, None)
+        actions_preflight(launching=True, read_token=read_token)
         if not pem or len(pem) > 65_536:
             raise Refused("launcher_environment_key_unavailable")
         with tempfile.TemporaryDirectory(prefix="rades-hermes-git.", dir="/dev/shm") as directory:
@@ -492,7 +512,7 @@ def main():
             check_app(jwt)
             install_and_push(jwt, root, hooks)
         print(json.dumps({"status": "push_accepted_token_revoked", "candidate": CANDIDATE, "ref": REF}, sort_keys=True))
-        run = operational_run()
+        run = operational_run(read_token)
         print(json.dumps({"status": "ref_updated_token_revoked", "candidate": CANDIDATE, "ref": REF}, sort_keys=True))
         print(json.dumps(run, sort_keys=True))
         return 0
