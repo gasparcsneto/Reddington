@@ -130,7 +130,10 @@ def preflight(read_token=None):
             or pr["head"]["repo"]["full_name"] != REPOSITORY):
         raise Refused("unexpected_candidate")
     for run_id, event in CI_RUNS.items():
-        run = api(REPO_API + f"/actions/runs/{run_id}")
+        try:
+            run = api(REPO_API + f"/actions/runs/{run_id}", credential=read_token)
+        except Refused as error:
+            raise Refused(f"candidate_ci_{error}") from None
         if (run["head_sha"] != CANDIDATE or run["event"] != event
                 or run["repository"]["full_name"] != REPOSITORY
                 or run["status"] != "completed" or run["conclusion"] != "success"):
@@ -199,8 +202,11 @@ def launcher_policies(read_token=None):
     return policies, bypass
 
 
-def attestation_binding(run_id):
-    run = api(REPO_API + f"/actions/runs/{run_id}")
+def attestation_binding(run_id, read_token=None):
+    try:
+        run = api(REPO_API + f"/actions/runs/{run_id}", credential=read_token)
+    except Refused as error:
+        raise Refused(f"launcher_run_{error}") from None
     branch = run["head_branch"]
     sha = run["head_sha"]
     if (run["id"] != run_id or type(run["run_attempt"]) is not int or run["run_attempt"] <= 0
@@ -244,10 +250,13 @@ def hosted_attestation(binding, run_created, read_token):
     raise Refused("administrative_attestation_required")
 
 
-def verify_launcher_ci(sha):
+def verify_launcher_ci(sha, read_token=None):
     query = urlencode({"head_sha": sha, "event": "pull_request", "branch": LAUNCHER_REVIEW_BRANCH, "per_page": 25})
     endpoint = REPO_API + "/actions/workflows/phase-0.yml/runs?" + query
-    runs = api(endpoint)["workflow_runs"]
+    try:
+        runs = api(endpoint, credential=read_token)["workflow_runs"]
+    except Refused as error:
+        raise Refused(f"launcher_ci_{error}") from None
     if not any(run["head_sha"] == sha and run["head_branch"] == LAUNCHER_REVIEW_BRANCH
                and run["event"] == "pull_request" and run["repository"]["full_name"] == REPOSITORY
                and run["head_repository"]["full_name"] == REPOSITORY and run["status"] == "completed"
@@ -274,13 +283,13 @@ def actions_preflight(launching):
     if launching and os.environ.get(APPROVED_SHA_ENV) != sha:
         raise Refused("launcher_sha_not_approved")
     run_id = int(os.environ["GITHUB_RUN_ID"])
-    binding, created = attestation_binding(run_id)
+    read_token = os.environ.pop(RULESET_READ_TOKEN_ENV, None)
+    binding, created = attestation_binding(run_id, read_token)
     if binding != {"repository": REPOSITORY, "launcher_sha": sha, "launcher_ref": ref,
                    "run_id": run_id, "run_attempt": int(os.environ["GITHUB_RUN_ATTEMPT"])}:
         raise Refused("administrative_attestation_run_binding")
     if ref == "refs/heads/" + LAUNCHER_BRANCH:
-        verify_launcher_ci(sha)
-    read_token = os.environ.pop(RULESET_READ_TOKEN_ENV, None)
+        verify_launcher_ci(sha, read_token)
     result = preflight(read_token)
     comment_id = hosted_attestation(binding, created, read_token)
     return {**result, "launcher_sha": sha, "launcher_ruleset": LAUNCHER_RULESET,

@@ -96,7 +96,8 @@ class LaunchTests(unittest.TestCase):
                    "GITHUB_TRIGGERING_ACTOR": launch.OWNER, "GITHUB_REF": ref, "GITHUB_SHA": sha,
                    "GITHUB_WORKFLOW_REF": f"{launch.REPOSITORY}/.github/workflows/hermes-app-launcher.yml@{ref}",
                    "GITHUB_WORKFLOW_SHA": sha, "GITHUB_JOB": "launch", launch.APPROVED_SHA_ENV: sha,
-                   "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"}
+                   "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1",
+                   launch.RULESET_READ_TOKEN_ENV: "synthetic-workflow-read-token"}
         binding = {"repository": launch.REPOSITORY, "launcher_ref": ref, "launcher_sha": sha,
                    "run_id": 42, "run_attempt": 1}
         with (patch.dict(os.environ, context, clear=True),
@@ -105,7 +106,7 @@ class LaunchTests(unittest.TestCase):
               patch.object(launch, "preflight", return_value={}), patch.object(launch, "verify_launcher_ci") as ci,
               patch.object(launch, "git", return_value=subprocess.CompletedProcess([], 0, stdout=sha.encode()))):
             self.assertEqual(launch.actions_preflight(launching=True)["launcher_sha"], sha)
-            ci.assert_called_once_with(sha)
+            ci.assert_called_once_with(sha, "synthetic-workflow-read-token")
             for name, value in (("GITHUB_REF", "refs/heads/main"), ("GITHUB_JOB", "unapproved-job"),
                                 ("GITHUB_TRIGGERING_ACTOR", "other-user"), ("GITHUB_WORKFLOW_SHA", "b" * 40)):
                 with patch.dict(os.environ, {name: value}), self.assertRaisesRegex(launch.Refused, "launcher_context"):
@@ -119,8 +120,9 @@ class LaunchTests(unittest.TestCase):
         repository = {"full_name": launch.REPOSITORY}
         run = {"head_sha": sha, "head_branch": launch.LAUNCHER_REVIEW_BRANCH, "event": "pull_request",
                "repository": repository, "head_repository": repository, "status": "completed", "conclusion": "success"}
-        with patch.object(launch, "api", return_value={"workflow_runs": [run]}):
-            launch.verify_launcher_ci(sha)
+        with patch.object(launch, "api", return_value={"workflow_runs": [run]}) as github:
+            launch.verify_launcher_ci(sha, "synthetic-workflow-read-token")
+            self.assertEqual(github.call_args.kwargs, {"credential": "synthetic-workflow-read-token"})
             for changes in ({"head_sha": "b" * 40}, {"conclusion": "failure"},
                             {"head_repository": {"full_name": "outside/repository"}}):
                 with patch.dict(run, changes), self.assertRaisesRegex(launch.Refused, "launcher_exact_ci_unverified"):
