@@ -5,6 +5,7 @@ on:
     branches:
       - docs/rades-hermes-reconstruction
       - fix/rades-hermes-hosted-prerequisites
+      - fix/rades-hermes-runtime-mount
     paths:
       - .github/workflows/hermes-rebuild-replica.yml
       - .github/workflows/hermes-reconstruction.yml
