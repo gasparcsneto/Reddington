@@ -44,6 +44,11 @@ jobs:
           env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 \
             python3 -B -m rades.hermes_rebuild --download --profile acp-text-v1 \
               --cache "$directory/cache" --output "$directory/output"
+          digest=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["manifest_sha256"])' \
+            "$directory/output/evidence.json")
+          env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 RUNNER_ENVIRONMENT="$RUNNER_ENVIRONMENT" \
+            bash scripts/rades/qualify-hosted-hermes.sh --verify-only \
+              "$directory/output/bundle" "$directory/output/manifest.json" "$digest"
           if [[ "$REQUIRE_REVIEW_READY" == true ]]; then
             python3 -B -m rades.hermes_approval --review-instructions --evidence "$directory/output/evidence.json"
           fi

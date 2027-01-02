@@ -4,13 +4,19 @@ set -euo pipefail
 unit=rades-hermes-qualification
 state=/run/rddq-state
 scratch=/run/rddq-scratch
+runtime_bundle=/run/rddq-bundle
 
+verify_only=()
+if [[ ${1:-} == --verify-only ]]; then
+    verify_only=(--verify-only)
+    shift
+fi
 bundle=${1:-}
 manifest=${2:-}
 digest=${3:-}
 if [[ $# != 3 || ! $bundle =~ ^/[A-Za-z0-9._/-]+$ ||
       ! $manifest =~ ^/[A-Za-z0-9._/-]+$ || ! $digest =~ ^[a-f0-9]{64}$ ]]; then
-    printf 'Usage: %s BUNDLE_PATH MANIFEST_PATH OWNER_APPROVED_SHA256\n' "$0" >&2
+    printf 'Usage: %s [--verify-only] BUNDLE_PATH MANIFEST_PATH OWNER_APPROVED_SHA256\n' "$0" >&2
     exit 2
 fi
 if [[ ${RUNNER_ENVIRONMENT:-} != github-hosted || $(id -u) == 0 ]]; then
@@ -33,15 +39,22 @@ fi
 python3 -B -m integrations.acp_manifest --manifest "$manifest" --approved-sha256 "$digest"
 
 if [[ ${RDD_HERMES_UNIT_PAYLOAD:-} == 1 ]]; then
+    if [[ "$bundle" != "$runtime_bundle" ]]; then
+        printf 'hermes=unexpected_runtime_bundle_path\n' >&2
+        exit 1
+    fi
     group=$(awk -F: '$1=="0" && $2=="" {print $3}' /proc/self/cgroup)
     test "$group" = "/system.slice/$unit.service/probe-worker"
     parent="/sys/fs/cgroup${group%/probe-worker}"
     test -O "$parent"
     test -z "$(cat "$parent/cgroup.procs")"
     printf '%s\n' '+cpu +memory +pids' >"$parent/cgroup.subtree_control"
-    exec /usr/bin/python3 -B scripts/rades/qualify-hermes-turns.py --cgroup "$parent" \
-        --state "$state" --scratch "$scratch" --bundle "$bundle" --manifest "$manifest" \
-        --approved-sha256 "$digest"
+    operator_args=(--cgroup "$parent" --state "$state" --scratch "$scratch" --bundle "$bundle"
+                   --manifest "$manifest" --approved-sha256 "$digest")
+    if (( ${#verify_only[@]} )); then
+        exec /usr/bin/python3 -B -m integrations.acp_operator --check "${operator_args[@]}"
+    fi
+    exec /usr/bin/python3 -B scripts/rades/qualify-hermes-turns.py "${operator_args[@]}"
 fi
 
 exec sudo -n systemd-run --unit="$unit" --wait --pipe --collect \
@@ -51,5 +64,5 @@ exec sudo -n systemd-run --unit="$unit" --wait --pipe --collect \
     -p KillMode=control-group -p RuntimeMaxSec=320 -p TimeoutStopSec=8 \
     -p RuntimeDirectory=rddq-state -p RuntimeDirectoryMode=0700 \
     -p "TemporaryFileSystem=$scratch:rw,nosuid,nodev,noexec,size=64M,mode=0700,uid=$(id -u),gid=$(id -g)" \
-    -p "BindReadOnlyPaths=$bundle $manifest" \
-    /usr/bin/bash "$PWD/scripts/rades/qualify-hosted-hermes.sh" "$bundle" "$manifest" "$digest"
+    -p "BindReadOnlyPaths=$bundle:$runtime_bundle $manifest" \
+    /usr/bin/bash "$PWD/scripts/rades/qualify-hosted-hermes.sh" "${verify_only[@]}" "$runtime_bundle" "$manifest" "$digest"

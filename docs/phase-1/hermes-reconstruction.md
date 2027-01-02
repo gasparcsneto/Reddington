@@ -77,3 +77,20 @@ sem credenciais ou bundle. O job protegido repete a verificação do Bubblewrap.
 A comparação no SHA novo mede novamente os digests e a versão do compactador.
 A qualificação real requer aprovação independente vinculada ao SHA e aos digests
 da nova tentativa.
+
+
+## Montagem canônica antes do turno Hermes
+
+No [segundo ensaio protegido](https://github.com/gasparcsneto/Reddington/actions/runs/53224576980),
+a entrega, a aprovação independente, o manifesto e a limpeza passaram. O
+operador recusou o ambiente Python porque `pyvenv.cfg` aponta para o prefixo
+reproduzível `/run/rddq-bundle/python/bin`, mas a unidade usou o diretório
+temporário de entrega como caminho de runtime. Nenhum turno foi executado.
+
+A unidade passa a montar o mesmo bundle somente para leitura em
+`/run/rddq-bundle`. A montagem é confinada à unidade. O inventário, os hashes,
+o prefixo do Python, os limites e as verificações do operador permanecem
+obrigatórios. Cada réplica confere o bundle montado com `--verify-only`. Este
+modo só executa o verificador do repositório e não executa o Python, o modelo ou
+o código contidos no bundle. O ensaio de turno continua sujeito à aprovação
+independente do SHA e dos digests da tentativa.
