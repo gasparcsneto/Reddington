@@ -1,5 +1,5 @@
 {
-  "branch": "test/rades-postgres-multihost-tailnet",
+  "branch": "docs/rades-operational-qualification-closure",
   "predecessor": "docs/rades/distributed-postgres-pure-port-benchmark-state.json",
   "baseline": "71d2c2d163c5a6b39e30caeaa32e7da874d6200d",
   "authority": "https://github.com/gasparcsneto/Reddington/pull/2#issuecomment-7720355441",
@@ -154,13 +154,8 @@
     "F1-DISTRIBUTED-POSTGRES-LAB-QUALIFICATION-REVIEW": "docs/phase-1/distributed-postgres-lab-qualification-review.md",
     "F1-DISTRIBUTED-POSTGRES-PURE-PORT-BENCHMARK": "docs/phase-1/distributed-postgres-pure-port-benchmark.md",
     "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT-SPEC": "docs/phase-1/distributed-postgres-multihost-experiment-spec.md",
-    "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT": "docs/phase-1/evidence/distributed-postgres-tailnet-qualification.json"
+    "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT": "docs/phase-1/evidence/distributed-postgres-tailnet-qualification.json",
+    "F1-ACP-LOCAL-SUPERVISOR-QUALIFICATION": "docs/phase-1/evidence/hermes-acp-hosted-qualification.json"
   },
-  "environment_blockers": {
-    "F1-ACP-LOCAL-SUPERVISOR-QUALIFICATION": {
-      "status": "cgroup_read_only",
-      "evidence": "docs/phase-1/evidence/hermes-acp-operator.json",
-      "recheck": "Validar o preflight no novo executor delegado antes de ativar o provedor para perfis."
-    }
-  }
+  "environment_blockers": {}
 }
