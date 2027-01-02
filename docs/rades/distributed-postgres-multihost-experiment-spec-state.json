@@ -157,5 +157,17 @@
     "F1-DISTRIBUTED-POSTGRES-MULTIHOST-EXPERIMENT": "docs/phase-1/evidence/distributed-postgres-tailnet-qualification.json",
     "F1-ACP-LOCAL-SUPERVISOR-QUALIFICATION": "docs/phase-1/evidence/hermes-acp-hosted-qualification.json"
   },
-  "environment_blockers": {}
+  "environment_blockers": {},
+  "closure": {
+    "status": "closed",
+    "closed_on": "2027-01-02",
+    "automatic_dispatch": "paused",
+    "planned_tasks": 150,
+    "completed_tasks": 150,
+    "evidence_artifacts": 150,
+    "evidence_index_sha256": "1401877d5372a73116245c99d7dd31bd0f90879a269e390423eb9f3ebceaff38",
+    "previous_checkpoint_sha": "2ca06db2c2398a8ebebdc8deb002e9b922e54427",
+    "report": "docs/rades/operational-closure.md",
+    "proposal": "docs/rades/reddington-next-stage-proposal.md"
+  }
 }

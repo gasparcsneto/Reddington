@@ -24,8 +24,10 @@ saída estruturada do teste. [Teste fixado](https://github.com/gasparcsneto/Redd
 [Registro de evidência](evidence/hermes-acp-hosted-qualification.json)
 
 O lançador registrou a revogação do token de instalação após avançar o ref.
-A remoção do secret temporário do Environment e a revogação da chave privada
-dedicada foram solicitadas ao proprietário. A conclusão qualifica a
-supervisão do perfil de texto em executor compatível. A ativação geral em
-perfis do produto continua sujeita aos controles de implantação.
+O proprietário confirmou a exclusão do secret do Environment e a suspensão
+da instalação do App. A última chave privada ficou retida pela exigência de
+substituição reportada pelo proprietário. Uma reativação depende de
+autorização expressa e rotação da chave. A conclusão qualifica a supervisão
+do perfil de texto em executor compatível. A ativação geral em perfis do
+produto segue os controles de implantação.
 [Recibo do lançador](https://github.com/gasparcsneto/Reddington/actions/runs/53226742959)

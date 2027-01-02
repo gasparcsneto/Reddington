@@ -66,5 +66,19 @@
       }
     }
   },
-  "administrative_cleanup": "requested"
+  "administrative_cleanup": {
+    "status": "installation_suspended_key_retained",
+    "owner_attestation": {
+      "reported_on": "2027-01-02",
+      "launcher_environment_secret": "deleted",
+      "app_installation": "suspended",
+      "remaining_private_key": "retained_due_to_last_key_constraint_reported_by_owner",
+      "replacement_credentials_created": false
+    },
+    "installation_token_revocation": "verified_launcher_run_53226742959_attempt_2",
+    "reactivation_requires": [
+      "explicit_owner_authorization",
+      "private_key_rotation"
+    ]
+  }
 }
