@@ -5,10 +5,11 @@ import { dispatchReceipts } from './dispatch-receipts.js'
 import { runAnnotationButton } from './run-annotations.js'
 import { waitWebhookButton } from './wait-webhook.js'
 import { partialRunButton } from './partial-run.js'
+import { runDiagnosticButton } from './run-diagnostics.js'
 
 const byId = (id) => document.getElementById(id)
 
-export function cloudroomChat({ request, scoped, message, getWorkflowId, getProviders, onTraceNode, onOpenWorkflow, onOpenRun, streams }) {
+export function cloudroomChat({ request, apiFetch, scoped, message, getWorkflowId, getProviders, onTraceNode, onOpenWorkflow, onOpenRun, inspectRun, observeRun, streams }) {
   const state = {
     sessions: [],
     activeId: null,
@@ -342,7 +343,10 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       return result
     }
     const shown = currentSession()
-    const background = isHarness(shown?.id === thread ? shown : state.sessions.find(item => item.id === thread))
+    const target = shown?.id === thread ? shown : state.sessions.find(item => item.id === thread)
+    const background = isHarness(target)
+    const workflow = target?.mode === 'workflow'
+    const place = { thread, workspace: scoped('/') }
     const turn = streams.session()
     turn.sessionId = thread
     turn.nodes = []
@@ -363,6 +367,9 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
             appendLive('user', data.user.content, false)
             live = appendLive('assistant', '')
             live?.parentElement.setAttribute('data-streaming', 'true')
+          }
+          if (name === 'run' && live && workflow && data.run_id != null) {
+            live.parentElement.append(diagnosticButton(data.run_id, place))
           }
           if (name === 'token' && live) {
             live.textContent += data.delta
@@ -389,7 +396,7 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       // A detached request that lost its response may already be running.
       // Never imply it is safe to resend just because its start frame was lost.
       const refused = [400, 401, 403, 404, 409, 413, 422].includes(failure.status)
-      failure.unsent = !live && !result && (!background || refused)
+      failure.unsent = !live && !result && (!(background || workflow) || refused)
       failure.thread = thread
       throw failure
     }
@@ -919,11 +926,24 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
     article.append(outcome)
   }
 
+  function diagnosticButton(runId, place = openPlace()) {
+    const workspaceId = new URL(place.workspace, location.origin).searchParams.get('workspace_id') || 'default'
+    return runDiagnosticButton({
+      apiFetch, runId, workspaceId, onInspect: inspectRun, onObserve: observeRun,
+      isCurrent: () => {
+        const active = openPlace()
+        return active.thread === place.thread && active.workspace === place.workspace
+      },
+    })
+  }
+
   function renderMessages() {
     const host = byId('cloudroom-messages')
     if (!host) return
     host.replaceChildren()
     const messages = state.detail?.messages ?? []
+    const completedRuns = new Set(messages.filter(item => item.role === 'assistant' && item.run_id != null)
+      .map(item => String(item.run_id)))
     const last = messages.findLast(item => item.role === 'user')
     const canUndo = last && state.streaming?.sessionId !== state.activeId && !toldToAHarness(currentSession())
     if (!messages.length) {
@@ -999,6 +1019,12 @@ export function cloudroomChat({ request, scoped, message, getWorkflowId, getProv
       fork.textContent = 'Fork from here'
       fork.onclick = () => forkFrom(item.id).catch(error => message(error.message, true))
       article.append(fork)
+      if (currentSession()?.mode === 'workflow') {
+        const workflowRun = item.role === 'assistant' ? item.run_id : item.workflow_run_id
+        if (workflowRun != null && (item.role === 'assistant' || !completedRuns.has(String(workflowRun)))) {
+          article.append(diagnosticButton(workflowRun))
+        }
+      }
       if (item.role === 'assistant' && item.run_id != null) {
         article.append(runAnnotationButton(request, item.run_id))
         if (item === messages.at(-1) && currentSession()?.mode === 'workflow') {

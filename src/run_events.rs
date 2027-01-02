@@ -124,6 +124,35 @@ impl SqliteStore {
         Ok(events)
     }
 
+    pub fn run_event_state(&self, run: i64) -> Result<String> {
+        use rusqlite::OptionalExtension;
+        self.connection
+            .query_row("SELECT state FROM runs WHERE id=?1", [run], |row| {
+                row.get(0)
+            })
+            .optional()?
+            .ok_or(Error::NotFound)
+    }
+
+    pub fn run_events_in_workspace(
+        &self,
+        run: i64,
+        after: i64,
+        workspace: &str,
+    ) -> Result<Vec<Event>> {
+        let tx = self.connection.unchecked_transaction()?;
+        crate::run_history_ops::require_run_diagnostics_scope(&tx, run, workspace)?;
+        self.events(run, after, 200)
+    }
+
+    /// Sequences are global; a cursor from another run is not resumable.
+    pub fn has_run_event_cursor(&self, run_id: i64, sequence: i64) -> Result<bool> {
+        Ok(self
+            .connection
+            .prepare_cached("SELECT 1 FROM events WHERE sequence=?1 AND run_id=?2")?
+            .exists(params![sequence, run_id])?)
+    }
+
     pub fn live_run_events(
         &self,
         run_id: i64,

@@ -61,7 +61,7 @@ export function runReplay({
   const label = document.getElementById('replay-step-label')
   const snapshot = document.getElementById('replay-snapshot')
   const play = document.getElementById('replay-play')
-  const state = { timeline: null, index: 0, timer: null, open: false }
+  const state = { timeline: null, workspace: null, index: 0, timer: null, open: false }
 
   function stopPlay() {
     if (state.timer) {
@@ -171,10 +171,14 @@ export function runReplay({
     render()
   }
 
-  async function open(runId) {
+  async function open(runId, workspace, isCurrent = () => true) {
     const id = runId ?? getRun?.()?.id
     if (!id) throw new Error('Run a workflow before opening replay.')
-    state.timeline = await request(`/api/runs/${id}/timeline`, undefined, 'GET')
+    const scope = workspace ? `?workspace_id=${encodeURIComponent(workspace)}` : ''
+    const timeline = await request(`/api/runs/${id}/timeline${scope}`, undefined, 'GET')
+    if (!isCurrent()) return
+    state.timeline = timeline
+    state.workspace = workspace ?? null
     state.index = 0
     state.open = true
     onOpen?.()
@@ -182,13 +186,14 @@ export function runReplay({
     render()
     draw?.()
     paint()
-    message?.(`Replay run #${id}.`)
+    message?.(`Inspecting timeline for run #${id}.`)
   }
 
   function close() {
     stopPlay()
     state.open = false
     state.timeline = null
+    state.workspace = null
     if (bar) bar.hidden = true
     const loopPanel = document.getElementById('loop-results-replay')
     if (loopPanel) {
@@ -204,7 +209,8 @@ export function runReplay({
     const step = currentStep()
     if (!step) throw new Error('Scrub to a step before pinning its output.')
     const run = getRun?.()
-    const live = run?.steps?.find(item => item.node_id === step.node_id)?.output
+    const live = run?.id === state.timeline.run_id
+      ? run.steps?.find(item => item.node_id === step.node_id)?.output : null
     const output = live ?? (step.output_preview === null ? null : step.output_preview)
     if (output == null) throw new Error('This step has no output to pin.')
     if (containsSecret(output)) throw new Error('The step output contains secret material and cannot be pinned.')
@@ -240,6 +246,7 @@ export function runReplay({
 
   return {
     open,
+    workspace: () => state.workspace,
     close,
     paint,
     pinStep,

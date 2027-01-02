@@ -152,6 +152,9 @@ pub struct ChatMessage {
     pub model_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub run_id: Option<i64>,
+    /// Server-admitted workflow run for this user message, even before a reply.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workflow_run_id: Option<i64>,
     pub trace_nodes: Vec<TraceNode>,
     pub attachments: Value,
     pub created_at: i64,
@@ -317,6 +320,7 @@ fn read_message(row: &Row<'_>) -> rusqlite::Result<ChatMessage> {
         provider_id: row.get(4)?,
         model_id: row.get(5)?,
         run_id: row.get(6)?,
+        workflow_run_id: None,
         trace_nodes: serde_json::from_str(&trace_nodes_json).unwrap_or_default(),
         attachments: serde_json::from_str(&attachments_json).unwrap_or_else(|_| json!([])),
         created_at: row.get(7)?,
@@ -498,6 +502,26 @@ fn manual_purpose(text: &str) -> Result<&str> {
     Ok(purpose)
 }
 
+fn require_no_open_chat_run(
+    connection: &rusqlite::Connection,
+    session_id: &str,
+    message_id: Option<&str>,
+) -> Result<()> {
+    let active = connection
+        .prepare_cached(
+            "SELECT 1 FROM chat_run_origins o JOIN runs r ON r.id=o.run_id
+         WHERE o.session_id=?1 AND (?2 IS NULL OR o.user_message_id=?2)
+           AND r.state IN ('queued','running','waiting_human') LIMIT 1",
+        )?
+        .exists(params![session_id, message_id])?;
+    if active {
+        return Err(Error::Conflict(
+            "this thread has an open workflow run; finish or cancel it first".into(),
+        ));
+    }
+    Ok(())
+}
+
 impl SqliteStore {
     pub fn list_chat_sessions(
         &self,
@@ -586,10 +610,27 @@ impl SqliteStore {
     }
 
     pub fn chat_session_detail(&self, id: &str) -> Result<ChatSessionDetail> {
-        Ok(ChatSessionDetail {
-            session: load_session(self, id)?,
-            messages: self.list_chat_messages(id)?,
-        })
+        let session = load_session(self, id)?;
+        let mut messages = self.read_chat_messages(id)?;
+        if let Some(workflow_id) = session.workflow_id.as_deref()
+            && session.mode == "workflow"
+        {
+            let mut origins = self.connection.prepare(
+                "SELECT o.user_message_id,o.run_id FROM chat_run_origins o
+                 JOIN workflows w ON w.id=o.workflow_id
+                 WHERE o.session_id=?1 AND o.workflow_id=?2 AND o.workspace_id=?3
+                   AND o.shared_scope_valid=1 AND COALESCE(w.workspace_id,'default')=?3",
+            )?;
+            let runs = origins
+                .query_map(params![id, workflow_id, session.workspace_id], |row| {
+                    Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+                })?
+                .collect::<rusqlite::Result<std::collections::HashMap<_, _>>>()?;
+            for message in &mut messages {
+                message.workflow_run_id = runs.get(&message.id).copied();
+            }
+        }
+        Ok(ChatSessionDetail { session, messages })
     }
 
     pub fn require_chat_workflow_workspace(
@@ -732,7 +773,11 @@ impl SqliteStore {
         };
         let pinned = update.pinned.unwrap_or(current.pinned);
         let now = now_ms().max(current.updated_at);
-        let changed = self.connection.execute(
+        let tx = self.write()?;
+        if mode != current.mode || workflow_id != current.workflow_id {
+            require_no_open_chat_run(&tx, id, None)?;
+        }
+        let changed = tx.execute(
             "UPDATE chat_sessions SET title=COALESCE(?2,title), mode=?3, workflow_id=?4, provider_id=?5,
                     model_id=?6, pinned=?7, updated_at=MAX(updated_at,?8), system_prompt=?9,
                     purpose=COALESCE(?10,purpose),
@@ -756,6 +801,7 @@ impl SqliteStore {
         if changed != 1 {
             return Err(Error::NotFound);
         }
+        tx.commit()?;
         self.chat_session(id)
     }
 
@@ -850,14 +896,15 @@ impl SqliteStore {
 
     pub fn delete_chat_session(&mut self, id: &str) -> Result<()> {
         load_session(self, id)?;
-        self.connection
-            .execute("DELETE FROM chat_messages WHERE session_id=?1", [id])?;
-        self.connection.execute(
+        let tx = self.write()?;
+        require_no_open_chat_run(&tx, id, None)?;
+        tx.execute("DELETE FROM chat_messages WHERE session_id=?1", [id])?;
+        tx.execute(
             "DELETE FROM chat_harness_sessions WHERE session_id=?1",
             [id],
         )?;
-        self.connection
-            .execute("DELETE FROM chat_sessions WHERE id=?1", [id])?;
+        tx.execute("DELETE FROM chat_sessions WHERE id=?1", [id])?;
+        tx.commit()?;
         Ok(())
     }
 
@@ -1166,6 +1213,9 @@ impl SqliteStore {
             })?;
         let tx = self.write()?;
         for message in &messages[from..] {
+            if message.role == "user" {
+                require_no_open_chat_run(&tx, session_id, Some(&message.id))?;
+            }
             // A harness keeps its own memory of what it was told: taking the
             // message out of the thread would not take it out of there.
             let harness: bool = tx.query_row(
@@ -1515,6 +1565,7 @@ mod tests {
             provider_id: None,
             model_id: None,
             run_id: None,
+            workflow_run_id: None,
             trace_nodes: Vec::new(),
             attachments: json!([]),
             created_at: 0,

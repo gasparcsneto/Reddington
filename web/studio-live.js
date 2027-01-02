@@ -15,7 +15,7 @@ function scoped(path, workspaceId) {
   return `${path}${join}workspace_id=${encodeURIComponent(workspaceId || 'default')}`
 }
 
-export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onApprovalsChange }) {
+export function studioLive({ request, apiFetch, graph, onWorkspaceChanging, onWorkspaceChange, onApprovalsChange }) {
   const state = {
     workspaceId: localStorage.getItem('reddington.workspace') || 'default',
     workspaces: [],
@@ -150,7 +150,12 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
   }
 
   async function switchWorkspace(id) {
-    state.workspaceId = id || 'default'
+    const next = id || 'default'
+    if (next !== state.workspaceId) {
+      if (state.stream?.workspace) stopLive()
+      onWorkspaceChanging?.()
+    }
+    state.workspaceId = next
     localStorage.setItem('reddington.workspace', state.workspaceId)
     renderSwitcher()
     for (const panel of document.querySelectorAll('[data-dispatch-receipts]')) panel.remove()
@@ -192,13 +197,13 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
     return null
   }
 
-  function applyLiveEvent(event) {
+  function applyLiveEvent(event, { refresh = true } = {}) {
     // `run.stop_after` names the node a run stops after: nothing happened at it yet.
     const status = event.kind === 'run.stop_after' ? null : event.status || statusFromKind(event.kind)
     // A node the run did not run stays unmarked, whatever its step records next.
     if (event.node_id && status && state.live[event.node_id] !== 'not_run') state.live[event.node_id] = status
     paintLive()
-    if (event.type === 'approval_required' || event.type === 'approval_resolved' || event.type === 'run_completed' || event.kind === 'step.permission_approved' || event.kind === 'step.approval_required') {
+    if (refresh && (event.type === 'approval_required' || event.type === 'approval_resolved' || event.type === 'run_completed' || event.kind === 'step.permission_approved' || event.kind === 'step.approval_required')) {
       refreshApprovals().catch(() => {})
     }
   }
@@ -259,6 +264,69 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
     return source
   }
 
+  // The diagnostic observer reconnects to persisted run events, keeping
+  // its cursor for this run and workspace across a broken connection.
+  async function watchScopedRun(runId, workspace, onEvent, onGap) {
+    stopLive()
+    state.live = {}
+    paintLive()
+    const controller = new AbortController()
+    const source = { workspace, close: () => controller.abort() }
+    state.stream = source
+    const { signal } = controller
+    const path = scoped(`/api/runs/${runId}/events/stream`, workspace)
+    let cursor = 0n
+    for (let attempt = 0; attempt < 2 && !signal.aborted; attempt++) {
+      const headers = { Accept: 'text/event-stream' }
+      if (cursor > 0n) headers['Last-Event-ID'] = String(cursor)
+      const response = await apiFetch(path, { signal, headers }).catch(error => {
+        if (signal.aborted || attempt === 1) throw error
+        return null
+      })
+      if (!response) continue
+      if (!response.ok || !response.body) throw new Error('Live updates are unavailable.')
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+      try {
+        let buffer = ''
+        for (;;) {
+          const chunk = await reader.read()
+          if (chunk.done) break
+          buffer += chunk.value
+          const frames = buffer.split('\n\n')
+          buffer = frames.pop()
+          for (const frame of frames) {
+            if (signal.aborted || state.stream !== source || state.workspaceId !== workspace) return
+            const lines = frame.split('\n')
+            if (lines.includes('event: cursor_gap')) {
+              cursor = 0n
+              state.live = {}
+              paintLive()
+              onGap()
+              continue
+            }
+            if (lines.includes('event: store_error')) throw new Error('Live updates are unavailable.')
+            const id = lines.find(line => line.startsWith('id: '))?.slice(4)
+            const data = lines.find(line => line.startsWith('data: '))?.slice(6)
+            if (!data || !id || !/^\d+$/.test(id)) continue
+            const sequence = BigInt(id)
+            if (sequence <= cursor) continue
+            const event = JSON.parse(data)
+            cursor = sequence
+            await onEvent(event)
+          }
+        }
+      } catch (error) {
+        if (signal.aborted || state.stream !== source) return
+        if (attempt === 1) throw error
+      } finally {
+        await reader.cancel().catch(() => {})
+      }
+    }
+    if (!signal.aborted && state.stream === source) {
+      throw new Error('Live updates paused. Open run diagnostics to reconnect.')
+    }
+  }
+
   function bindChrome() {
     const select = document.getElementById('workspace-switcher')
     if (select) {
@@ -317,6 +385,7 @@ export function studioLive({ request, apiFetch, graph, onWorkspaceChange, onAppr
     switchWorkspace,
     createWorkspace,
     watchRun,
+    watchScopedRun,
     stopLive,
     paintLive,
     applyLiveEvent,

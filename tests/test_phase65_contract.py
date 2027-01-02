@@ -78,7 +78,9 @@ class Phase65ContractTests(unittest.TestCase):
     def test_leaving_unsaved_edits_asks_first(self):
         editor = read("web/editor.js")
         self.assertIn("return documentText(state.doc) !== (state.saved ?? state.opened)", function(editor, "function unsavedEdits() {"))
-        self.assertIn("if (!leaveDocument()) return", function(editor, "async function openWorkflow(id) {"))
+        opening = function(editor, "async function openWorkflow(id, isCurrent = () => true, workspace) {")
+        self.assertLess(opening.index("!leaveDocument()"), opening.index("await readWorkflowApi("))
+        self.assertIn("if (!isCurrent()) return", opening)
         self.assertIn("byId('new').onclick = () => { if (leaveDocument()) newDocument() }", editor)
         self.assertIn("window.addEventListener('beforeunload', (event) => {\n  if (unsavedEdits()) event.preventDefault()", editor)
         save = function(editor, "async function save() {")

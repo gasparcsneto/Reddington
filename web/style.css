@@ -578,6 +578,7 @@ textarea, pre { font-family: ui-monospace, monospace; font-size: .82rem; }
 .history-version.is-selected { border-color: #ad3523; box-shadow: 0 0 0 2px #ad352340; }
 .history-version span { font-size: .72rem; color: var(--muted); }
 .history-actions { display: flex; gap: 6px; }
+.run-diagnostics-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .history-diff-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 8px; }
 .history-badge { font-size: .68rem; padding: 2px 6px; border-radius: 999px; background: #efeae2; }
 .history-badge-added { background: #dcead8; }

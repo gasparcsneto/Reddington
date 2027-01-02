@@ -4,6 +4,10 @@ All notable changes to Reddington. The crate version is still `0.1.0`: nothing
 below has been released or tagged. Cutting a release and tagging it need the
 owner's approval (see `AGENTS.md`).
 
+## Phase 260 — Diagnose and recover an execution
+
+Canvas history and workflow Chat share a run diagnostic. It shows the saved revision, origin and status, and distinguishes opening the timeline, observing or resuming a wait, cancelling, and requesting a replay. A replay reuses the saved revision and input for an eligible local workflow and deduplicates retried requests by intent.
+
 ## Phase 258 — Bind message actions to the saved conversation
 
 While a reply is in progress, the open conversation hides Undo, Edit and Ask again. The controls return on saved messages when the reply closes.

@@ -18,7 +18,7 @@ class PhaseTwentyFourContractTests(unittest.TestCase):
         self.assertIn('id="trigger-test-fire"', html)
         self.assertIn("Publish triggers", html)
         self.assertIn("Unpublish triggers", html)
-        self.assertIn("Replay in Canvas", (ROOT / "web" / "trigger-runtime.js").read_text())
+        self.assertIn("Inspect timeline", (ROOT / "web" / "trigger-runtime.js").read_text())
         self.assertNotIn("sk-", html)
         editor = (ROOT / "web" / "editor.js").read_text()
         self.assertIn("trigger-runtime.js", editor)

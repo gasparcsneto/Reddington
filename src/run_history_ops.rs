@@ -8,6 +8,10 @@ use crate::workflow_loop::{LoopActionKind, LoopMode};
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::{Deserialize, Serialize};
 
+mod diagnostics;
+pub use diagnostics::RunDiagnostics;
+pub(crate) use diagnostics::require_run_diagnostics_scope;
+
 const MAX_PRESETS: u32 = 32;
 const MAX_TARGETS: usize = 1000;
 const STEP_SIZE: u32 = 12;
@@ -54,7 +58,7 @@ pub(crate) fn migrate(tx: &Transaction<'_>) -> Result<()> {
          CREATE INDEX IF NOT EXISTS run_history_pending ON run_history_targets(action_id,run_id)
              WHERE state='pending';",
     )?;
-    Ok(())
+    diagnostics::migrate(tx)
 }
 
 #[derive(Serialize)]
@@ -408,7 +412,7 @@ enum Operation {
     Busy,
 }
 
-fn has_blocking_effects(tx: &Transaction<'_>, run: i64, kind: HistoryActionKind) -> Result<bool> {
+fn has_blocking_effects(tx: &Connection, run: i64, kind: HistoryActionKind) -> Result<bool> {
     let replaying = kind == HistoryActionKind::Replay;
     Ok(tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM workflow_dispatch_receipts

@@ -4,6 +4,14 @@ State of `consolidate/v0.1-editor` ahead of a first release. Nothing here is a
 release: the crate is still `0.1.0`, there is no tag, and `main` is untouched.
 Cutting a release, choosing its version and tagging it are the owner's decisions.
 
+## Workflow diagnosis and durable observation
+
+Phase 260 scopes the new Studio diagnostic, run observations, and actions to the selected workspace and the retained admission scope. The existing roles apply at the instance level. A viewer can read diagnostic metadata, an editor can cancel and resume an eligible waiting step, and an owner can submit replay. The diagnostic is a snapshot. The write rechecks authority, workspace and state.
+
+Closing the browser can leave a workflow Chat run active when its fixed revision is certified local and free of effectful nodes, callbacks and error workflows. The Chat handler keeps its deadline while the server stays up. After restart the persisted workflow limits govern execution. An open workflow run prevents removing or relinking its Chat origin. The thread can recover the run reference after restart and inspect the saved state. Persisted run events resume by sequence, with an explicit gap if the supplied cursor is unavailable. Model text deltas and an interrupted assistant message are outside the durable event contract.
+
+Replay holds the intent and admission in one SQLite transaction. Its deduplication scope is workspace, owner and intent key. It uses the retained source input and revision, and refuses pending, uncertain or acknowledged effects. No replay guarantee is offered for arbitrary external integrations. The existing DLQ path is separate.
+
 ## Message actions while a reply is open
 
 Phase 258 redraws the active message list when streaming starts. The browser guards Undo and Edit while the same thread is streaming. The server still checks whether the thread has a reply pending and whether the requested message can be changed. The Chromium regression holds the real request open and verifies that actions return on the saved transcript.

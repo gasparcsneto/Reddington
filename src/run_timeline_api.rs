@@ -61,7 +61,13 @@ async fn run_timeline(
     Extension(identity): Extension<identity::Config>,
     Extension(access): Extension<Access>,
     Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<Json<RunTimeline>> {
     operator(&access, &identity)?;
-    Ok(Json(db(store, move |store| store.run_timeline(id)).await?))
+    let workspace = crate::studio_live_api::explicit_workspace(query.as_deref())?;
+    db(store, move |store| {
+        store.run_timeline_in_workspace(id, workspace.as_deref())
+    })
+    .await
+    .map(Json)
 }

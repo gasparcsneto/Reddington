@@ -31,7 +31,7 @@ async function main() {
     await page.keyboard.press('Control+k')
     await page.locator('#command-palette input').fill('Open Triggers')
     await page.getByText('Open Triggers & Run History', { exact: true }).click()
-    await page.locator(`#triggers-history-panel [data-run-id="${run}"]`).getByRole('button', { name: 'Replay in Canvas' }).click()
+    await page.locator(`#triggers-history-panel [data-run-id="${run}"]`).getByRole('button', { name: 'Inspect timeline' }).click()
     const snapshot = page.locator('#replay-snapshot')
     const heading = snapshot.locator('strong').first()
     for (let attempt = 0; attempt < 4 && !(await heading.innerText()).startsWith('join · '); attempt++) {

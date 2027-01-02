@@ -1,7 +1,7 @@
 //! Chronological, secret-safe execution timelines for visual replay.
 use crate::model::{Payload, Result, RunView};
 use crate::model_providers::contains_secret_material;
-use crate::ports::{ExecutionEvents, ExecutionQueue, WorkflowStore};
+use crate::ports::{ExecutionEvents, WorkflowStore};
 use crate::sqlite::SqliteStore;
 use crate::workflow_pin::is_pinned;
 use crate::workflow_resilience::redact_summary;
@@ -80,7 +80,15 @@ pub struct RunTimeline {
 
 impl SqliteStore {
     pub fn run_timeline(&self, run_id: i64) -> Result<RunTimeline> {
-        let view = ExecutionQueue::run(self, run_id)?;
+        self.run_timeline_in_workspace(run_id, None)
+    }
+
+    pub fn run_timeline_in_workspace(
+        &self,
+        run_id: i64,
+        workspace: Option<&str>,
+    ) -> Result<RunTimeline> {
+        let view = self.run_in_workspace(run_id, workspace)?;
         let workflow =
             WorkflowStore::revision(self, &view.workflow_id, Some(view.revision))?.workflow;
         let events = load_events(self, run_id)?;

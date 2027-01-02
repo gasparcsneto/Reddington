@@ -43,6 +43,7 @@ import { mediaStudio } from './media-studio.js'
 import { workspaceFiles } from './workspace-files.js'
 import { outputSchemaStudio } from './output-schema.js'
 import { triggerRuntime } from './trigger-runtime.js'
+import { closeRunDiagnostics } from './run-diagnostics.js'
 import { waitWebhookButton } from './wait-webhook.js'
 import { workflowDrafts } from './workflow-drafts.js'
 import { partialRunButton } from './partial-run.js'
@@ -567,6 +568,7 @@ workflowTestLab = workflowTests({
 })
 cloudroom = cloudroomChat({
   streams,
+  apiFetch,
   request,
   scoped,
   message,
@@ -575,6 +577,8 @@ cloudroom = cloudroomChat({
   getProviders: () => providers.providers().filter(item => item.enabled),
   onTraceNode: (nodeId) => focusTraceNode(nodeId),
   onOpenWorkflow: (id) => openWorkflow(id),
+  inspectRun: inspectDiagnosticTimeline,
+  observeRun: observeDiagnosticRun,
   onOpenRun: async (id, workflow) => {
     const workspace = draftWorkspace()
     if (state.doc?.id !== workflow) await openWorkflow(workflow)
@@ -631,7 +635,7 @@ replay = runReplay({
     crew?.renderReplay(step)
     router?.renderReplay(step)
     humanInput?.renderReplay(step)
-    agentStepTrace?.renderReplay(step, replay?.lastRunId?.() ?? state.runView?.id ?? state.run)
+    agentStepTrace?.renderReplay(replay?.workspace() ? null : step, replay?.lastRunId?.() ?? state.runView?.id ?? state.run)
   },
 })
 byId('chat-open-replay')?.addEventListener('click', () => replay.open())
@@ -653,6 +657,7 @@ byId('node-editor-expression-preview').before(partialRunButton({
   message,
 }))
 triggerNode = triggerRuntime({
+  apiFetch,
   request,
   scoped,
   message,
@@ -663,8 +668,8 @@ triggerNode = triggerRuntime({
     if (state.dirty || !state.revision) await save()
   },
   watchRun: (id) => watch(id),
-  openReplay: (id) => replay.open(id),
-  openWorkflow: (id) => openWorkflow(id),
+  openReplay: inspectDiagnosticTimeline,
+  observeRun: observeDiagnosticRun,
   draw,
   onCompareToggle: (runId, checked) => runDiffModal?.toggle(runId, checked),
 })
@@ -703,6 +708,11 @@ live = studioLive({
   request,
   apiFetch: (...args) => apiFetch(...args),
   graph: () => graph,
+  onWorkspaceChanging: () => {
+    closeRunDiagnostics()
+    if (state.runRead?.workspace) resetRun()
+    if (replay?.workspace()) replay.close()
+  },
   onWorkspaceChange: async (_id, workspaceView) => {
     await explorer.refresh()
     await prompts.refresh()
@@ -1998,6 +2008,8 @@ function stopStream() {
 function resetRun() {
   stopStream()
   state.run = null
+  state.runRead = null
+  state.runView = null
   resetWorkflowMcp()
   const pill = byId('run-state')
   pill.textContent = 'Ready'
@@ -2130,9 +2142,14 @@ function restoreWorkflowDraft(draft) {
   return true
 }
 
-async function openWorkflow(id) {
-  if (!leaveDocument()) return
-  const revision = await readWorkflowApi(`/api/workflows/${id}`)
+function executionScope(path, workspace) {
+  return workspace ? `${path}?workspace_id=${encodeURIComponent(workspace)}` : path
+}
+
+async function openWorkflow(id, isCurrent = () => true, workspace) {
+  if (!isCurrent() || !leaveDocument()) return
+  const revision = await readWorkflowApi(executionScope(`/api/workflows/${id}`, workspace))
+  if (!isCurrent()) return
   if (revision.workflow.schema_version >= 3 && !exactNumbers) {
     const feature = { 3: 'conditions', 4: 'timed workflows', 5: 'workflows with named inputs', 6: 'workflows with batches', 7: 'workflows with LLM models' }[revision.workflow.schema_version]
     message(`Use the workflow API for ${feature} in browsers without exact JSON number support.`, true)
@@ -3650,10 +3667,12 @@ function drawRun(run) {
   if (selectedNode()?.kind === 'subworkflow') renderSubworkflowTrace(selectedNode().id)
   const pill = byId('run-state')
   pill.dataset.state = run.state
-  byId('cancel-run').hidden = terminal.has(run.state)
+  const workspace = state.runRead?.workspace
+  byId('cancel-run').hidden = terminal.has(run.state) ||
+    (workspace && (run.state === 'failed' || document.body.dataset.role === 'viewer'))
   // A run past its keep time is still shown, without what it carried: there is nothing to replay.
   const expired = Number.isInteger(run.expired_ms)
-  byId('replay-run').hidden = !terminal.has(run.state) || Boolean(run.resume_after) || run.used_saved_inputs || expired
+  byId('replay-run').hidden = Boolean(workspace) || !terminal.has(run.state) || Boolean(run.resume_after) || run.used_saved_inputs || expired
   pill.textContent = `#${run.id} · ${run.state.replaceAll('_', ' ')}${run.resume_after ? ' · continued' : ''}${run.used_saved_inputs ? ' · saved inputs' : ''}${expired ? ' · data removed' : ''}`
   limits?.renderRun(run, pill)
   if (expired) pill.title = `The input and outputs of this run were removed by the run keep time on ${new Date(run.expired_ms).toLocaleString()}.`
@@ -3672,6 +3691,13 @@ function drawRun(run) {
   }, null, 2)
   renderWaits(run.steps)
   renderBatches(run.steps)
+  if (workspace) {
+    // Persisted workflow state and the event list are enough for this
+    // observer. Keep the legacy auxiliary run endpoints out of this path.
+    holdInspector = typingInNodeEditor()
+    try { draw() } finally { holdInspector = false }
+    return
+  }
   workflowMcp.run = run
   renderWorkflowMcp()
   resilience.load(run.id, graph).then(() => resilience.renderInspector(state.selected)).catch(() => {})
@@ -3708,18 +3734,22 @@ function renderWaits(steps) {
     }
     // A wait that is waiting can be ended now: the run carries on from it.
     const run = state.runView?.id
-    if (run) {
+    if (run && (!state.runRead?.workspace || document.body.dataset.role !== 'viewer')) {
       const offer = document.createElement('button')
       offer.type = 'button'
       offer.dataset.waitNode = step.node_id
       offer.textContent = 'Resume now'
       offer.title = 'End this wait now and carry on with the run'
+      const scope = draftWorkspace()
+      const sameRun = () => state.runView?.id === run && draftWorkspace() === scope
       offer.onclick = action(async () => {
+        if (!sameRun()) return
         offer.disabled = true
         try {
-          const view = await request(`/api/runs/${run}/waits/${encodeURIComponent(step.node_id)}/resume`, {})
+          const view = await request(`/api/runs/${run}/waits/${encodeURIComponent(step.node_id)}/resume?workspace_id=${encodeURIComponent(scope)}`, {})
+          if (!sameRun()) return
           message(`Wait ${step.node_id} ended.`)
-          if (state.runView?.id === run) drawRun(view)
+          drawRun(view)
         } finally {
           offer.disabled = false
         }
@@ -3785,19 +3815,30 @@ function appendEvent(event) {
 }
 
 async function updateRunEvent(id, source, event) {
-  if (state.stream !== source) return
-  live?.applyLiveEvent(event)
+  const { workspace } = source
+  const currentView = () => state.stream === source && (!workspace || workspace === draftWorkspace())
+  if (!currentView()) return
+  live?.applyLiveEvent(event, { refresh: !workspace })
   appendEvent(event)
-  if (!event.kind?.startsWith('run.') && !event.kind?.startsWith('step.') && !mcpStepEvents.has(event.kind) && !graphEvents.has(event.kind) && !waitEvents.has(event.kind) && !event.type) return
-  const current = await readWorkflowApi(`/api/runs/${id}`)
-  if (state.stream !== source) return
+  const kind = event.kind ?? ''
+  const finalEvent = event.type === 'run_completed' || terminal.has(kind.slice(4)) || kind === 'run.failed'
+  if (workspace) {
+    if (!finalEvent && !kind.startsWith('run.') && !kind.startsWith('step.wait_')
+      && !kind.startsWith('step.human') && !['approval_required', 'approval_resolved'].includes(event.type)) return
+  } else if (!kind.startsWith('run.') && !kind.startsWith('step.')
+    && !mcpStepEvents.has(kind) && !graphEvents.has(kind) && !waitEvents.has(kind) && !event.type) return
+  const current = await readWorkflowApi(executionScope(`/api/runs/${id}`, workspace))
+  if (!currentView()) return
   drawRun(current)
-  await refreshPermissionApprovals(id)
-  await renderDelegationTraces(id)
-  if ((event.type === 'run_completed' || terminal.has((event.kind ?? '').slice(4))) && terminal.has(current.state)) {
+  if (!workspace) {
+    await refreshPermissionApprovals(id)
+    await renderDelegationTraces(id)
+  }
+  if (currentView() && finalEvent && (terminal.has(current.state) || (workspace && current.state === 'failed'))) {
     stopStream()
     await refreshHistory()
-    await renderWorkspacePanels()
+    if (!workspace) await renderWorkspacePanels()
+    else if (workspace === draftWorkspace()) await cloudroom?.refresh()
   }
 }
 
@@ -3837,36 +3878,80 @@ async function signedEvents(id, source, signal) {
   }
 }
 
-async function watch(id) {
+async function inspectDiagnosticTimeline(id, workflow, workspace, _focusWait, isCurrent) {
+  const current = () => workspace === draftWorkspace() && isCurrent()
+  if (current() && state.doc?.id !== workflow) await openWorkflow(workflow, current, workspace)
+  if (current() && state.doc?.id === workflow) {
+    await replay.open(id, workspace, current)
+    if (current()) triggerNode?.close()
+  }
+}
+
+async function observeDiagnosticRun(id, workflow, workspace, focusWait, isCurrent) {
+  const current = () => workspace === draftWorkspace() && isCurrent()
+  if (current() && state.doc?.id !== workflow) await openWorkflow(workflow, current, workspace)
+  if (!current() || state.doc?.id !== workflow) return
+  triggerNode?.close()
+  views.apply('split')
+  await watch(id, workspace)
+  if (focusWait) requestAnimationFrame(() => {
+    if (state.run === id && workspace === draftWorkspace()) byId('run-waits').querySelector('button')?.focus()
+  })
+}
+
+async function watch(id, workspace = null) {
   stopStream()
   resetWorkflowMcp()
   state.run = id
+  const opened = { workspace }
+  state.runRead = opened
+  const current = () => state.run === id && state.runRead === opened && (!workspace || workspace === draftWorkspace())
   byId('events').replaceChildren()
-  const run = await readWorkflowApi(`/api/runs/${id}`)
-  if (state.run !== id) return
+  const path = executionScope(`/api/runs/${id}`, workspace)
+  const run = await readWorkflowApi(path)
+  if (!current()) return
+  if (workspace) {
+    resilience.clear(graph)
+    await compare.renderRun(null)
+    humanInput?.renderRun(null)
+  }
+  if (!current()) return
   drawRun(run)
-  await refreshPermissionApprovals(id)
-  await renderDelegationTraces(id)
-  if (terminal.has(run.state)) {
-    const events = await request(`/api/runs/${id}/events`)
-    if (state.run === id) {
-      events.forEach(event => {
-        live.applyLiveEvent(event)
-        appendEvent(event)
-      })
-    }
+  await refreshPermissionApprovals(workspace ? null : id)
+  await renderDelegationTraces(workspace ? null : id)
+  if (!current()) return
+  if (terminal.has(run.state) || (workspace && run.state === 'failed')) {
+    const events = await request(executionScope(`/api/runs/${id}/events`, workspace))
+    if (!current()) return
+    events.forEach(event => {
+      live.applyLiveEvent(event, { refresh: !workspace })
+      appendEvent(event)
+    })
     await refreshHistory()
-    await live.refreshApprovals()
+    if (!workspace) await live.refreshApprovals()
     return
   }
-  const source = { close: () => live.stopLive() }
+  const source = { workspace, close: () => live.stopLive() }
   state.stream = source
-  tokenPreview?.watchRun(id)
-  live.watchRun(id, event => updateRunEvent(id, source, event)).catch((error) => {
-    if (state.stream === source) {
-      stopStream()
-      message(error.message, true)
+  if (!workspace) tokenPreview?.watchRun(id)
+  const handle = (event) => updateRunEvent(id, source, event)
+  const subscription = workspace ? live.watchScopedRun(id, workspace, handle, () => {
+    if (!current()) return
+    const events = byId('events')
+    const gap = document.createElement('li')
+    gap.textContent = 'Live history has a gap. Showing events retained by the server.'
+    gap.setAttribute('role', 'status')
+    events.replaceChildren(gap)
+  }) : live.watchRun(id, handle)
+  subscription.catch(async (error) => {
+    if (state.stream !== source || !current()) return
+    stopStream()
+    if (workspace) {
+      const saved = await readWorkflowApi(path).catch(() => null)
+      if (!current()) return
+      if (saved) drawRun(saved)
     }
+    message(error.message, true)
   })
 }
 
@@ -3975,8 +4060,13 @@ byId('workflow-mcp-dispatch').onclick = workflowMcpAction(async ({ path, active 
 
 byId('cancel-run').onclick = action(async () => {
   const id = state.run
-  await request(`/api/runs/${id}/cancel`, {})
-  await watch(id)
+  const opened = state.runRead
+  const workspace = opened?.workspace
+  if (workspace && workspace !== draftWorkspace()) return
+  const route = workspace ? 'diagnostics/cancel' : 'cancel'
+  await request(executionScope(`/api/runs/${id}/${route}`, workspace), {})
+  if (workspace && (workspace !== draftWorkspace() || opened !== state.runRead)) return
+  await watch(id, workspace)
   message(`Run #${id} cancelled.`)
 })
 byId('replay-run').onclick = action(async () => {

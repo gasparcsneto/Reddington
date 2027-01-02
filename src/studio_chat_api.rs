@@ -1040,14 +1040,26 @@ async fn stream_workflow_turn(
     )
     .await?;
     let run_id = admission.run_id;
-    forward(sender, "run", json!({"run_id": run_id}));
+    // Certify the admitted revision: publishing a new workflow while this
+    // turn starts cannot switch its disconnect policy.
+    let workspace = session.workspace_id.clone();
+    let detachable = db(store.clone(), move |store| {
+        store.run_can_detach(run_id, &workspace)
+    })
+    .await
+    .unwrap_or(false);
+    forward(
+        sender,
+        "run",
+        json!({"run_id": run_id, "detachable": detachable}),
+    );
     let (_, mut tokens) = token_streams::subscribe_run(run_id);
     let deadline = Instant::now() + STREAM_RUN_TIMEOUT;
     let mut cancelled = false;
     let view = loop {
         let stop = tokio::select! {
             _ = handle.cancelled(), if !cancelled => true,
-            _ = sender.closed(), if !cancelled => true,
+            _ = sender.closed(), if !cancelled && !detachable => true,
             token = tokens.recv() => {
                 forward_token(sender, token.ok());
                 continue;
@@ -1099,9 +1111,9 @@ async fn stream_workflow_turn(
 /// Same turn as `post_message`, delivered as server-sent events: `start`
 /// (stream id and stored user message), `run` (workflow mode), `token`
 /// deltas, then `done` or `error`. Cancelling through
-/// `/api/streams/{id}/cancel` or closing the connection stops the provider
-/// call (except an explicitly detached ACP turn); text received until then
-/// is stored as the assistant reply.
+/// `/api/streams/{id}/cancel` stops execution. Closing the connection
+/// also stops it, except for certified local workflows or explicitly
+/// detached ACP turns. A parked workflow stays in the durable queue.
 async fn post_message_stream(
     State(store): State<Store>,
     Extension(identity): Extension<identity::Config>,

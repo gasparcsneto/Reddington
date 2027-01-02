@@ -54,6 +54,7 @@ const POLICY: &[(&str, StudioRole, StudioRole)] = &[
     ("/api/run-history/presets", Editor, Editor),
     ("/api/run-history/actions", Owner, Owner),
     ("/api/runs/{id}/dispatch-receipts", Owner, Owner),
+    ("/api/runs/{id}/diagnostics/replay", Viewer, Owner),
     ("/api/nodes", Viewer, Editor),
     ("/api/navigator", Viewer, Editor),
     ("/api/expressions", Viewer, Editor),
