@@ -1595,3 +1595,13 @@ experimental workload and keeps PostgreSQL opt-in. The RADES advances
 to 149 of 150 tasks with the Hermes qualification pending.
 [Operational results](docs/phase-1/distributed-postgres-tailnet-lab.md#qualificação-operacional-concluída) ·
 [Checkpoint](docs/rades/distributed-postgres-multihost-experiment-spec-state.json)
+
+### Cloud Only Hermes ACP operational qualification
+
+The approved text ACP bundle completed a real turn on a delegated
+GitHub-hosted Linux runner. The experiment cancelled active generation,
+recovered the same slot following a forced interruption and verified
+process and bundle cleanup. The operational RADES plan records 150 of
+150 completed tasks. Product activation retains its deployment controls.
+[Qualification](docs/phase-1/hermes-acp-hosted-qualification.md) ·
+[Checkpoint](docs/rades/distributed-postgres-multihost-experiment-spec-state.json)

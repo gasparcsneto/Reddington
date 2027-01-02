@@ -1,0 +1,84 @@
+{
+  "task": "F1-ACP-LOCAL-SUPERVISOR-QUALIFICATION",
+  "status": "qualified",
+  "scope": "text ACP, GitHub-hosted Ubuntu 26.04, isolated local inference",
+  "candidate": {
+    "pr": 456,
+    "sha": "973ad4008b163efb6624846060e364ef112cfbaa",
+    "profile": "acp-text-v1",
+    "manifest_sha256": "31424c63af86bc418b9525b534795fcfa86a6de5f888f8c1ad786c355a2e2d79",
+    "archive_sha256": "15a6c6f409df78cd740ab1dad7dbd8ec568c1c3a66b18fb1d04da887fd4dcb2b",
+    "formal_ci_run": 53225509269,
+    "independent_reconstruction_run": 53225484498
+  },
+  "launcher": {
+    "run": 53226742959,
+    "attempt": 2,
+    "token_revoked": true
+  },
+  "qualification": {
+    "run": 53229033428,
+    "attempt": 1,
+    "measurement_job": 164837438129,
+    "qualification_job": 164837770343,
+    "initiator": "reddington-rades-hermes-qualifier[bot]",
+    "independent_review_environment": "rades-hermes-approved",
+    "delivery": "success",
+    "independent_approval_verification": "success",
+    "real_turn_and_recovery": "success",
+    "runner_cleanup": "success",
+    "result_at_utc": "2027-01-02T01:28:30.9922977Z"
+  },
+  "verified_storage": {
+    "bundle": "read_only",
+    "scratch_capacity_ceiling_bytes": 67108864
+  },
+  "result": {
+    "scope": "real ACP with sealed bundle and native cgroup",
+    "manifest_sha256": "31424c63af86bc418b9525b534795fcfa86a6de5f888f8c1ad786c355a2e2d79",
+    "limits": {
+      "cpu.max": "100000 100000",
+      "memory.max": "2147483648",
+      "memory.swap.max": "0",
+      "pids.max": "64"
+    },
+    "completed": {
+      "reason": "end_turn",
+      "text_events": 10,
+      "usage": {
+        "prompt_tokens": 538,
+        "completion_tokens": 11,
+        "total_tokens": 549
+      }
+    },
+    "cancelled": {
+      "reason": "cancelled",
+      "text_events": 1,
+      "usage": null
+    },
+    "recovered_same_slot": {
+      "reason": "end_turn",
+      "text_events": 10,
+      "usage": {
+        "prompt_tokens": 538,
+        "completion_tokens": 11,
+        "total_tokens": 549
+      }
+    }
+  },
+  "administrative_cleanup": {
+    "status": "installation_suspended_key_retained",
+    "owner_attestation": {
+      "reported_on": "2027-01-02",
+      "launcher_environment_secret": "deleted",
+      "app_installation": "suspended",
+      "remaining_private_key": "retained_due_to_last_key_constraint_reported_by_owner",
+      "replacement_credentials_created": false
+    },
+    "installation_token_revocation": "verified_launcher_run_53226742959_attempt_2",
+    "reactivation_requires": [
+      "explicit_owner_authorization",
+      "private_key_rotation"
+    ]
+  }
+}
