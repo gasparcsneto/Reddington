@@ -23,8 +23,9 @@ class LaunchTests(unittest.TestCase):
                                   "reviewers": [{"type": "User", "reviewer": {"login": launch.OWNER}}]}],
         }
         routes = {
-            "/git/ref/" + launch.REF.removeprefix("refs/"): None,
-            "/pulls/450": {"state": "open", "draft": True,
+            "/git/ref/" + launch.REF.removeprefix("refs/"): {
+                "ref": launch.REF, "object": {"sha": launch.PREVIOUS_CANDIDATE}},
+            f"/pulls/{launch.CANDIDATE_PR}": {"state": "open", "draft": True,
                            "head": {"sha": launch.CANDIDATE, "repo": {"full_name": launch.REPOSITORY}}},
             "/environments/" + launch.ENVIRONMENT: environment,
             "/environments/" + launch.ENVIRONMENT + "/deployment-branch-policies": {
@@ -36,15 +37,17 @@ class LaunchTests(unittest.TestCase):
             routes[f"/actions/runs/{identifier}"] = {"head_sha": launch.CANDIDATE, "event": event,
                                                     "repository": {"full_name": launch.REPOSITORY},
                                                     "status": "completed", "conclusion": "success"}
-        with patch.object(launch, "api", side_effect=lambda path, **_: routes[path.removeprefix(launch.REPO_API)]):
+        with (patch.object(launch, "api", side_effect=lambda path, **_: routes[path.removeprefix(launch.REPO_API)]),
+              patch.object(launch, "verify_previous_qualification") as previous):
             result = launch.preflight()
+            previous.assert_called_once()
             self.assertEqual(result["candidate"], launch.CANDIDATE)
             self.assertFalse(result["main_protected"])
             environment["can_admins_bypass"] = True
             with self.assertRaisesRegex(launch.Refused, "environment_protection_mismatch"):
                 launch.preflight()
             environment["can_admins_bypass"] = False
-            routes["/actions/runs/53194603379"]["head_sha"] = "a" * 40
+            routes[f"/actions/runs/{next(iter(launch.CI_RUNS))}"]["head_sha"] = "a" * 40
             with self.assertRaisesRegex(launch.Refused, "candidate_ci_unverified"):
                 launch.preflight()
 
@@ -93,7 +96,8 @@ class LaunchTests(unittest.TestCase):
                    "GITHUB_TRIGGERING_ACTOR": launch.OWNER, "GITHUB_REF": ref, "GITHUB_SHA": sha,
                    "GITHUB_WORKFLOW_REF": f"{launch.REPOSITORY}/.github/workflows/hermes-app-launcher.yml@{ref}",
                    "GITHUB_WORKFLOW_SHA": sha, "GITHUB_JOB": "launch", launch.APPROVED_SHA_ENV: sha,
-                   "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1"}
+                   "GITHUB_RUN_ID": "42", "GITHUB_RUN_ATTEMPT": "1",
+                   launch.RULESET_READ_TOKEN_ENV: "synthetic-workflow-read-token"}
         binding = {"repository": launch.REPOSITORY, "launcher_ref": ref, "launcher_sha": sha,
                    "run_id": 42, "run_attempt": 1}
         with (patch.dict(os.environ, context, clear=True),
@@ -102,7 +106,7 @@ class LaunchTests(unittest.TestCase):
               patch.object(launch, "preflight", return_value={}), patch.object(launch, "verify_launcher_ci") as ci,
               patch.object(launch, "git", return_value=subprocess.CompletedProcess([], 0, stdout=sha.encode()))):
             self.assertEqual(launch.actions_preflight(launching=True)["launcher_sha"], sha)
-            ci.assert_called_once_with(sha)
+            ci.assert_called_once_with(sha, "synthetic-workflow-read-token")
             for name, value in (("GITHUB_REF", "refs/heads/main"), ("GITHUB_JOB", "unapproved-job"),
                                 ("GITHUB_TRIGGERING_ACTOR", "other-user"), ("GITHUB_WORKFLOW_SHA", "b" * 40)):
                 with patch.dict(os.environ, {name: value}), self.assertRaisesRegex(launch.Refused, "launcher_context"):
@@ -116,8 +120,9 @@ class LaunchTests(unittest.TestCase):
         repository = {"full_name": launch.REPOSITORY}
         run = {"head_sha": sha, "head_branch": launch.LAUNCHER_REVIEW_BRANCH, "event": "pull_request",
                "repository": repository, "head_repository": repository, "status": "completed", "conclusion": "success"}
-        with patch.object(launch, "api", return_value={"workflow_runs": [run]}):
-            launch.verify_launcher_ci(sha)
+        with patch.object(launch, "api", return_value={"workflow_runs": [run]}) as github:
+            launch.verify_launcher_ci(sha, "synthetic-workflow-read-token")
+            self.assertEqual(github.call_args.kwargs, {"credential": "synthetic-workflow-read-token"})
             for changes in ({"head_sha": "b" * 40}, {"conclusion": "failure"},
                             {"head_repository": {"full_name": "outside/repository"}}):
                 with patch.dict(run, changes), self.assertRaisesRegex(launch.Refused, "launcher_exact_ci_unverified"):
@@ -160,13 +165,13 @@ class LaunchTests(unittest.TestCase):
             self.assertNotIn(fixture, str(output.call_args_list))
         self.assertFalse(paths[0].parent.exists())
 
-    def test_branch_creation_hook_refuses_existing_or_extra_ref(self):
+    def test_fast_forward_hook_refuses_unknown_predecessor_or_extra_ref(self):
         with tempfile.TemporaryDirectory() as directory:
-            hook = launch.creation_hook(Path(directory) / "hooks") / "pre-push"
-            line = f"existing {launch.CANDIDATE} {launch.REF} {'0' * 40}\n"
+            hook = launch.fast_forward_hook(Path(directory) / "hooks") / "pre-push"
+            line = f"existing {launch.CANDIDATE} {launch.REF} {launch.PREVIOUS_CANDIDATE}\n"
             for value, accepted in ((line, True), (line * 2, False), ("", False),
                                     (line.replace(launch.REF, "refs/heads/main"), False),
-                                    (line.replace("0" * 40, "a" * 40), False)):
+                                    (line.replace(launch.PREVIOUS_CANDIDATE, "0" * 40), False)):
                 with self.subTest(accepted=accepted, length=len(value)):
                     result = subprocess.run(["/bin/sh", str(hook)], input=value, text=True, check=False)
                     self.assertEqual(result.returncode == 0, accepted)
@@ -211,7 +216,7 @@ class LaunchTests(unittest.TestCase):
     def test_push_refuses_missing_workflows_without_retries(self):
         result = subprocess.CompletedProcess([], returncode=1, stdout=b"",
                     stderr=b"refusing to allow a GitHub App to create a workflow without workflows permission")
-        with patch.object(launch, "current_ref", return_value=None), patch.object(launch, "git", return_value=result) as git:
+        with patch.object(launch, "require_previous_ref"), patch.object(launch, "git", return_value=result) as git:
             with self.assertRaisesRegex(launch.Refused, "workflows_write_required_stop"):
                 launch.push(None, None, "synthetic-app-token")
             git.assert_called_once()
@@ -237,9 +242,10 @@ class LaunchTests(unittest.TestCase):
     def test_successful_push_is_not_repeated_while_the_ref_is_invisible(self):
         accepted = subprocess.CompletedProcess(
             [], returncode=0,
-            stdout=f"*\t{launch.CANDIDATE}:{launch.REF}\t[new branch]\n".encode(), stderr=b"",
+            stdout=f" \t{launch.CANDIDATE}:{launch.REF}\told..new\n".encode(), stderr=b"",
         )
-        with (patch.object(launch, "current_ref", return_value=None) as ref,
+        old = {"ref": launch.REF, "object": {"sha": launch.PREVIOUS_CANDIDATE}}
+        with (patch.object(launch, "current_ref", return_value=old) as ref,
               patch.object(launch, "git", return_value=accepted) as git):
             launch.push(None, None, "synthetic-app-token")
             git.assert_called_once()
@@ -247,7 +253,8 @@ class LaunchTests(unittest.TestCase):
 
     def test_ref_read_only_wait_is_bounded_and_checks_the_exact_sha(self):
         exact = {"ref": launch.REF, "object": {"sha": launch.CANDIDATE}}
-        with (patch.object(launch, "current_ref", side_effect=[None, exact]) as ref,
+        old = {"ref": launch.REF, "object": {"sha": launch.PREVIOUS_CANDIDATE}}
+        with (patch.object(launch, "current_ref", side_effect=[old, exact]) as ref,
               patch.object(launch.time, "sleep") as sleep):
             launch.verify_qualification_ref()
             self.assertEqual(ref.call_count, 2)
@@ -258,6 +265,39 @@ class LaunchTests(unittest.TestCase):
                 launch.verify_qualification_ref()
             self.assertEqual(ref.call_count, 8)
             self.assertEqual(sleep.call_count, 7)
+
+    def test_previous_qualification_requires_the_independent_failed_run_and_cleanup(self):
+        app = {"login": launch.APP_SLUG + "[bot]"}
+        run = {"id": launch.PREVIOUS_RUN, "head_sha": launch.PREVIOUS_CANDIDATE,
+               "head_branch": launch.BRANCH, "path": ".github/workflows/" + launch.WORKFLOW,
+               "event": "push", "repository": {"full_name": launch.REPOSITORY},
+               "actor": app, "triggering_actor": app, "run_attempt": 1, "status": "completed",
+               "conclusion": "failure"}
+        cleanup = {"name": "Remove candidate and any remaining qualification unit", "conclusion": "success"}
+        jobs = {"jobs": [{"name": "qualify", "conclusion": "failure", "steps": [
+            {"name": "Verify the required independent approval for the measured candidate", "conclusion": "success"},
+            {"name": "Qualify a real isolated turn with cancellation and recovery", "conclusion": "failure"},
+            cleanup,
+        ]}]}
+        with patch.object(launch, "api", side_effect=[run, jobs]) as github:
+            launch.verify_previous_qualification("synthetic-workflow-read-token")
+            self.assertTrue(all(call.kwargs == {"credential": "synthetic-workflow-read-token"}
+                                for call in github.call_args_list))
+        cleanup["conclusion"] = "failure"
+        with patch.object(launch, "api", side_effect=[run, jobs]):
+            with self.assertRaisesRegex(launch.Refused, "previous_qualification_cleanup_unverified"):
+                launch.verify_previous_qualification()
+        with patch.object(launch, "api", return_value={**run, "status": "in_progress"}):
+            with self.assertRaisesRegex(launch.Refused, "previous_qualification_not_reconciled"):
+                launch.verify_previous_qualification()
+
+    def test_push_rejects_an_unexpected_current_ref_without_invoking_git(self):
+        for ref in (None, {"ref": launch.REF, "object": {"sha": launch.CANDIDATE}}):
+            with (patch.object(launch, "current_ref", return_value=ref),
+                  patch.object(launch, "git") as git):
+                with self.assertRaisesRegex(launch.Refused, "qualification_predecessor_mismatch"):
+                    launch.push(None, None, "synthetic-app-token")
+                git.assert_not_called()
 
     def test_inspection_refuses_wrong_sha_before_listing_runs(self):
         with (patch.object(launch, "current_ref", return_value={"ref": launch.REF, "object": {"sha": "a" * 40}}),
