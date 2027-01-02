@@ -20,10 +20,10 @@ from rades import hermes_ruleset_attestation as attest
 
 REPOSITORY = "gasparcsneto/Reddington"
 REPOSITORY_ID = 1495832542
-PREVIOUS_CANDIDATE = "f565d6dc575c9c11a4b0b2439eb1ea91f6b3a8f1"
-PREVIOUS_RUN = 53216778084
-CANDIDATE = "323a8e60139cd2e90086f150ae2f8b9473bcb278"
-CANDIDATE_PR = 454
+PREVIOUS_CANDIDATE = "323a8e60139cd2e90086f150ae2f8b9473bcb278"
+PREVIOUS_RUN = 53224576980
+CANDIDATE = "973ad4008b163efb6624846060e364ef112cfbaa"
+CANDIDATE_PR = 456
 BRANCH = "test/rades-hermes-qualification"
 REF = "refs/heads/" + BRANCH
 WORKFLOW = "hermes-qualification.yml"
@@ -36,7 +36,7 @@ LAUNCHER_WORKFLOW = ".github/workflows/hermes-app-launcher.yml"
 REVIEW_ISSUE = 452
 EXPECTED_BYPASS = [{"actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always"}]
 LAUNCHER_BRANCH = "ops/rades-hermes-launcher"
-LAUNCHER_REVIEW_BRANCH = "fix/rades-hermes-launcher-successor"
+LAUNCHER_REVIEW_BRANCH = "fix/rades-hermes-launcher-runtime-mount"
 LAUNCHER_RULESET = 31059138
 APP_KEY_ENV = "RADES_HERMES_APP_PRIVATE_KEY"
 RULESET_READ_TOKEN_ENV = "RADES_HERMES_RULESET_READ_TOKEN"
@@ -49,7 +49,7 @@ INSTALLATION_ID = 200323986
 REMOTE = "https://github.com/" + REPOSITORY + ".git"
 API = "https://api.github.com"
 REPO_API = "/repos/" + REPOSITORY
-CI_RUNS = {53218921059: "pull_request", 53218917073: "push"}
+CI_RUNS = {53225509269: "pull_request", 53225484498: "push"}
 PERMISSIONS = {"contents": "write", "metadata": "read"}
 MAX_RESPONSE = 2 * 1024 * 1024
 

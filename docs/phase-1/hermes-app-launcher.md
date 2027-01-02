@@ -51,3 +51,16 @@ O lançamento depende da revisão deste novo SHA protegido e da autorização
 operacional do proprietário. A chave anterior não é reutilizada. O run seguinte
 emite sua própria aprovação independente vinculada ao SHA, à tentativa e aos
 digests reconstruídos.
+
+
+## Tentativa após a correção da montagem
+
+O [segundo ensaio](https://github.com/gasparcsneto/Reddington/actions/runs/53224576980)
+validou a entrega privada e a aprovação independente. O preflight do operador
+detectou o caminho de runtime incorreto e o job limpou os recursos. O novo
+sucessor é `973ad4008b163efb6624846060e364ef112cfbaa`, do
+[PR #456](https://github.com/gasparcsneto/Reddington/pull/456). O lançador só
+aceita um fast-forward a partir de
+`323a8e60139cd2e90086f150ae2f8b9473bcb278` depois de verificar o run anterior e
+a limpeza. A configuração protegida deve ser autorizada para este SHA. O App
+usa uma nova chave dedicada e o ensaio exige revisão independente própria.
