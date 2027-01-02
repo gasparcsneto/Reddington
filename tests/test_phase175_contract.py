@@ -92,7 +92,8 @@ class Phase175Contract(unittest.TestCase):
         page = read("web/editor.js")
         waits = page[page.index("function renderWaits(steps) {"):page.index("function renderBatches(steps) {")]
         self.assertIn("offer.textContent = 'Resume now'", waits)
-        self.assertIn("await request(`/api/runs/${run}/waits/${encodeURIComponent(step.node_id)}/resume`, {})", waits)
+        self.assertIn("await request(`/api/runs/${run}/waits/${encodeURIComponent(step.node_id)}/resume?workspace_id=${encodeURIComponent(scope)}`, {})", waits)
+        self.assertLess(waits.index("if (!sameRun()) return"), waits.index("await request("))
         self.assertIn("const waitEvents = new Set(['step.wait_armed', 'step.wait_elapsed', 'step.wait_resumed'])", page)
         # Nothing was added to the header for it.
         self.assertNotIn("Resume now", read("web/index.html"))

@@ -62,6 +62,24 @@ pub fn query_workspace(raw: Option<&str>) -> Result<String, Error> {
     resolve_workspace_id(query_value(raw, "workspace_id").as_deref())
 }
 
+pub(crate) fn explicit_workspace(raw: Option<&str>) -> Result<Option<String>, Error> {
+    query_value(raw, "workspace_id")
+        .map(|value| resolve_workspace_id(Some(&value)))
+        .transpose()
+}
+
+pub(crate) fn optional_query_i64(raw: Option<&str>, name: &str) -> Result<Option<i64>, Error> {
+    query_value(raw, name)
+        .map(|value| {
+            value
+                .parse::<i64>()
+                .ok()
+                .filter(|value| *value >= 0)
+                .ok_or_else(|| Error::Invalid(format!("expected numeric {name} query parameter")))
+        })
+        .transpose()
+}
+
 pub fn wants_sse(headers: &HeaderMap) -> bool {
     headers
         .get(axum::http::header::ACCEPT)
@@ -84,14 +102,7 @@ fn operator(access: &Access, identity: &identity::Config) -> Result<String, Erro
 }
 
 fn query_i64(raw: Option<&str>, name: &str) -> Result<i64, Error> {
-    match query_value(raw, name) {
-        None => Ok(0),
-        Some(value) => value
-            .parse::<i64>()
-            .ok()
-            .filter(|value| *value >= 0)
-            .ok_or_else(|| Error::Invalid(format!("expected numeric {name} query parameter"))),
-    }
+    Ok(optional_query_i64(raw, name)?.unwrap_or(0))
 }
 
 async fn list_workspaces(
@@ -205,6 +216,8 @@ struct LiveCursor {
     access: identity::Access,
     run: Option<i64>,
     workspace_id: String,
+    scoped_run: bool,
+    cursor_gap: bool,
     after: i64,
     buffered: VecDeque<LiveRunEvent>,
     complete: bool,
@@ -217,6 +230,14 @@ async fn sse_from_cursor(
         loop {
             if !c.access.active() {
                 return None;
+            }
+            if std::mem::take(&mut c.cursor_gap) {
+                return Some((
+                    Ok(SseEvent::default()
+                        .event("cursor_gap")
+                        .data(r#"{"reason":"cursor_unavailable","resume_from":0}"#)),
+                    c,
+                ));
             }
             if let Some(event) = c.buffered.pop_front() {
                 c.after = event.sequence;
@@ -234,9 +255,13 @@ async fn sse_from_cursor(
                 return None;
             }
             let (run, after, workspace_id) = (c.run, c.after, c.workspace_id.clone());
+            let scoped_run = c.scoped_run;
             let batch = db(c.store.clone(), move |store| {
                 if let Some(run) = run {
-                    let state = store.run(run)?.state;
+                    if scoped_run {
+                        store.require_run_diagnostics_scope(run, &workspace_id)?;
+                    }
+                    let state = store.run_event_state(run)?;
                     let terminal =
                         !matches!(state.as_str(), "queued" | "running" | "waiting_human");
                     let events = store.live_run_events(run, after, 200)?;
@@ -288,13 +313,38 @@ pub async fn watch_run_live_events(
     headers: HeaderMap,
 ) -> ApiResult<Response> {
     operator(&access, &identity)?;
-    db(store.clone(), move |store| store.run(id)).await?;
+    let workspace_id = query_workspace(query.as_deref())?;
+    let scoped_run = query_value(query.as_deref(), "workspace_id").is_some();
+    if scoped_run
+        && headers.get("last-event-id").is_some_and(|value| {
+            value
+                .to_str()
+                .ok()
+                .and_then(|raw| raw.parse::<i64>().ok())
+                .is_none_or(|cursor| cursor < 0)
+        })
+    {
+        return Err(Error::Invalid("expected a non-negative Last-Event-ID".into()).into());
+    }
+    let requested = resume_after(&headers, query.as_deref())?;
+    let workspace = workspace_id.clone();
+    let cursor_gap = db(store.clone(), move |store| {
+        if !scoped_run {
+            store.run(id)?;
+            return Ok(false);
+        }
+        store.require_run_diagnostics_scope(id, &workspace)?;
+        Ok(requested != 0 && !store.has_run_event_cursor(id, requested)?)
+    })
+    .await?;
     let cursor = LiveCursor {
         store,
         access,
         run: Some(id),
-        workspace_id: query_workspace(query.as_deref())?,
-        after: resume_after(&headers, query.as_deref())?,
+        workspace_id,
+        scoped_run,
+        cursor_gap,
+        after: if cursor_gap { 0 } else { requested },
         buffered: VecDeque::new(),
         complete: false,
     };
@@ -320,6 +370,8 @@ async fn watch_workspace_events(
         access,
         run: None,
         workspace_id,
+        scoped_run: false,
+        cursor_gap: false,
         after: resume_after(&headers, query.as_deref())?,
         buffered: VecDeque::new(),
         complete: false,

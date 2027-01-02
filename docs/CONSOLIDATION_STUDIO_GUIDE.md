@@ -2,6 +2,12 @@
 
 This guide describes the Studio on `consolidate/v0.1-editor` after schema 1–26 and Studio phases 1–35 landed, including the visual `{x}` expression picker, dead-letter queue recovery, searchable categorized node palette, System Health dashboard, Docker/Ollama deploy kit, workspace structured data tables, schema-26 `data_table` nodes, N8N canvas group frames, schema-25 `web_extract` readers, schema-24 `cache` TTL nodes, a live canvas execution profiler, schema-23 `notify` outbound alerts, a Notifications Feed, visual run-to-run diffs, workspace files, schema-22 `media` nodes, live webhook and schedule triggers, visual `guardrail` policy and PII filters, live cost and token budget tracking, for-each `loop` nodes, structured JSON Schema output validation, sandboxed Python `code` nodes, canvas sticky notes, human-in-the-loop forms, workflow preflight, the smart model router, and portable workspace bundles. Every capability is available as an N8N-style canvas node and from the Cloudroom-style Chat / Split view. Workflows stay on schema-26.
 
+## Phase 260 — Diagnose and recover an execution
+
+Choose **Run diagnostics** next to an execution in history or workflow Chat. The panel identifies its saved revision, origin, attempt and status. **Inspect timeline** opens the recorded execution. If a workflow is parked, observe its updates or use the Canvas wait action to continue the same run. Editors can cancel an open run. Owners can request replay for eligible local graphs. Replay creates a new run from the saved input and revision. A receipt awaiting reconciliation prevents admission.
+
+If the browser disconnects during a certified local workflow, reopen its Chat thread and use the diagnostic on the recorded turn. Observation uses the persisted sequence and reports when its previous cursor is unavailable.
+
 ## Phase 258 — Undo after the reply is saved
 
 Wait for a streaming reply to finish before using **Undo**, **Edit** or **Ask again** in Chat. When the saved conversation is refreshed, the actions appear on the saved messages. The reply can still be stopped from the send controls.

@@ -976,6 +976,131 @@ impl SqliteStore {
         })
     }
 
+    pub fn run_in_workspace(&self, id: i64, workspace: Option<&str>) -> Result<RunView> {
+        let tx = self.connection.unchecked_transaction()?;
+        if let Some(workspace) = workspace {
+            crate::run_history_ops::require_run_diagnostics_scope(&tx, id, workspace)?;
+        }
+        let (workflow_id, number, state, created_ms, finished_ms, input, replay_of) =
+            run_row(&tx, id)?;
+        let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
+        let stop_after = crate::workflow_stop_after::target(&tx, id)?;
+        let expired_ms = crate::run_expiry::expired_ms(&tx, id)?;
+        let not_run = crate::workflow_stop_after::not_run(&tx, id)?;
+        let resume_after = crate::workflow_checkpoint_resume::resume_after(&tx, id)?;
+        let restored = crate::workflow_checkpoint_resume::restored(&tx, id)?;
+        let mut steps = Vec::new();
+        let mut output = std::collections::BTreeMap::new();
+        {
+            let mut statement = tx.prepare(
+                "SELECT s.node_id,s.state,s.attempt,s.output,s.failure,s.chosen_port,s.skipped_by,
+                        t.wake_ms,t.state,b.cursor,b.total,b.state,s.chosen_branch FROM steps s LEFT JOIN workflow_wait_timers t
+                     ON t.run_id=s.run_id AND t.node_id=s.node_id LEFT JOIN workflow_batches b
+                     ON b.run_id=s.run_id AND b.node_id=s.node_id WHERE s.run_id=?1 ORDER BY s.node_id",
+            )?;
+            let rows = statement.query_map([id], |r| {
+                let batch = if let Some(cursor) = r.get::<_, Option<u32>>(9)? {
+                    Some(BatchProgress {
+                        cursor,
+                        total: r.get(10)?,
+                        state: r.get(11)?,
+                    })
+                } else {
+                    None
+                };
+                Ok((
+                    r.get::<_, String>(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get::<_, Option<String>>(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
+                    r.get(8)?,
+                    batch,
+                    r.get::<_, Option<String>>(12)?,
+                ))
+            })?;
+            for row in rows {
+                let (
+                    node_id,
+                    state,
+                    attempt,
+                    data,
+                    failure,
+                    chosen,
+                    skipped_by,
+                    wake_ms,
+                    timer_state,
+                    batch,
+                    chosen_branch,
+                ) = row?;
+                let chosen_port = if let Some(branch) = chosen_branch {
+                    Some(Port::parse(&branch)?)
+                } else {
+                    Port::from_checkpoint(chosen)?
+                };
+                let decoded: Option<Payload> = data.map(|value| decode(&value)).transpose()?;
+                if !workflow.edges.iter().any(|edge| {
+                    edge.from == node_id && (chosen_port.is_none() || edge.from_port == chosen_port)
+                }) && let Some(data) = &decoded
+                {
+                    output.insert(node_id.clone(), data.clone());
+                }
+                let config = workflow.node(&node_id);
+                let wait_for_signal = config.is_some_and(|node| node.wait_for_signal);
+                let wait_until_ms = config.and_then(|node| node.wait_until_ms);
+                steps.push(StepView {
+                    not_run: not_run.contains(&node_id),
+                    restored: restored.contains(&node_id),
+                    node_id,
+                    state,
+                    attempt,
+                    output: decoded,
+                    failure,
+                    chosen_port,
+                    skipped_by,
+                    wake_ms,
+                    timer_state,
+                    wait_for_signal,
+                    wait_until_ms,
+                    batch,
+                });
+            }
+        }
+        // What a run that stopped after a node produced is that node's
+        // output, not what the steps after it handed on.
+        if let Some(target) = &stop_after {
+            output = steps
+                .iter()
+                .filter(|step| &step.node_id == target)
+                .filter_map(|step| Some((step.node_id.clone(), step.output.clone()?)))
+                .collect();
+        }
+        let used_saved_inputs =
+            replay_of.is_some() && crate::workflow_partial_run::used_saved_inputs(&tx, id)?;
+        tx.commit()?;
+        Ok(RunView {
+            stop_after,
+            resume_after,
+            used_saved_inputs,
+            expired_ms,
+            id,
+            workflow_id,
+            revision: number,
+            state,
+            created_ms,
+            finished_ms,
+            replay_of,
+            input: decode(&input)?,
+            output,
+            steps,
+            switch_traces: self.list_switch_traces(id).unwrap_or_default(),
+            subworkflow_traces: self.list_subworkflow_traces(id).unwrap_or_default(),
+        })
+    }
+
     /// Admit the workflow run together with the server's persisted user message.
     pub fn submit_chat_run(
         &mut self,
@@ -1145,125 +1270,7 @@ impl ExecutionQueue for SqliteStore {
     }
 
     fn run(&self, id: i64) -> Result<RunView> {
-        let tx = self.connection.unchecked_transaction()?;
-        let (workflow_id, number, state, created_ms, finished_ms, input, replay_of) =
-            run_row(&tx, id)?;
-        let workflow = revision(&tx, &workflow_id, Some(number))?.workflow;
-        let stop_after = crate::workflow_stop_after::target(&tx, id)?;
-        let expired_ms = crate::run_expiry::expired_ms(&tx, id)?;
-        let not_run = crate::workflow_stop_after::not_run(&tx, id)?;
-        let resume_after = crate::workflow_checkpoint_resume::resume_after(&tx, id)?;
-        let restored = crate::workflow_checkpoint_resume::restored(&tx, id)?;
-        let mut steps = Vec::new();
-        let mut output = std::collections::BTreeMap::new();
-        {
-            let mut statement = tx.prepare(
-                "SELECT s.node_id,s.state,s.attempt,s.output,s.failure,s.chosen_port,s.skipped_by,
-                        t.wake_ms,t.state,b.cursor,b.total,b.state,s.chosen_branch FROM steps s LEFT JOIN workflow_wait_timers t
-                     ON t.run_id=s.run_id AND t.node_id=s.node_id LEFT JOIN workflow_batches b
-                     ON b.run_id=s.run_id AND b.node_id=s.node_id WHERE s.run_id=?1 ORDER BY s.node_id",
-            )?;
-            let rows = statement.query_map([id], |r| {
-                let batch = if let Some(cursor) = r.get::<_, Option<u32>>(9)? {
-                    Some(BatchProgress {
-                        cursor,
-                        total: r.get(10)?,
-                        state: r.get(11)?,
-                    })
-                } else {
-                    None
-                };
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get(1)?,
-                    r.get(2)?,
-                    r.get::<_, Option<String>>(3)?,
-                    r.get(4)?,
-                    r.get(5)?,
-                    r.get(6)?,
-                    r.get(7)?,
-                    r.get(8)?,
-                    batch,
-                    r.get::<_, Option<String>>(12)?,
-                ))
-            })?;
-            for row in rows {
-                let (
-                    node_id,
-                    state,
-                    attempt,
-                    data,
-                    failure,
-                    chosen,
-                    skipped_by,
-                    wake_ms,
-                    timer_state,
-                    batch,
-                    chosen_branch,
-                ) = row?;
-                let chosen_port = if let Some(branch) = chosen_branch {
-                    Some(Port::parse(&branch)?)
-                } else {
-                    Port::from_checkpoint(chosen)?
-                };
-                let decoded: Option<Payload> = data.map(|value| decode(&value)).transpose()?;
-                if !workflow.edges.iter().any(|edge| {
-                    edge.from == node_id && (chosen_port.is_none() || edge.from_port == chosen_port)
-                }) && let Some(data) = &decoded
-                {
-                    output.insert(node_id.clone(), data.clone());
-                }
-                let config = workflow.node(&node_id);
-                let wait_for_signal = config.is_some_and(|node| node.wait_for_signal);
-                let wait_until_ms = config.and_then(|node| node.wait_until_ms);
-                steps.push(StepView {
-                    not_run: not_run.contains(&node_id),
-                    restored: restored.contains(&node_id),
-                    node_id,
-                    state,
-                    attempt,
-                    output: decoded,
-                    failure,
-                    chosen_port,
-                    skipped_by,
-                    wake_ms,
-                    timer_state,
-                    wait_for_signal,
-                    wait_until_ms,
-                    batch,
-                });
-            }
-        }
-        // What a run that stopped after a node produced is that node's
-        // output, not what the steps after it handed on.
-        if let Some(target) = &stop_after {
-            output = steps
-                .iter()
-                .filter(|step| &step.node_id == target)
-                .filter_map(|step| Some((step.node_id.clone(), step.output.clone()?)))
-                .collect();
-        }
-        let used_saved_inputs =
-            replay_of.is_some() && crate::workflow_partial_run::used_saved_inputs(&tx, id)?;
-        tx.commit()?;
-        Ok(RunView {
-            stop_after,
-            resume_after,
-            used_saved_inputs,
-            expired_ms,
-            id,
-            workflow_id,
-            revision: number,
-            state,
-            created_ms,
-            finished_ms,
-            replay_of,
-            input: decode(&input)?,
-            output,
-            steps,
-            switch_traces: self.list_switch_traces(id).unwrap_or_default(),
-            subworkflow_traces: self.list_subworkflow_traces(id).unwrap_or_default(),
-        })
+        self.run_in_workspace(id, None)
     }
 
     fn runs(&self, workflow_id: &str, before: i64) -> Result<Vec<RunSummary>> {

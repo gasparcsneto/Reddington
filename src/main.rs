@@ -38,6 +38,7 @@ mod run_agent_steps_api;
 mod run_annotations_api;
 mod run_cli;
 mod run_compare_api;
+mod run_diagnostics_api;
 mod run_history_ops_api;
 mod run_limits_api;
 mod run_profile_api;
@@ -511,8 +512,23 @@ async fn get_workflow(
     Path(id): Path<String>,
     RawQuery(query): RawQuery,
 ) -> ApiResult<Json<model::Revision>> {
-    let revision = query_integer(query, "revision")?;
-    Ok(Json(db(store, move |s| s.revision(&id, revision)).await?))
+    let workspace = studio_live_api::explicit_workspace(query.as_deref())?;
+    let revision = if workspace.is_some() {
+        studio_live_api::optional_query_i64(query.as_deref(), "revision")?
+    } else {
+        query_integer(query, "revision")?
+    };
+    Ok(Json(
+        db(store, move |s| {
+            if let Some(workspace) = workspace.as_deref()
+                && s.workflow_workspace_id(&id)? != workspace
+            {
+                return Err(Error::NotFound);
+            }
+            s.revision(&id, revision)
+        })
+        .await?,
+    ))
 }
 
 async fn list_runs(
@@ -604,8 +620,12 @@ async fn stats(State(store): State<Store>) -> ApiResult<Json<model::EngineStats>
 async fn get_run(
     State(store): State<Store>,
     Path(id): Path<i64>,
+    RawQuery(query): RawQuery,
 ) -> ApiResult<Json<model::RunView>> {
-    Ok(Json(db(store, move |s| s.run(id)).await?))
+    let workspace = studio_live_api::explicit_workspace(query.as_deref())?;
+    Ok(Json(
+        db(store, move |s| s.run_in_workspace(id, workspace.as_deref())).await?,
+    ))
 }
 
 async fn get_events(
@@ -627,15 +647,18 @@ async fn get_events(
         )
         .await;
     }
-    let after = match studio_live_api::query_value(query.as_deref(), "after") {
-        Some(value) => value
-            .parse::<i64>()
-            .ok()
-            .filter(|value| *value >= 0)
-            .ok_or_else(|| Error::Invalid("expected numeric after query parameter".into()))?,
+    let workspace = studio_live_api::explicit_workspace(query.as_deref())?;
+    let after = match studio_live_api::optional_query_i64(query.as_deref(), "after")? {
+        Some(value) => value,
+        None if workspace.is_some() => 0,
         None => query_integer(query, "after")?.unwrap_or(0),
     };
-    Ok(Json(db(store, move |s| s.events(id, after, 200)).await?).into_response())
+    let events = db(store, move |s| match workspace {
+        Some(workspace) => s.run_events_in_workspace(id, after, &workspace),
+        None => s.events(id, after, 200),
+    })
+    .await?;
+    Ok(Json(events).into_response())
 }
 
 struct StreamCursor {
@@ -1311,6 +1334,15 @@ fn app(
             }),
         )
         .route(
+            "/run-diagnostics.js",
+            get(|| async {
+                (
+                    [("content-type", "text/javascript; charset=utf-8")],
+                    include_str!("../web/run-diagnostics.js"),
+                )
+            }),
+        )
+        .route(
             "/run-replay.js",
             get(|| async {
                 (
@@ -1801,6 +1833,7 @@ fn app(
         .merge(model_discovery_api::routes())
         .merge(studio_analytics_api::routes())
         .merge(studio_budget_api::routes())
+        .merge(run_diagnostics_api::routes())
         .merge(run_history_ops_api::routes())
         .merge(run_limits_api::routes())
         .merge(sandbox_api::routes())

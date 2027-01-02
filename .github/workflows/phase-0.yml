@@ -47,6 +47,7 @@ jobs:
           node --input-type=module --check < web/preflight-health.js
           node --input-type=module --check < web/router-studio.js
           node --input-type=module --check < web/run-replay.js
+          node --input-type=module --check < web/run-diagnostics.js
           node --input-type=module --check < web/workflow-generate.js
           node --input-type=module --check < web/workspace-bundle.js
           node --input-type=module --check < web/side-chat.js
@@ -443,6 +444,7 @@ jobs:
           python3 tests/studio_phase238_partial_run_smoke.py --browser
           python3 tests/studio_phase239_wait_deadlines_smoke.py --browser
           python3 tests/studio_phase240_history_operations_smoke.py --browser
+          python3 tests/studio_phase260_run_recovery_smoke.py --browser
           python3 tests/studio_phase241_paged_forms_smoke.py
           python3 tests/studio_phase241_paged_forms_smoke.py --browser
           python3 tests/studio_phase242_routed_partial_runs_smoke.py

@@ -1,5 +1,6 @@
 import { runAnnotationButton, savedTimeCaption } from './run-annotations.js'
 import { historyOperations } from './run-history-ops.js'
+import { runDiagnosticButton } from './run-diagnostics.js'
 
 const byId = (id) => document.getElementById(id)
 
@@ -90,6 +91,7 @@ function compactSchedule(expr) {
 
 export function triggerRuntime({
   request,
+  apiFetch,
   scoped,
   message,
   getDoc,
@@ -97,7 +99,7 @@ export function triggerRuntime({
   saveWorkflow,
   watchRun,
   openReplay,
-  openWorkflow,
+  observeRun,
   getRole,
   draw,
   onCompareToggle,
@@ -505,18 +507,21 @@ export function triggerRuntime({
         const cost = document.createElement('span')
         cost.className = 'cost-pill'
         cost.textContent = `$${Number(item.total_cost_usd ?? 0).toFixed(4)} · ${item.node_count} nodes · ${formatTime(item.created_at)}`
+        const workspaceId = new URL(scoped('/'), location.origin).searchParams.get('workspace_id') || 'default'
+        const place = scoped('/')
+        const isCurrent = () => scoped('/') === place
         const replay = document.createElement('button')
         replay.type = 'button'
-        replay.textContent = 'Replay in Canvas'
-        replay.onclick = () => runUi(async () => {
-          if (openWorkflow) await openWorkflow(item.workflow_id)
-          if (openReplay) await openReplay(item.run_id)
+        replay.textContent = 'Inspect timeline'
+        replay.onclick = () => runUi(() => openReplay?.(item.run_id, item.workflow_id, workspaceId, false, isCurrent))
+        const diagnostics = runDiagnosticButton({
+          apiFetch, runId: item.run_id, workspaceId, isCurrent, onInspect: openReplay, onObserve: observeRun,
         })
         const annotate = runAnnotationButton(request, item.run_id, item.annotation,
           () => runUi(() => refresh()))
         const saved = savedTimeCaption(item.annotation)
         if (saved) meta.textContent = `${meta.textContent} · ${saved}`
-        row.append(pick, title, meta, cost, replay, annotate, ...historyOps.pick(item))
+        row.append(pick, title, meta, cost, replay, diagnostics, annotate, ...historyOps.pick(item))
         historyList.append(row)
       }
     }

@@ -1,5 +1,4 @@
 use crate::model::{Claim, Error, Payload, Result, RunView, Workflow, valid_id, validate_payload};
-use crate::ports::ExecutionQueue;
 use crate::sqlite::{SqliteStore, decode, finish_step, finish_step_with_ports};
 use crate::workflow_conditions::Port;
 use rusqlite::{OptionalExtension, Transaction, params};
@@ -291,19 +290,32 @@ impl SqliteStore {
         body: Option<Value>,
         now: i64,
     ) -> Result<RunView> {
+        self.resume_wait_in_workspace(run, node, body, None, now)
+    }
+
+    pub fn resume_wait_in_workspace(
+        &mut self,
+        run: i64,
+        node: &str,
+        body: Option<Value>,
+        workspace: Option<&str>,
+        now: i64,
+    ) -> Result<RunView> {
         if !valid_id(node) {
             return Err(Error::Invalid("invalid node id".into()));
         }
         let tx = self.write()?;
-        let known: Option<i64> = tx
-            .query_row("SELECT id FROM runs WHERE id=?1", [run], |row| row.get(0))
-            .optional()?;
-        if known.is_none() {
+        if let Some(workspace) = workspace {
+            crate::run_history_ops::require_run_diagnostics_scope(&tx, run, workspace)?;
+        } else if !tx
+            .prepare_cached("SELECT 1 FROM runs WHERE id=?1")?
+            .exists([run])?
+        {
             return Err(Error::NotFound);
         }
         resume_wait_in_transaction(&tx, run, node, body, now)?;
         tx.commit()?;
-        self.run(run)
+        self.run_in_workspace(run, workspace)
     }
 }
 

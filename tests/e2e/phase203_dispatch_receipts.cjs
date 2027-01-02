@@ -23,7 +23,7 @@ async function main() {
     await page.locator('#command-palette input').fill('Open Triggers')
     await page.getByText('Open Triggers & Run History', { exact: true }).click()
     const run = page.locator(`#triggers-history-panel [data-run-id="${config.first}"]`)
-    await run.getByRole('button', { name: 'Replay in Canvas' }).click()
+    await run.getByRole('button', { name: 'Inspect timeline' }).click()
     await page.locator('#replay-next').click()
     const snapshot = page.locator('#replay-snapshot')
     await snapshot.getByText('Effect receipts', { exact: true }).click()

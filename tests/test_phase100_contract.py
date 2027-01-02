@@ -70,7 +70,7 @@ class Phase100ContractTests(unittest.TestCase):
         self.assertIn("const expired = Number.isInteger(run.expired_ms)", editor)
         # Continuations and saved-input runs cannot replay from the beginning either.
         guard = next(line for line in editor.splitlines()
-                     if "byId('replay-run').hidden = !terminal.has(run.state)" in line)
+                     if "byId('replay-run').hidden =" in line and "!terminal.has(run.state)" in line)
         for condition in ("Boolean(run.resume_after)", "expired", "run.used_saved_inputs"):
             self.assertIn(f"|| {condition}", guard)
         self.assertIn("${expired ? ' · data removed' : ''}", editor)
